@@ -174,7 +174,10 @@ but `sections` returns only `[("", received)]`.
   It hides 400 ms after the pointer leaves; opening anything dismisses it. With nothing open (no book,
   document, draft or wide Map face), it stands pinned open with its list (`peekIsPinned`, 21 November 2026).
   At launch in full screen the documents are therefore in view; the pin ends once anything opens.
-- A module with `hidesDocumentList = true`: two columns (sidebar, detail).
+- A module with `hidesDocumentList = true`, or `paperListFolded`: two columns (sidebar, detail).
+  A click on the place already chosen toggles `paperListFolded`, and choosing another place unfolds it.
+  Opening an EPUB in a window sets it, so the list closes and the reading takes its width
+  (`openStoredEPUB`, without animation, 21 November 2026); in full screen it is left alone.
 - `wideListMode` (toggle in the find bar) or a venue Map face: two columns (sidebar, list).
 - Otherwise three columns. List column width min 260 / ideal 380 / max 900 (760/760/1200 for To Acquire).
   Sidebar width min 340 / ideal 360 / max 560 (constant — changing it at runtime crashes macOS 27).

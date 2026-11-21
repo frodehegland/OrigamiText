@@ -4198,6 +4198,16 @@ final class AppModel {
 
     /// Reopens a remembered EPUB from its unpacked folder in the container.
     func openStoredEPUB(_ record: EPUBRecord) {
+        // In a window the list of EPUBs folds away as a book opens, so
+        // the reading has its width (Frode, 21 Nov 2026); a click on the
+        // place brings the list back. Full screen has no list column —
+        // its peek steps aside by itself. Without animation: a moving
+        // split view over the sidebar's list is the macOS 27 crash.
+        if !isFullScreen, !paperListFolded {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { paperListFolded = true }
+        }
         pendingReaderFragment = nil   // a plain open scrolls to the top
         flowReading = false           // Flow rests when the reading moves
         readerFoldLevel = 0           // and so does the fold

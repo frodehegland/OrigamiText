@@ -448,6 +448,9 @@ struct OrigamiReadingView: View {
     @AppStorage("origamiFocusFade") private var focusFadeRaw = FocusFade.none.rawValue
     @AppStorage("origamiFocusClean") private var focusClean = false
     @AppStorage("origamiFocusStep") private var focusStep = false
+    /// Focus ▸ Emphasis: the very ordinary words softer, each sentence's
+    /// key words bold (FocusEmphasis.swift).
+    @AppStorage("origamiFocusEmphasis") private var focusEmphasis = false
     /// Where a fade stands — the reader's stand-in for Author's caret: a
     /// click in the text, or ↑ ↓. Nil is the section's first paragraph.
     @State private var fadePoint: FadePoint?
@@ -1983,6 +1986,11 @@ Button { model.toggleTopOfPile(record) } label: {
                  help: "Each sentence on a line of its own, half a line below the last, while in Focus") {
                 focusStep.toggle()
             }
+            separator()
+            word("Emphasis", on: focusEmphasis,
+                 help: "The very ordinary words (and, or, the…) softer, each sentence's key words bold, while in Focus") {
+                focusEmphasis.toggle()
+            }
         }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
@@ -2555,7 +2563,11 @@ Button { model.toggleTopOfPile(record) } label: {
     @ViewBuilder
     private func flow(_ paragraphs: [LiquidDoc.Paragraph],
                       annotations: [String: [ResolvedAnnotation]]) -> some View {
-        let items = OrigamiFlowItem.build(paragraphs)
+        // A contributor's name standing twice under its article's
+        // title shows once.
+        let hidden = articleBylines.hidden
+        let items = OrigamiFlowItem.build(hidden.isEmpty ? paragraphs
+                                          : paragraphs.filter { !hidden.contains($0.id) })
         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
             switch item {
             case .paragraph(let paragraph):
@@ -3025,6 +3037,12 @@ Button { model.toggleTopOfPile(record) } label: {
                             .greyedOut(selectionMode != nil) { selectionMode = nil }
                             .dimmedForStretch(stretchFocus)
                             .id(heading.id)
+                        if let byline = articleBylines.added[heading.id] {
+                            // Eight below the heading: the column's own
+                            // spacing is 20, so the byline draws up to it.
+                            bylineText(byline)
+                                .padding(.top, -12)
+                        }
                     }
                     flow(section.paragraphs, annotations: annotations)
                 }
@@ -3559,15 +3577,44 @@ Button { model.toggleTopOfPile(record) } label: {
             Divider()
                 .dimmedForStretch(dim)
         } else {
-            annotatedParagraph(paragraph, annotations: annotations,
-                               trailingStretch: trailingStretch,
-                               closeStretch: closeStretch,
-                               dimmed: dim)
-                .background(
-                    readAloud.activeBlockID == paragraph.id
-                        ? Color.accentColor.opacity(0.10)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 3))
+            VStack(alignment: .leading, spacing: 8) {
+                annotatedParagraph(paragraph, annotations: annotations,
+                                   trailingStretch: trailingStretch,
+                                   closeStretch: closeStretch,
+                                   dimmed: dim)
+                    .background(
+                        readAloud.activeBlockID == paragraph.id
+                            ? Color.accentColor.opacity(0.10)
+                            : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 3))
+                if let byline = articleBylines.added[paragraph.id] {
+                    bylineText(byline)
+                }
+            }
+        }
+    }
+
+    /// An article's contributors under its title, where the page itself
+    /// does not name them: italic, two points under the body, eight
+    /// below the heading.
+    private func bylineText(_ names: String) -> some View {
+        Text(names)
+            .font(Font.custom(bodyFontName,
+                              size: max(NSFont.preferredFont(forTextStyle: .body).pointSize
+                                        + CGFloat(effectiveFontDelta) - 2, 8)).italic())
+            .foregroundStyle(themeText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
+            .opacity(focusFadeOn ? ParagraphFade.faintAlpha : 1)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Which level 1 headings are articles with named contributors, from
+    /// the volume's binding (or the one article being read alone).
+    /// Worked out once per reading (asked for every paragraph drawn).
+    private var articleBylines: ArticleBylines {
+        layoutCache.bylines(for: doc, reading: model.openEPUB?.readingID ?? "") {
+            if let article = model.openEPUB?.article { return ([article], true) }
+            return (model.openBoundVolume?.articles ?? [], false)
         }
     }
 
@@ -3600,6 +3647,9 @@ Button { model.toggleTopOfPile(record) } label: {
                 bionicReading: bionicReading,
                 fade: paragraphFade(for: paragraph),
                 stepsSentences: focusOptionsApply && focusStep,
+                emphasis: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.prepared(for: doc) : nil,
+                // Read here, so the page redraws as each batch of marks lands.
+                emphasisStamp: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.stamp : 0,
                 entriesFor: { clicked, windowPoint in
                     menuEntries(for: paragraph, highlights: annotations,
                                 clickedSentence: clicked,
@@ -6888,7 +6938,20 @@ final class ReadingLayoutCache {
             key = fresh
             cachedSections = nil
             cachedPages = [:]
+            cachedBylines = nil
         }
+    }
+
+    private var cachedBylines: (key: String, value: ArticleBylines)?
+
+    func bylines(for doc: LiquidDoc, reading: String,
+                 articles: () -> (articles: [BoundVolume.Article], whole: Bool)) -> ArticleBylines {
+        refresh(for: doc)
+        if let cachedBylines, cachedBylines.key == reading { return cachedBylines.value }
+        let (list, whole) = articles()
+        let built = ArticleBylines.build(body: doc.body ?? [], articles: list, wholeDocumentIsArticle: whole)
+        cachedBylines = (reading, built)
+        return built
     }
 
     func sections(for doc: LiquidDoc) -> [OrigamiSection] {
@@ -6905,6 +6968,69 @@ final class ReadingLayoutCache {
         let built = OrigamiReading.horizontalColumns(sections, wordsPerColumn: wordsPerPage)
         cachedPages[wordsPerPage] = built
         return built
+    }
+}
+
+/// The bylines a volume's articles need: names to show under a level 1
+/// heading whose next line does not already give them, and the second
+/// of two identical name lines to leave out.
+struct ArticleBylines {
+    var added: [String: String] = [:]
+    var hidden: Set<String> = []
+
+    /// Letters and digits only, lowercased — so "By Barbara Tversky," and
+    /// "Barbara Tversky" compare as the names they are.
+    static func plain(_ text: String) -> String {
+        let stripped = text.replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "_", with: "")
+        return String(stripped.lowercased().unicodeScalars.filter {
+            CharacterSet.letters.contains($0) || CharacterSet.decimalDigits.contains($0)
+        }.map(Character.init))
+    }
+
+    /// Whether a line names every one of these people, and is short
+    /// enough to be a byline (a name or two, an affiliation).
+    static func names(_ line: LiquidDoc.Paragraph, _ authors: [String]) -> Bool {
+        guard line.effectiveHeading == nil,
+              line.text.split(whereSeparator: \.isWhitespace).count <= 30 else { return false }
+        let plainLine = plain(line.text)
+        return !authors.isEmpty && authors.allSatisfy { !plain($0).isEmpty && plainLine.contains(plain($0)) }
+    }
+
+    static func build(body: [LiquidDoc.Paragraph], articles: [BoundVolume.Article],
+                      wholeDocumentIsArticle: Bool) -> ArticleBylines {
+        var result = ArticleBylines()
+        let named = articles.filter { !$0.authors.filter { !$0.isEmpty }.isEmpty }
+        guard !named.isEmpty else { return result }
+        let titles = Dictionary(named.map { (plain($0.title), $0) }, uniquingKeysWith: { first, _ in first })
+        var firstLevelOne = true
+        for (index, paragraph) in body.enumerated() where paragraph.effectiveHeading == 1 {
+            defer { firstLevelOne = false }
+            // A profile book's ids name their file ("content/work-4….html#H-…"):
+            // the heading must stand in the article's own file, so the book's
+            // title page never takes the byline of an article of that name.
+            let parts = paragraph.id.split(separator: "#", maxSplits: 1).map(String.init)
+            let file = parts.count == 2 ? parts[0] : nil
+            let bare = parts.last ?? paragraph.id
+            func inFile(_ article: BoundVolume.Article) -> Bool { file == nil || file == article.file }
+            let article = named.first { $0.anchor != nil && ($0.anchor == paragraph.id || $0.anchor == bare) && inFile($0) }
+                ?? titles[plain(paragraph.text)].flatMap { inFile($0) ? $0 : nil }
+                ?? (wholeDocumentIsArticle && firstLevelOne ? named.first : nil)
+            guard let article else { continue }
+            let authors = article.authors.filter { !$0.isEmpty }
+            // The lines straight under the heading, empty ones aside.
+            let following = body[(index + 1)...].prefix(4)
+                .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if let first = following.first, names(first, authors) {
+                // Named already — and named twice, the second goes.
+                if following.count > 1, names(following[following.startIndex + 1], authors),
+                   plain(following[following.startIndex + 1].text) == plain(first.text) {
+                    result.hidden.insert(following[following.startIndex + 1].id)
+                }
+            } else {
+                result.added[paragraph.id] = authors.formatted(.list(type: .and))
+            }
+        }
+        return result
     }
 }
 
@@ -7009,6 +7135,10 @@ private struct SelectableParagraph: NSViewRepresentable {
     /// Focus ▸ Step: each sentence on a line of its own, half a line
     /// below the last, its own lines close together — layout only.
     var stepsSentences: Bool = false
+    /// Focus ▸ Emphasis: the analysis that marks the key sentence and
+    /// key words; nil when off.
+    var emphasis: FocusEmphasis? = nil
+    var emphasisStamp: Int = 0
     /// The paragraph's verbs, built at right-click time with the
     /// sentence under the click (nil when it cannot be told) and the
     /// click's window point — so annotating without a selection takes
@@ -7149,6 +7279,8 @@ private struct SelectableParagraph: NSViewRepresentable {
             out.append(NSAttributedString(string: text, attributes: attributes))
         }
         if bionicReading { Self.applyBionic(to: out) }
+        // Before Step: the marks are read off the words as written.
+        if let emphasis { Self.applyEmphasis(emphasis.marks(for: out.string), to: out) }
         if stepsSentences { applyStep(to: out) }
         applyFade(to: out)
         return out
@@ -7204,6 +7336,34 @@ private struct SelectableParagraph: NSViewRepresentable {
             }
         }
     }
+
+    /// Emphasis: every word in the text's own colour but the very
+    /// ordinary ones, which read softer, and the key words bold.
+    private static func applyEmphasis(_ marks: FocusEmphasis.Marks, to out: NSMutableAttributedString) {
+        let all = NSRange(location: 0, length: out.length)
+        for word in marks.ordinaryWords {
+            let range = NSIntersectionRange(word, all)
+            guard range.length > 0 else { continue }
+            out.enumerateAttribute(.foregroundColor, in: range, options: []) { value, run, _ in
+                guard let ink = value as? NSColor else { return }
+                out.addAttribute(.foregroundColor,
+                                 value: ink.withAlphaComponent(ink.alphaComponent * emphasisOrdinaryAlpha),
+                                 range: run)
+            }
+        }
+        for word in marks.keyWords {
+            let range = NSIntersectionRange(word, all)
+            guard range.length > 0 else { continue }
+            out.enumerateAttribute(.font, in: range, options: []) { value, run, _ in
+                guard let font = value as? NSFont else { return }
+                out.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask),
+                                 range: run)
+            }
+        }
+    }
+
+    /// How soft the very ordinary words read.
+    private static let emphasisOrdinaryAlpha: CGFloat = 0.5
 
     /// Bold the first half of every word — the bionic reading technique.
     private static func applyBionic(to out: NSMutableAttributedString) {
