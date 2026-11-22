@@ -487,6 +487,9 @@ struct OrigamiReadingView: View {
     /// Reading-progress memory (the article flow): the scroll offset,
     /// saved a moment after every move and restored on return.
     @State private var scrollPosition = ScrollPosition()
+    /// Where the flow stands and where its headings are, for the arrow
+    /// keys — a reference, so scrolling never redraws the reading.
+    @State private var scrollPlace = ScrollPlaceBox()
     @State private var progressSaveTask: Task<Void, Never>?
 
     enum FoldTarget: String, CaseIterable, Identifiable {
@@ -913,15 +916,23 @@ struct OrigamiReadingView: View {
                     return event
                 }
                 // With a Focus fade on, the fade's point moves, as Author's
-                // caret does: ↓ or Space a unit on (a sentence, or a
-                // paragraph for Paragraph Fade), ↑ or ⇧Space a unit back.
-                if self.focusFadeOn, event.keyCode == 125 || event.keyCode == 126 || event.keyCode == 49 {
-                    let back = event.keyCode == 126 || (event.keyCode == 49 && held == .shift)
-                    self.stepFadePoint(forward: !back)
+                // caret does: Space a unit on (a sentence, or a paragraph
+                // for Paragraph Fade), ⇧Space a unit back. ↑ and ↓ are the
+                // level 1 headings, as in every mode.
+                if self.focusFadeOn, event.keyCode == 49 {
+                    self.stepFadePoint(forward: held != .shift)
                     return nil
                 }
                 // ⇧Space means nothing more here.
                 guard held.isEmpty else { return event }
+                // Scroll: ↓ and ↑ a screen on or back, → and ← the next or
+                // previous level 1 or 2 heading (Frode, 22 Nov 2026).
+                if (123...126).contains(event.keyCode),
+                   self.readerMode == .faithful || self.readerMode == .scroll,
+                   self.foldLevel == 0, self.model.readerFindFoldTerm == nil {
+                    self.scrollStep(keyCode: event.keyCode)
+                    return nil
+                }
                 if event.keyCode == 53 {   // Esc
                     // Esc leaves Focus, at its section's heading, as
                     // Author's Focus does.
@@ -1879,7 +1890,7 @@ Button { model.toggleTopOfPile(record) } label: {
         }
     }
 
-    /// ↑ ↓ with a fade on: the point a sentence (or, for Paragraph Fade,
+    /// Space / ⇧Space with a fade on: the point a sentence (or, for Paragraph Fade,
     /// a paragraph) on — the reader's caret moving. Past the section's
     /// last, on into the next section.
     private func stepFadePoint(forward: Bool) {
@@ -2186,7 +2197,13 @@ Button { model.toggleTopOfPile(record) } label: {
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y
         } action: { _, offset in
+            scrollPlace.offset = offset
             noteProgress(offset)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.containerSize.height
+        } action: { _, height in
+            scrollPlace.height = height
         }
         .overlay { readingRuler }
         .accessibilityRotor("Headings") {
@@ -2580,6 +2597,15 @@ Button { model.toggleTopOfPile(record) } label: {
                 paragraphView(paragraph, annotations: annotations[paragraph.id] ?? [],
                               trailingStretch: trailing)
                     .id(paragraph.id)   // the contents and fragments land here
+                    // A heading's place on the page, for ↑ and ↓.
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        paragraph.effectiveHeading == nil
+                            ? 0 : proxy.frame(in: .named("origamiPage")).minY
+                    } action: { top in
+                        if paragraph.effectiveHeading != nil {
+                            scrollPlace.headingTops[paragraph.id] = top
+                        }
+                    }
             case .stretch(let id, let run):
                 let hosted: Bool = {
                     guard index > 0, case .paragraph(let host) = items[index - 1]
@@ -2851,6 +2877,19 @@ Button { model.toggleTopOfPile(record) } label: {
                     .keyboardShortcut(.leftArrow, modifiers: [])
                     .disabled(index == 0 || sentenceMode || paragraphMode || showsRSVP)
 
+                    // ↑ and ↓ the previous or next level 1 heading, as
+                    // in Spread and Scroll.
+                    Button {
+                        jumpToArticle(forward: false, in: pages, from: index)
+                    } label: {
+                        Label("Previous Article", systemImage: "chevron.up")
+                    }
+                    .labelStyle(.iconOnly)
+                    .keyboardShortcut(.upArrow, modifiers: [])
+                    .disabled(articleStart(forward: false, in: pages, from: index) == nil
+                              || sentenceMode || paragraphMode || showsRSVP)
+                    .help("Previous article or top-level heading (↑)")
+
                     Spacer()
                     // Focus's options in the bar's middle, where the
                     // book's name and page stood (Frode, 21 Nov 2026) —
@@ -2858,6 +2897,17 @@ Button { model.toggleTopOfPile(record) } label: {
                     // page.
                     focusOptionsBar
                     Spacer()
+
+                    Button {
+                        jumpToArticle(forward: true, in: pages, from: index)
+                    } label: {
+                        Label("Next Article", systemImage: "chevron.down")
+                    }
+                    .labelStyle(.iconOnly)
+                    .keyboardShortcut(.downArrow, modifiers: [])
+                    .disabled(articleStart(forward: true, in: pages, from: index) == nil
+                              || sentenceMode || paragraphMode || showsRSVP)
+                    .help("Next article or top-level heading (↓)")
 
                     Button {
                         turnPages(by: 1)
@@ -2965,6 +3015,41 @@ Button { model.toggleTopOfPile(record) } label: {
         guard sections > 0 else { return 1 }
         guard width > 0 else { return min(2, sections) }
         return min(max(Int(width / 460), 2), sections)
+    }
+
+    /// One arrow key in Scroll: ↓ and ↑ a screen on or back (a line kept,
+    /// as Page Down does); → and ← to the next or previous heading of the
+    /// top two levels present — or the top
+    /// of the page when no heading stands higher.
+    private func scrollStep(keyCode: UInt16) {
+        let place = scrollPlace
+        if keyCode == 125 || keyCode == 126 {
+            let screen = max(place.height - 40, 40)
+            let y = max(place.offset + (keyCode == 125 ? screen : -screen), 0)
+            withAnimation(.easeInOut(duration: 0.2)) {
+                scrollPosition.scrollTo(y: y)
+            }
+            return
+        }
+        // Stops at the top two levels present — each article's title and
+        // its sections (Frode, 22 Nov 2026).
+        let headings = (doc.body ?? []).filter { $0.effectiveHeading != nil }
+        let levels = Set(headings.compactMap(\.effectiveHeading)).sorted()
+        guard !levels.isEmpty else { return }
+        let deepest = levels[min(1, levels.count - 1)]
+        let tops = headings
+            .filter { ($0.effectiveHeading ?? .max) <= deepest }
+            .compactMap { paragraph in place.headingTops[paragraph.id].map { (paragraph.id, $0) } }
+        let target = keyCode == 124
+            ? tops.first { $0.1 > place.offset + 8 }
+            : tops.last { $0.1 < place.offset - 8 }
+        if let target {
+            pendingScrollID = target.0
+        } else if keyCode == 123 {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                scrollPosition.scrollTo(edge: .top)
+            }
+        }
     }
 
     /// Panels forward or back, clamped to the document.
@@ -5460,6 +5545,15 @@ struct MarginNoteView: View {
 /// view can convert a window point into the page's own coordinates.
 final class MarginNoteSurfaceBox {
     weak var surface: MarginNoteSurface.Surface?
+}
+
+/// The Scroll flow's offset, visible height, and heading tops (in the
+/// page's coordinate space), kept out of SwiftUI's state so the arrow
+/// keys can read them without a redraw on every scroll.
+final class ScrollPlaceBox {
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+    var headingTops: [String: CGFloat] = [:]
 }
 
 struct MarginNoteSurface: NSViewRepresentable {

@@ -706,6 +706,11 @@ Button { model.toggleTopOfPile(record) } label: {
     // MARK: Chapters (the whole spine, for plain chaptered books)
 
     @State private var chapterIndex = 0
+    /// The coming chapter change is the one scroll's own report of the
+    /// chapter now in view, not a move to another chapter.
+    @State private var chapterScrolledIntoView = false
+    /// Bumped by a move to a chapter's top with no place in it.
+    @State private var chapterJumpStamp = 0
     /// Bumped per table-of-contents jump so the same fragment can be
     /// revisited; the view scrolls when the stamp changes.
     @State private var requestedFragment: String?
@@ -880,6 +885,7 @@ Button { model.toggleTopOfPile(record) } label: {
                             // book: there a hit is simply the next match.
                             if readerMode == .faithful, hit.chapter != chapterIndex {
                                 chapterIndex = hit.chapter
+                                chapterJumpStamp += 1
                                 initialFraction = nil
                                 requestedFraction = nil
                                 requestedFragment = nil
@@ -1000,6 +1006,15 @@ Button { model.toggleTopOfPile(record) } label: {
         chapters[max(0, min(chapterIndex, chapters.count - 1))]
     }
 
+    /// Scroll reads a chaptered book as one page (Frode, 22 Nov 2026) —
+    /// except a fixed-layout book, whose pages are designed one by one,
+    /// and a scripted one, whose chapters' own scripts must run.
+    private var readsAsOneScroll: Bool {
+        let rendition = model.rendition(inUnpackedFolder: book.base)
+        return !book.chapters.isEmpty && chapters.count > 1
+            && !rendition.fixedLayout && rendition.scriptedDocuments.isEmpty
+    }
+
     /// A content URL as the folder-relative subpath the importer and the
     /// reading-position store both speak.
     private func subpath(of url: URL) -> String {
@@ -1083,8 +1098,14 @@ Button { model.toggleTopOfPile(record) } label: {
                         pageReader.stopReading()
                         overlayPlayer.stop()
                     }
-                    // Another chapter's page is not the sentences being read.
+                    // Another chapter's page is not the sentences being read —
+                    // but in one scroll, a chapter the reading (or the
+                    // reader) scrolled into is the same page read on.
                     .onChange(of: chapterIndex) {
+                        if chapterScrolledIntoView {
+                            chapterScrolledIntoView = false
+                            return
+                        }
                         pageReader.stopReading()
                         overlayPlayer.stop()
                         if advancingForReading {
@@ -1108,6 +1129,7 @@ Button { model.toggleTopOfPile(record) } label: {
                         if chapterIndex < chapters.count - 1 {
                             advancingForReading = true
                             chapterIndex += 1
+                            chapterJumpStamp += 1
                         } else {
                             readingOn = false
                         }
@@ -1442,6 +1464,13 @@ Button { model.toggleTopOfPile(record) } label: {
             content: currentContent,
             chapterIndex: chapterIndex,
             chapterCount: chapters.count,
+            continuous: readsAsOneScroll,
+            onChapterInView: { index in
+                guard index != chapterIndex, chapters.indices.contains(index) else { return }
+                chapterScrolledIntoView = true
+                chapterIndex = index
+            },
+            chapterJumpStamp: chapterJumpStamp,
             rendition: model.rendition(inUnpackedFolder: book.base),
             onChapterStep: { delta in step(by: delta) },
             annotations: paintedAnnotations,
@@ -1576,9 +1605,9 @@ Button { model.toggleTopOfPile(record) } label: {
             findForward: findForward,
             headingStep: headingStep,
             headingStamp: headingStamp)
-        // Arrow keys in Scrolling: ← and → walk the journal's papers,
-        // ↑ and ↓ step the page's headings. A local monitor, because
-        // the WebView holds the keyboard focus.
+        // Arrow keys in Scrolling: ↓ and ↑ a screen on or back, → and ←
+        // the next or previous level 1 or 2 heading (Frode, 22 Nov 2026). A local monitor, because the WebView holds
+        // the keyboard focus.
         .onAppear {
             guard arrowMonitor == nil else { return }
             arrowMonitor = NSEvent.addLocalMonitorForEvents(
@@ -1593,10 +1622,10 @@ Button { model.toggleTopOfPile(record) } label: {
                       EPUBReaderMode(rawValue: readerModeRaw) == .faithful
                 else { return event }
                 switch event.keyCode {
-                case 123: openNeighbor(-1); return nil          // ←
-                case 124: openNeighbor(+1); return nil          // →
-                case 125: headingStep = 1; headingStamp += 1; return nil   // ↓
-                case 126: headingStep = -1; headingStamp += 1; return nil  // ↑
+                case 123: headingStep = -1; headingStamp += 1; return nil  // ←
+                case 124: headingStep = 1; headingStamp += 1; return nil   // →
+                case 125: headingStep = 2; headingStamp += 1; return nil   // ↓
+                case 126: headingStep = -2; headingStamp += 1; return nil  // ↑
                 default: return event
                 }
             }
@@ -1769,6 +1798,7 @@ Button { model.toggleTopOfPile(record) } label: {
         let next = chapterIndex + delta
         guard chapters.indices.contains(next) else { return }
         chapterIndex = next
+        chapterJumpStamp += 1
         requestedFragment = nil
         initialFraction = nil
     }
@@ -1981,6 +2011,17 @@ struct EPUBReaderView: NSViewRepresentable {
     /// Previous/Next buttons a chaptered book gets at the page's end.
     var chapterIndex: Int = 0
     var chapterCount: Int = 1
+    /// The whole book as one scroll (Frode, 22 Nov 2026): the first
+    /// chapter's page is loaded and every later chapter spliced in after
+    /// it, each a `section#origami-chapter-N`. `chapterIndex` is then the
+    /// chapter in view — reported as the page scrolls, and a change from
+    /// outside scrolls to it rather than loading another page.
+    var continuous = false
+    /// The chapter at the top of the window changed (continuous only).
+    var onChapterInView: (Int) -> Void = { _ in }
+    /// Bumped when a chapter is asked for with no place in it: the one
+    /// scroll goes to that chapter's top.
+    var chapterJumpStamp: Int = 0
     /// Fixed layout and page direction, as the package declares them.
     var rendition = OrigamiEPUBImporter.Rendition()
     /// The reader stepped chapters from within the page (±1).
@@ -2082,7 +2123,8 @@ struct EPUBReaderView: NSViewRepresentable {
     /// reopening where the reader left off.
     var initialScrollFraction: Double? = nil
     /// The page's scroll position changed (throttled), as a 0–1 fraction —
-    /// the reading-position memory's feed.
+    /// the reading-position memory's feed. Continuous, the fraction is of
+    /// the chapter in view, reported to `onChapterInView` first.
     var onProgress: (Double) -> Void = { _ in }
     /// A page (by its file path) began loading (true) or finished, or
     /// failed (false) — the document area's spinner follows it.
@@ -2106,22 +2148,83 @@ struct EPUBReaderView: NSViewRepresentable {
     var findText: String = ""
     var findStamp: Int = 0
     var findForward: Bool = true
-    /// Arrow-key heading steps: +1 scrolls to the next heading, −1 to
-    /// the previous; the stamp distinguishes repeated steps.
+    /// Arrow-key steps: ±1 scrolls to the next or previous level 1 or 2
+    /// heading, ±2 a screen on or back; the stamp distinguishes
+    /// repeated steps.
     var headingStep: Int = 0
     var headingStamp: Int = 0
 
     /// The message channel name the injected bridge posts to.
     private static let bridgeName = "origami"
 
-    /// One arrow-key step through the page's headings: down to the
-    /// first heading below the fold, up to the last one above it — or
-    /// the page top when no heading stands higher.
+    /// One arrow-key step: ±2 a screen on or back (a line kept, as Page
+    /// Down does); ±1 through the page's top-level headings — level 1,
+    /// or the shallowest level present — down to the first below the
+    /// fold, up to the last one above it, or the page top when no
+    /// heading stands higher.
     private static func headingStepScript(direction: Int) -> String {
         """
         (function(dir){
+          if (Math.abs(dir) > 1) {
+            // A screen on, landing on a whole line (Frode, 22 Nov 2026):
+            // the line the window's foot cut off — or the next one —
+            // comes up at the top, with a little room above it, never so
+            // much that the line before it shows. Back, a screen up, the
+            // same: whatever line then stands at the top, whole.
+            const screen = Math.max(window.innerHeight - 40, 40);
+            const y = dir > 0 ? window.innerHeight - 1 : -screen;
+            // The lines (and pictures) near y, in the window's terms. Any
+            // element wholly outside the band is skipped with all it holds.
+            const lo = y - window.innerHeight, hi = y + window.innerHeight;
+            const boxes = [];
+            const walker = document.createTreeWalker(document.body,
+              NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {acceptNode: function(n){
+                if (n.nodeType === 1) {
+                  const r = n.getBoundingClientRect();
+                  if (r.height > 0 && (r.bottom < lo || r.top > hi)) return NodeFilter.FILTER_REJECT;
+                  if (/^(IMG|SVG|svg|VIDEO|CANVAS|HR)$/.test(n.tagName)) {
+                    if (r.height > 0) boxes.push({top: r.top, bottom: r.bottom});
+                    return NodeFilter.FILTER_REJECT;
+                  }
+                  return NodeFilter.FILTER_SKIP;
+                }
+                return n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+              }});
+            let node;
+            while ((node = walker.nextNode())) {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              for (const r of range.getClientRects()) {
+                if (r.height > 0 && r.bottom >= lo && r.top <= hi) boxes.push({top: r.top, bottom: r.bottom});
+              }
+            }
+            // The first line not wholly above y.
+            let line = null;
+            for (const b of boxes) {
+              if (b.bottom > y + 1 && (!line || b.top < line.top)) line = b;
+            }
+            // Something taller than the window (a big figure) at the top,
+            // or nothing found: a plain screen.
+            if (!line || (dir > 0 && line.top < 40)) {
+              window.scrollBy({top: dir > 0 ? screen : -screen, behavior: 'smooth'});
+              return;
+            }
+            // The room above: about half a line, but always short of the
+            // line before it, so not a sliver of that line shows.
+            let prevBottom = -Infinity;
+            for (const b of boxes) {
+              if (b.bottom <= line.top + 0.5 && b.bottom > prevBottom) prevBottom = b.bottom;
+            }
+            const lineHeight = Math.max(line.bottom - line.top, 8);
+            let room = Math.round(lineHeight * 0.5);
+            if (prevBottom > -Infinity) room = Math.max(0, Math.min(room, line.top - prevBottom - 2));
+            window.scrollBy({top: line.top - room, behavior: 'smooth'});
+            return;
+          }
+          // Headings in a linear="no" page standing after the book (its
+          // cover) are no stops, and set no levels.
           let hs = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-            .filter(h => h.offsetParent !== null);
+            .filter(h => h.offsetParent !== null && !h.closest('[data-origami-aside]'));
           // The paper's own title: a first heading with no text above it
           // is where the reading already begins — never a stop. The top
           // of the page (the plain scroll-up end) stands in for it.
@@ -2132,8 +2235,24 @@ struct EPUBReaderView: NSViewRepresentable {
             if (!range.toString().trim().length) { hs = hs.slice(1); }
           }
           if (!hs.length) return;
-          const y = window.scrollY;
+          // Stops at the top two levels present (Frode, 22 Nov 2026: "try
+          // next jump to level 2 heading") — each article's title and its
+          // sections, deeper headings passed over.
+          const level = h => Number(h.tagName.substring(1));
+          const levels = Array.from(new Set(hs.map(level))).sort((a, b) => a - b);
+          const deepest = levels[Math.min(1, levels.length - 1)];
+          hs = hs.filter(h => level(h) <= deepest);
           const top = h => h.getBoundingClientRect().top + window.scrollY;
+          // Counted from the heading last stepped to, while the page is
+          // still gliding there (or could not bring it to the top, near
+          // the book's end) — else a press mid-glide, or at the foot,
+          // picked that same heading again and the step seemed to stall.
+          let y = window.scrollY;
+          const last = window.origamiHeadingStepLast;
+          if (last && last.el.isConnected && hs.includes(last.el)
+              && (Date.now() - last.time < 1500 || Math.abs(window.scrollY - last.landing) < 4)) {
+            y = top(last.el);
+          }
           let target = null;
           if (dir > 0) {
             target = hs.find(h => top(h) > y + 8);
@@ -2141,8 +2260,15 @@ struct EPUBReaderView: NSViewRepresentable {
             const before = hs.filter(h => top(h) < y - 8);
             target = before[before.length - 1];
           }
-          if (target) { target.scrollIntoView({behavior: 'smooth', block: 'start'}); }
-          else if (dir < 0) { window.scrollTo({top: 0, behavior: 'smooth'}); }
+          if (target) {
+            const most = document.documentElement.scrollHeight - window.innerHeight;
+            window.origamiHeadingStepLast = {el: target, time: Date.now(),
+                                             landing: Math.min(Math.max(top(target), 0), most)};
+            target.scrollIntoView({behavior: 'smooth', block: 'start'});
+          } else if (dir < 0) {
+            window.origamiHeadingStepLast = null;
+            window.scrollTo({top: 0, behavior: 'smooth'});
+          }
         })(\(direction));
         """
     }
@@ -2153,7 +2279,14 @@ struct EPUBReaderView: NSViewRepresentable {
     /// Step 0 semantic bridge, and the quote-link enhancer.
     private static func installUserScripts(into controller: WKUserContentController, themeCSS: String,
                                            noteFolds: Bool, fixedLayout: Bool = false,
-                                           bookFolder: URL? = nil) {
+                                           bookFolder: URL? = nil, splice: String? = nil) {
+        // The rest of the book spliced in before anything else reads the
+        // page — the theme's last word, the annotations, citations, notes
+        // and Read Aloud then all see one document.
+        if let splice {
+            controller.addUserScript(WKUserScript(source: splice,
+                                                  injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if fixedLayout {
             controller.addUserScript(WKUserScript(source: fixedLayoutScript,
                                                   injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -2338,8 +2471,11 @@ struct EPUBReaderView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
         let noteFolds = ReaderNoteStyle.current == .fold
+        context.coordinator.splice = continuous ? Self.spliceScript(chapters: book.chapters, base: book.base) : nil
+        context.coordinator.splicedBookID = continuous ? book.id : nil
         Self.installUserScripts(into: controller, themeCSS: css, noteFolds: noteFolds,
-                                    fixedLayout: rendition.fixedLayout, bookFolder: book.base)
+                                    fixedLayout: rendition.fixedLayout, bookFolder: book.base,
+                                    splice: context.coordinator.splice)
         controller.addUserScript(Self.numberedReferencesScript(numberedReferences))
         context.coordinator.numberedReferences = numberedReferences
         controller.add(context.coordinator, name: Self.bridgeName)
@@ -2421,6 +2557,7 @@ struct EPUBReaderView: NSViewRepresentable {
         if initialScrollFraction != nil { context.coordinator.restoredBookID = book.id }
         context.coordinator.handledFragmentStamp = fragmentStamp
         context.coordinator.handledHeadingStamp = headingStamp
+        context.coordinator.handledChapterJumpStamp = chapterJumpStamp
         load(into: webView, context: context)
         return webView
     }
@@ -2469,6 +2606,7 @@ struct EPUBReaderView: NSViewRepresentable {
         coordinator.onCitedHere = onCitedHere
         coordinator.chapterIndex = chapterIndex
         coordinator.chapterCount = chapterCount
+        coordinator.onChapterInView = onChapterInView
         coordinator.rightToLeft = rendition.rightToLeft
         // The paragraphs carrying comments, by their stable ids — the
         // bare ctrl-click's Remove Comment resolves against this.
@@ -2502,7 +2640,8 @@ struct EPUBReaderView: NSViewRepresentable {
             coordinator.handledFindOnLoadStamp = findOnLoadStamp
             coordinator.pendingFind = findOnLoad
         }
-        if coordinator.loadedID != (content ?? book.content).path {
+        if coordinator.loadedID != pageURL.path
+            || coordinator.splicedBookID != (continuous ? book.id : nil) {
             coordinator.themeCSS = css
             // A chapter change scrolls to the TOC's fragment; a book change
             // to the quote link's. A restored position applies once, to the
@@ -2512,6 +2651,8 @@ struct EPUBReaderView: NSViewRepresentable {
                 ?? (coordinator.openedBookID == book.id ? nil : initialScrollFraction)
             coordinator.handledFragmentStamp = fragmentStamp
             coordinator.handledHeadingStamp = headingStamp
+            coordinator.handledChapterJumpStamp = chapterJumpStamp
+            coordinator.chapterInView = chapterIndex
             load(into: webView, context: context)
             return
         }
@@ -2521,20 +2662,41 @@ struct EPUBReaderView: NSViewRepresentable {
         if let fraction = initialScrollFraction, coordinator.restoredBookID != book.id {
             coordinator.restoredBookID = book.id
             if coordinator.finishedLoadID == coordinator.loadedID {
-                webView.evaluateJavaScript(
-                    "if (window.origamiScrollToFraction) window.origamiScrollToFraction(\(fraction));")
+                coordinator.chapterInView = chapterIndex
+                coordinator.scrollToFraction(fraction, in: webView)
             } else {
                 coordinator.pendingScrollFraction = fraction
             }
         }
-        // A table-of-contents jump within the loaded chapter: scroll live.
+        // A table-of-contents jump within the loaded page: scroll live —
+        // in one spliced page, within the chapter asked for.
         if fragmentStamp != coordinator.handledFragmentStamp {
             coordinator.handledFragmentStamp = fragmentStamp
-            if let fragment = requestedFragment, !fragment.isEmpty {
+            coordinator.handledChapterJumpStamp = chapterJumpStamp
+            coordinator.chapterInView = chapterIndex
+            if continuous, coordinator.finishedLoadID != coordinator.loadedID {
+                // The spliced page is still loading: land when it is in.
+                coordinator.pendingFragment = requestedFragment
+                coordinator.pendingScrollFraction = requestedFraction
+            } else if let fragment = requestedFragment, !fragment.isEmpty {
                 coordinator.scrollToFragment(fragment, in: webView)
             } else if let fraction = requestedFraction {
-                webView.evaluateJavaScript(
-                    "if (window.origamiScrollToFraction) window.origamiScrollToFraction(\(fraction));")
+                coordinator.scrollToFraction(fraction, in: webView)
+            } else if continuous {
+                coordinator.scrollToFraction(0, in: webView)
+            }
+        } else if continuous, chapterJumpStamp != coordinator.handledChapterJumpStamp {
+            // Another chapter asked for with no place in it (the chapter
+            // stepper, a whole-book Find hit, reading on): its top, and
+            // any find waiting for it from there. Only an asked-for jump
+            // moves the page — never a chapter number that merely differs
+            // from the page's own report, which can be a moment stale
+            // mid-scroll and threw the reader back to an earlier chapter.
+            coordinator.handledChapterJumpStamp = chapterJumpStamp
+            coordinator.chapterInView = chapterIndex
+            if coordinator.finishedLoadID == coordinator.loadedID {
+                coordinator.scrollToFraction(0, in: webView)
+                coordinator.findPendingInChapter(in: webView)
             }
         }
         // Find: each stamp is one step through the matches.
@@ -2579,7 +2741,8 @@ struct EPUBReaderView: NSViewRepresentable {
             let controller = webView.configuration.userContentController
             controller.removeAllUserScripts()
             Self.installUserScripts(into: controller, themeCSS: css, noteFolds: noteFolds,
-                                    fixedLayout: rendition.fixedLayout, bookFolder: book.base)
+                                    fixedLayout: rendition.fixedLayout, bookFolder: book.base,
+                                    splice: coordinator.splice)
             controller.addUserScript(Self.numberedReferencesScript(numberedReferences))
             webView.evaluateJavaScript(Self.themeScript(css: css))
             // The marks swap live too — the guard at the script's top
@@ -2603,14 +2766,38 @@ struct EPUBReaderView: NSViewRepresentable {
         context.coordinator.chapterIndex = chapterIndex
         context.coordinator.chapterCount = chapterCount
         context.coordinator.rightToLeft = rendition.rightToLeft
+        context.coordinator.continuous = continuous
+        context.coordinator.onChapterInView = onChapterInView
+        context.coordinator.chapterInView = chapterIndex
+        // Another book (or the one scroll turned on or off): the splice
+        // made again before its page loads.
+        let spliceFor = continuous ? book.id : nil
+        if context.coordinator.splicedBookID != spliceFor {
+            context.coordinator.splicedBookID = spliceFor
+            context.coordinator.splice = continuous ? Self.spliceScript(chapters: book.chapters, base: book.base) : nil
+            let controller = webView.configuration.userContentController
+            controller.removeAllUserScripts()
+            Self.installUserScripts(into: controller, themeCSS: css,
+                                    noteFolds: context.coordinator.noteFolds,
+                                    fixedLayout: rendition.fixedLayout, bookFolder: book.base,
+                                    splice: context.coordinator.splice)
+            controller.addUserScript(Self.numberedReferencesScript(numberedReferences))
+        }
         context.coordinator.openedBookID = book.id
-        context.coordinator.loadedID = (content ?? book.content).path
+        context.coordinator.loadedID = pageURL.path
         // Told after this view update, never during it.
         let onLoading = onLoading
         context.coordinator.onLoading = onLoading
-        let path = (content ?? book.content).path
+        let path = pageURL.path
         DispatchQueue.main.async { onLoading(path, true) }
-        webView.loadFileURL(content ?? book.content, allowingReadAccessTo: book.base)
+        webView.loadFileURL(pageURL, allowingReadAccessTo: book.base)
+    }
+
+    /// The page the web view holds: the chapter asked for, or — the
+    /// whole book as one scroll — always the first, the rest spliced in.
+    private var pageURL: URL {
+        if continuous, let first = book.chapters.first { return first }
+        return content ?? book.content
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -2706,6 +2893,15 @@ struct EPUBReaderView: NSViewRepresentable {
         var paintedStamp = 0
         var chapterIndex = 0
         var chapterCount = 1
+        /// The whole book spliced into one page; the chapter last seen at
+        /// the window's top (or last scrolled to), and what was spliced,
+        /// so a new theme's scripts splice the same book again.
+        var continuous = false
+        var chapterInView = 0
+        var handledChapterJumpStamp = 0
+        var onChapterInView: (Int) -> Void = { _ in }
+        var splice: String?
+        var splicedBookID: String?
         /// The book turns right to left: Next stands on the left.
         var rightToLeft = false
         weak var webView: ReaderWebView?
@@ -2753,6 +2949,11 @@ struct EPUBReaderView: NSViewRepresentable {
             case "chapterStep":
                 if let delta = (body["delta"] as? NSNumber)?.intValue { onChapterStep(delta) }
             case "progress":
+                if continuous, let chapter = (body["chapter"] as? NSNumber)?.intValue,
+                   chapter != chapterInView {
+                    chapterInView = chapter
+                    onChapterInView(chapter)
+                }
                 if let fraction = (body["fraction"] as? NSNumber)?.doubleValue {
                     onProgress(min(1, max(0, fraction)))
                 }
@@ -2894,7 +3095,15 @@ struct EPUBReaderView: NSViewRepresentable {
             // state follows and Back can return.
             if navigationAction.navigationType == .linkActivated, scheme == "file",
                let index = chapterPaths.firstIndex(of: url.standardizedFileURL.path) {
-                onBookLink(index, url.fragment.flatMap { $0.isEmpty ? nil : $0 })
+                let fragment = url.fragment.flatMap { $0.isEmpty ? nil : $0 }
+                // One spliced page: a link to a chapter's start names its
+                // section, and opens that chapter at its top.
+                if continuous, let fragment, fragment.hasPrefix("origami-chapter-"),
+                   let chapter = Int(fragment.dropFirst("origami-chapter-".count)) {
+                    onBookLink(chapter, nil)
+                } else {
+                    onBookLink(index, fragment)
+                }
                 decisionHandler(.cancel, preferences); return
             }
             // A link straight to one of the book's images would replace
@@ -2970,12 +3179,15 @@ struct EPUBReaderView: NSViewRepresentable {
                 scrollToFragment(fragment, in: webView)
             } else if let fraction = pendingScrollFraction {
                 pendingScrollFraction = nil
-                webView.evaluateJavaScript(
-                    "if (window.origamiScrollToFraction) window.origamiScrollToFraction(\(fraction));")
+                scrollToFraction(fraction, in: webView)
+            } else if continuous, chapterInView > 0 {
+                scrollToFraction(0, in: webView)
             }
             applyQuoteLinks(in: webView)
             markCitedHere(in: webView)
-            if let find = pendingFind, !find.isEmpty {
+            if continuous {
+                findPendingInChapter(in: webView)
+            } else if let find = pendingFind, !find.isEmpty {
                 pendingFind = nil
                 let configuration = WKFindConfiguration()
                 configuration.caseSensitive = false
@@ -2983,9 +3195,46 @@ struct EPUBReaderView: NSViewRepresentable {
                 webView.find(find, configuration: configuration) { _ in }
             }
             paintAnnotations(in: webView)
-            injectChapterFooter(in: webView)
+            // One scroll needs no Previous/Next Chapter at its sections' ends.
+            if !continuous { injectChapterFooter(in: webView) }
             webView.evaluateJavaScript(
                 "if (window.origamiFindCitationAnchors) window.origamiFindCitationAnchors();")
+        }
+
+        /// To a place in the chapter: one spliced page scrolls within the
+        /// chapter's section; a single chapter's page, through the page.
+        func scrollToFraction(_ fraction: Double, in webView: WKWebView) {
+            if continuous {
+                webView.evaluateJavaScript(
+                    "if (window.origamiScrollToChapter) window.origamiScrollToChapter(\(chapterInView), \(fraction));")
+            } else {
+                webView.evaluateJavaScript(
+                    "if (window.origamiScrollToFraction) window.origamiScrollToFraction(\(fraction));")
+            }
+        }
+
+        /// Find from a chapter's start, in one spliced page: the
+        /// selection set at the chapter's top, the search forward.
+        func findPendingInChapter(in webView: WKWebView) {
+            guard let find = pendingFind, !find.isEmpty else { return }
+            pendingFind = nil
+            webView.evaluateJavaScript("""
+            (function(){
+              var s = document.getElementById('origami-chapter-\(chapterInView)');
+              if (!s) return;
+              var range = document.createRange();
+              range.setStart(s, 0);
+              range.collapse(true);
+              var sel = window.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+            })();
+            """) { _, _ in
+                let configuration = WKFindConfiguration()
+                configuration.caseSensitive = false
+                configuration.wraps = true
+                webView.find(find, configuration: configuration) { _ in }
+            }
         }
 
         /// Scrolls the loaded page to the element and flashes it once.
@@ -3000,7 +3249,19 @@ struct EPUBReaderView: NSViewRepresentable {
               // A target inside a collapsed stretchtext region: unfold it
               // first, or the scroll would land on a display:none element.
               if (window.origamiRevealStretchtext) { window.origamiRevealStretchtext(key); }
-              var el = document.getElementById(key) || document.querySelector('[data-id="' + key + '"]');
+              // One spliced page: the chapter's own element first, should
+              // two chapters share an id.
+              var chapter = \(continuous ? "document.getElementById('origami-chapter-\(chapterInView)')" : "null");
+              var inChapter = null;
+              if (chapter) {
+                try {
+                  var quoted = '"' + CSS.escape(key) + '"';
+                  inChapter = chapter.querySelector('[id=' + quoted + ']')
+                    || chapter.querySelector('[data-id=' + quoted + ']');
+                } catch (e) { inChapter = null; }
+              }
+              var el = inChapter
+                || document.getElementById(key) || document.querySelector('[data-id="' + key + '"]');
               if (!el) return;
               // A heading lands at the top — centering shows the tail of
               // the section before it, which reads as the wrong jump. A
@@ -4147,7 +4408,10 @@ struct EPUBReaderView: NSViewRepresentable {
 
     /// The reading-position feed: reports the page's scroll fraction
     /// (throttled) so the reader can reopen where it left off, and the
-    /// restore half, `origamiScrollToFraction`.
+    /// restore half, `origamiScrollToFraction`. A spliced book (its
+    /// chapters `section.origami-chapter`) reports the chapter at the
+    /// window's top and the fraction through that chapter, and restores
+    /// with `origamiScrollToChapter(n, f)`.
     private static let progressScript = """
     (function(){
       var bridge = window.webkit && window.webkit.messageHandlers
@@ -4156,12 +4420,52 @@ struct EPUBReaderView: NSViewRepresentable {
         var h = document.documentElement.scrollHeight - window.innerHeight;
         window.scrollTo(0, Math.max(0, h * f));
       };
+      function sections(){
+        return document.querySelectorAll('section.origami-chapter');
+      }
+      function span(section){
+        var top = section.getBoundingClientRect().top + window.scrollY;
+        return {top: top, room: Math.max(section.offsetHeight - window.innerHeight, 0)};
+      }
+      window.origamiScrollToChapter = function(n, f){
+        var section = document.getElementById('origami-chapter-' + n);
+        if (!section) { window.origamiScrollToFraction(f); return; }
+        var landed = -1;
+        function land(){
+          var s = span(section);
+          window.scrollTo(0, Math.max(0, s.top + s.room * f));
+          landed = window.scrollY;
+        }
+        land();
+        // Images and fonts above settle after the first landing — landed
+        // again only if the reader has not moved on meanwhile.
+        if (f > 0 || n > 0) setTimeout(function(){
+          if (Math.abs(window.scrollY - landed) < 2) land();
+        }, 400);
+      };
+      // The chapter at the window's top, and how far through it.
+      window.origamiChapterInView = function(){
+        var all = sections();
+        if (!all.length) return null;
+        var pick = all[0];
+        for (var i = 0; i < all.length; i++) {
+          if (all[i].getBoundingClientRect().top <= 1) pick = all[i]; else break;
+        }
+        var s = span(pick);
+        var f = s.room > 0 ? (window.scrollY - s.top) / s.room : 0;
+        return {chapter: Number(pick.dataset.chapter), fraction: Math.max(0, Math.min(1, f))};
+      };
       if (!bridge) return;
       var timer = null;
       window.addEventListener('scroll', function(){
         if (timer) return;
         timer = setTimeout(function(){
           timer = null;
+          var place = window.origamiChapterInView();
+          if (place) {
+            bridge.postMessage({event:'progress', fraction: place.fraction, chapter: place.chapter});
+            return;
+          }
           var h = document.documentElement.scrollHeight - window.innerHeight;
           var f = h > 0 ? (window.scrollY / h) : 0;
           bridge.postMessage({event:'progress', fraction: Math.max(0, Math.min(1, f))});
@@ -4169,6 +4473,159 @@ struct EPUBReaderView: NSViewRepresentable {
       }, {passive: true});
     })();
     """
+
+    /// The chapters the package marks `linear="no"` — the importer puts
+    /// them after the reading order — by index into `chapters`.
+    static func nonLinearChapters(_ chapters: [URL], base: URL) -> Set<Int> {
+        let containerURL = base.appendingPathComponent("META-INF/container.xml")
+        guard let container = try? String(contentsOf: containerURL, encoding: .utf8),
+              let pathMatch = container.firstMatch(of: /full-path="([^"]+)"/) else { return [] }
+        let opfURL = base.appendingPathComponent(String(pathMatch.1))
+        guard let opf = try? String(contentsOf: opfURL, encoding: .utf8) else { return [] }
+        let folder = opfURL.deletingLastPathComponent()
+        var hrefByID: [String: String] = [:]
+        for item in opf.matches(of: /<item\s[^>]*>/) {
+            let tag = String(item.0)
+            guard let id = tag.firstMatch(of: /\sid="([^"]+)"/),
+                  let href = tag.firstMatch(of: /href="([^"]+)"/) else { continue }
+            hrefByID[String(id.1)] = String(href.1)
+        }
+        var paths = Set<String>()
+        for itemref in opf.matches(of: /<itemref\b[^>]*>/) {
+            let tag = String(itemref.0)
+            guard tag.contains("linear=\"no\"") || tag.contains("linear='no'"),
+                  let idref = tag.firstMatch(of: /idref=["']([^"']+)/),
+                  let href = hrefByID[String(idref.1)] else { continue }
+            let decoded = href.removingPercentEncoding ?? href
+            paths.insert(folder.appendingPathComponent(decoded).standardizedFileURL.path)
+        }
+        return Set(chapters.indices.filter { paths.contains(chapters[$0].standardizedFileURL.path) })
+    }
+
+    /// The rest of a chaptered book spliced into its first chapter's page,
+    /// run at document end before every other reader script. The page's
+    /// own body becomes `section#origami-chapter-0`; each later chapter
+    /// is parsed and appended as its own section, its body's class and
+    /// language carried over, its stylesheets added once each (before
+    /// the theme, which moves itself last). Relative addresses resolve
+    /// against the chapter's own file, and links to a chapter of the book
+    /// become in-page jumps: to the element, or the chapter's top.
+    static func spliceScript(chapters: [URL], base: URL) -> String? {
+        guard chapters.count > 1 else { return nil }
+        let aside = nonLinearChapters(chapters, base: base)
+        let rest: [[String: Any]] = chapters.enumerated().dropFirst().map { index, url in
+            let text = (try? Data(contentsOf: url)).map(OrigamiEPUBImporter.decodedText) ?? ""
+            let ext = url.pathExtension.lowercased()
+            return ["i": index, "url": url.absoluteString, "html": text,
+                    "xml": ext == "xhtml" || ext == "xml", "aside": aside.contains(index)]
+        }
+        let paths = chapters.map(\.absoluteString)
+        guard let restData = try? JSONSerialization.data(withJSONObject: rest),
+              let pathData = try? JSONSerialization.data(withJSONObject: paths),
+              var restJSON = String(data: restData, encoding: .utf8),
+              let pathJSON = String(data: pathData, encoding: .utf8) else { return nil }
+        restJSON = restJSON.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return """
+        (function(){
+          if (!document.body || document.getElementById('origami-chapter-0')) return;
+          var rest = \(restJSON);
+          var files = \(pathJSON).map(function(u){ return new URL(u).pathname; });
+          var head = document.head || document.documentElement;
+          var sheets = new Set(), styles = new Set();
+          document.querySelectorAll('link[rel~="stylesheet"]').forEach(function(l){ sheets.add(l.href); });
+          document.querySelectorAll('style').forEach(function(s){ styles.add(s.textContent); });
+          // Addresses resolved against the chapter's own file; a link
+          // into the book becomes a jump on this one page.
+          function rebase(root, base){
+            function resolve(value){
+              if (!value || value.charAt(0) === '#' || /^(data|blob|javascript|mailto):/i.test(value)) return value;
+              var url;
+              try { url = new URL(value, base); } catch (e) { return value; }
+              if (url.protocol === 'file:') {
+                var chapter = files.indexOf(url.pathname);
+                if (chapter >= 0) {
+                  return url.hash && url.hash.length > 1 ? url.hash : '#origami-chapter-' + chapter;
+                }
+              }
+              return url.href;
+            }
+            root.querySelectorAll('[src],[href],[poster]').forEach(function(el){
+              ['src', 'href', 'poster'].forEach(function(name){
+                if (el.hasAttribute(name)) el.setAttribute(name, resolve(el.getAttribute(name)));
+              });
+            });
+            root.querySelectorAll('[srcset]').forEach(function(el){
+              el.setAttribute('srcset', el.getAttribute('srcset').split(',').map(function(part){
+                var bits = part.trim().split(/\\s+/);
+                bits[0] = resolve(bits[0]);
+                return bits.join(' ');
+              }).join(', '));
+            });
+            var xlink = 'http://www.w3.org/1999/xlink';
+            root.querySelectorAll('image, use').forEach(function(el){
+              var v = el.getAttributeNS(xlink, 'href');
+              if (v) el.setAttributeNS(xlink, 'xlink:href', resolve(v));
+            });
+          }
+          function section(n, body, lang){
+            var s = document.createElement('section');
+            s.className = 'origami-chapter';
+            s.id = 'origami-chapter-' + n;
+            s.dataset.chapter = String(n);
+            if (body.getAttribute('class')) s.setAttribute('class', 'origami-chapter ' + body.getAttribute('class'));
+            if (lang) s.setAttribute('lang', lang);
+            if (body.getAttribute('dir')) s.setAttribute('dir', body.getAttribute('dir'));
+            return s;
+          }
+          // The page's own chapter, wrapped like the rest.
+          var first = section(0, document.body, null);
+          document.body.removeAttribute('class');
+          while (document.body.firstChild) first.appendChild(document.body.firstChild);
+          document.body.appendChild(first);
+          rebase(first, document.baseURI);
+          rest.forEach(function(c){
+            var parser = new DOMParser();
+            var doc = c.xml ? parser.parseFromString(c.html, 'application/xhtml+xml') : null;
+            if (!doc || doc.getElementsByTagName('parsererror').length) {
+              doc = parser.parseFromString(c.html, 'text/html');
+            }
+            if (!doc.body) return;
+            doc.querySelectorAll('link[rel~="stylesheet"]').forEach(function(l){
+              var href;
+              try { href = new URL(l.getAttribute('href'), c.url).href; } catch (e) { return; }
+              if (sheets.has(href)) return;
+              sheets.add(href);
+              var link = document.createElement('link');
+              link.rel = 'stylesheet';
+              link.href = href;
+              head.appendChild(link);
+            });
+            doc.querySelectorAll('head style').forEach(function(st){
+              if (styles.has(st.textContent)) return;
+              styles.add(st.textContent);
+              var style = document.createElement('style');
+              style.textContent = st.textContent;
+              head.appendChild(style);
+            });
+            // Scripts never run from a spliced chapter.
+            doc.body.querySelectorAll('script').forEach(function(s){ s.remove(); });
+            var lang = doc.documentElement.getAttribute('lang')
+              || doc.documentElement.getAttribute('xml:lang');
+            var s = section(c.i, doc.body, lang);
+            // A linear="no" page (a cover, a pop-up) stands after the
+            // reading order, reachable by its links but never a stop for
+            // the arrow keys — the cover's title is no next heading.
+            if (c.aside) s.setAttribute('data-origami-aside', '');
+            Array.prototype.forEach.call(doc.body.childNodes, function(node){
+              s.appendChild(document.importNode(node, true));
+            });
+            rebase(s, c.url);
+            document.body.appendChild(s);
+          });
+        })();
+        """
+    }
 
     /// The quote-link enhancer. Every `origamitext://` anchor is a live link
     /// (a solid-underlined `(Author, Year)` — clicking it opens the target,

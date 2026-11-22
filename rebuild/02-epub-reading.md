@@ -324,6 +324,41 @@ a transparent background (`drawsBackground = false`, clear under-page
 colour), so the themed native background shows through any repaint gap,
 and back/forward swipe gestures are off.
 
+**One scroll (22 November 2026).** In Scroll, a book with more than one
+chapter reads as one page (`readsAsOneScroll`). The exceptions are
+fixed-layout books and books with `scripted` documents, which keep one
+chapter per page.
+- `pageURL` is always the first chapter. `spliceScript(chapters:)` is the
+  first `atDocumentEnd` user script, so every later reader script sees the
+  whole book.
+- The splice:
+  - wraps the page's own body in `section.origami-chapter#origami-chapter-0`
+    (`data-chapter="0"`, the body's class moved onto it);
+  - parses every later chapter (XHTML, else HTML) and appends its body as
+    `#origami-chapter-N`, with its body class, `dir` and `lang`, and its
+    scripts removed;
+  - adds each chapter's stylesheets and `<style>` once, before the theme;
+  - resolves `src`, `href`, `poster`, `srcset` and `xlink:href` against the
+    chapter's own file;
+  - turns links to a book chapter into `#id`, or `#origami-chapter-N` for a
+    chapter's top.
+- `chapterIndex` is then the chapter in view. The progress script reports
+  `{chapter, fraction}`, the fraction being through that chapter's section:
+  `(scrollY − top) ÷ max(height − innerHeight, 0)`. The coordinator then
+  calls `onChapterInView`, which sets `chapterIndex` with
+  `chapterScrolledIntoView`, so Read Aloud is not stopped.
+- A chapter asked for from outside scrolls with
+  `origamiScrollToChapter(n, f)`, landing again after 400 ms only if the
+  reader has not moved. A move to a chapter's top needs `chapterJumpStamp`
+  (the chapter stepper, a whole-book Find hit, reading on). A `chapterIndex`
+  that merely differs from the page's report never moves the page: a stale
+  value mid-scroll used to throw the reader back to an earlier chapter. A fragment is
+  looked up in its chapter's section first. A whole-book Find hit places a
+  collapsed selection at the section's start, then finds forward.
+- `#origami-chapter-N` links go to `onBookLink(N, nil)`.
+- No chapter footer is added. Saved positions, bookmarks and `linkHistory`
+  keep their (chapter, fraction) form.
+
 `Coordinator.webView(_:decidePolicyFor:preferences:decisionHandler:)`
 applies these rules, in order:
 
@@ -352,7 +387,7 @@ order:
 6. `origamiPaintAnnotations(list)`.
 7. `injectChapterFooter`: for books with more than one chapter, centred
    "‹ Previous Chapter" / "Next Chapter ›" buttons, swapped for
-   right-to-left books.
+   right-to-left books. Not in one scroll.
 8. `origamiFindCitationAnchors()`.
 
 **Scrolling to a fragment** (`Coordinator.scrollToFragment`):
@@ -490,7 +525,7 @@ and U+2029. JSON arguments also have U+2028/U+2029 escaped.
 | `origamiReadAloudUnits()` | When `readAloudStamp` changes. Returns `{sentences, start}` as a JSON string. |
 | `origamiReadAloudMark(i)`, `origamiOverlayMark(id)` | The spoken sentence or narrated element changes |
 | `origamiFindCitationAnchors()` | After load |
-| `headingStepScript(direction)` | Down/Up arrow (§4.7) |
+| `headingStepScript(direction)` | Arrows in Scroll: ±1 top-level heading, ±2 a screen (§4.7) |
 | Native find (`WKWebView.find`, case-insensitive, wraps) | When `findStamp` changes; an empty text clears |
 
 ### 4.5 Annotation painting algorithm
@@ -586,7 +621,7 @@ any paragraph has a `speaker`.
 | **Scroll** | `faithful` | The book's own pages in the web view. Column width `effectiveMeasure` em (Wide 46 / Medium 38 / Narrow 32), centred. **Margins** either side. One em = `16 × size% / 100` px. Column = `(measure + 3) × em`. Each margin = `floor((width − column) / 2)`, shown only if ≥ 120 pt; the right margin has 14 pt trailing padding. Margins are not shown for fixed layout, or when neither side is Annotation and the book has no table of contents. | `EPUBReaderScreen.faithfulReader`, `marginsLayer` |
 | **Full Width** | `scroll` | No longer a choice of its own. A stored `scroll` value is read as Scroll unless a fold or find-fold stands; then the native article fills the window width (`maxWidth: .infinity`). | `EPUBReaderScreen.readerMode` |
 | **Horizontal** | `horizontal` | Pages side by side. Page count = `min(max(floor(width/460), 2), pageCount)`. Pages are built by `OrigamiReading.horizontalColumns` (below). Prev/Next (← →) move one page at a time; ▲ ▼ (↑ ↓) jump to the previous or next article — the nearest page carrying a heading at the document's top level (`articleStart`) — which then stands in the leftmost page. A two-finger sideways swipe of more than 60 px turns one page, once per gesture, only when more than 2 pages are showing; momentum is ignored. Label: "Title — i–j of N". | `OrigamiReadingView.horizontalView`, `horizontalPageCount`, `turnPages`, `articleStart`, `jumpToArticle` |
-| **Focus** | `focus` | One page (one section, or as much of a long one as the screen holds) at a time. Focus pages are sized to the screen (`focusWordsPerPage`, 21 November 2026). The page's area is reported by `onGeometryChange`; lines = (height − 80) ÷ (font line height + line spacing × 2); words per line = column width ÷ the body font's average word; the product × 0.73 (× 0.45 with Step); rounded down to 25s; never under 300. A figure weighs a third of the budget. A change of budget keeps the first words on screen (`keepPlace`). Column 560 pt windowed, or the measure in full screen; padding 40. Font delta + 1, line spacing × 2. Sub-modes: **Sentence** (one sentence at a time, 18 + delta pt, ← →), **Paragraph** (one paragraph at a time), **Word** (RSVP, 44 + delta pt, 60…800 wpm in steps of 25, default 250, back/forward 5 words). **Focus options** (Author's, 20 November 2026), in the middle of Focus's page bar where the book's name and page number stood (`focusOptionsBar`, moved there 21 November 2026; on = semibold, a point larger): *Paragraph Fade*, *Sentence Fade*, *Sentence Flow Fade* (at most one on, clicking the chosen one turns it off; text outside the point at alpha 0.25, Flow's neighbouring sentences at 1 − 0.55 × 0.75; the heading fades too), then *Clean* (annotation inks left off), *Emphasis* (`FocusEmphasis.swift`, 21 November 2026: every word in the text's own ink except the very ordinary ones — NLTagger determiners, conjunctions, prepositions, pronouns, particles, and forms of be/have/do and the modals — at alpha 0.5, and each sentence's key words bold; the key sentence is still found (not shown since 21 November 2026), by 0.45 × closeness to the paragraph's `NLEmbedding` sentence centroid + 0.35 × shared rare words with the other sentences + 0.2 × position (first 1, last 0.4); key words are NLTagger nouns, verbs, adjectives and names, ranked by the book's paragraph idf, names + 0.5, idf ≥ 0.55 × log N, none under 8 words, one per sentence, two from 25; analysed off the main thread in batches of 12, the page redrawing on `stamp`; remembered as `origamiFocusEmphasis`) and *Step* (each sentence-ending space shown as U+2029 by Author's `isStepBreak` rule, line spacing 0 inside a sentence, paragraph spacing = line spacing + half the font's line height; copy and selection read the breaks as spaces). All three remembered (`origamiFocusFade`, `origamiFocusClean`, `origamiFocusStep`), display only, and only in the Focus column (disabled in Sentence, Paragraph and Word). The fade's point (`FadePoint`) is the section's first paragraph until a click moves it; ↓ or Space step it on a sentence (a paragraph for Paragraph Fade), ↑ or ⇧Space back, and in Focus these take Space from Read Aloud; stepping goes past the end into the next section. Esc, or a double-clicked heading, leaves Focus for Scroll at that heading (`leaveFocus`). | `focusView`, `focusOptionsBar`, `paragraphFade`, `stepFadePoint`, `SelectableParagraph.applyFade`/`applyStep`, `focusColumn`, `rsvpOverlay`, `sentenceDisplay`, `paragraphDisplay` |
+| **Focus** | `focus` | One page (one section, or as much of a long one as the screen holds) at a time. Focus pages are sized to the screen (`focusWordsPerPage`, 21 November 2026). The page's area is reported by `onGeometryChange`; lines = (height − 80) ÷ (font line height + line spacing × 2); words per line = column width ÷ the body font's average word; the product × 0.73 (× 0.45 with Step); rounded down to 25s; never under 300. A figure weighs a third of the budget. A change of budget keeps the first words on screen (`keepPlace`). Column 560 pt windowed, or the measure in full screen; padding 40. Font delta + 1, line spacing × 2. Sub-modes: **Sentence** (one sentence at a time, 18 + delta pt, ← →), **Paragraph** (one paragraph at a time), **Word** (RSVP, 44 + delta pt, 60…800 wpm in steps of 25, default 250, back/forward 5 words). **Focus options** (Author's, 20 November 2026), in the middle of Focus's page bar where the book's name and page number stood (`focusOptionsBar`, moved there 21 November 2026; on = semibold, a point larger): *Paragraph Fade*, *Sentence Fade*, *Sentence Flow Fade* (at most one on, clicking the chosen one turns it off; text outside the point at alpha 0.25, Flow's neighbouring sentences at 1 − 0.55 × 0.75; the heading fades too), then *Clean* (annotation inks left off), *Emphasis* (`FocusEmphasis.swift`, 21 November 2026: every word in the text's own ink except the very ordinary ones — NLTagger determiners, conjunctions, prepositions, pronouns, particles, and forms of be/have/do and the modals — at alpha 0.5, and each sentence's key words bold; the key sentence is still found (not shown since 21 November 2026), by 0.45 × closeness to the paragraph's `NLEmbedding` sentence centroid + 0.35 × shared rare words with the other sentences + 0.2 × position (first 1, last 0.4); key words are NLTagger nouns, verbs, adjectives and names, ranked by the book's paragraph idf, names + 0.5, idf ≥ 0.55 × log N, none under 8 words, one per sentence, two from 25; analysed off the main thread in batches of 12, the page redrawing on `stamp`; remembered as `origamiFocusEmphasis`) and *Step* (each sentence-ending space shown as U+2029 by Author's `isStepBreak` rule, line spacing 0 inside a sentence, paragraph spacing = line spacing + half the font's line height; copy and selection read the breaks as spaces). All three remembered (`origamiFocusFade`, `origamiFocusClean`, `origamiFocusStep`), display only, and only in the Focus column (disabled in Sentence, Paragraph and Word). The fade's point (`FadePoint`) is the section's first paragraph until a click moves it; Space steps it on a sentence (a paragraph for Paragraph Fade), ⇧Space back (↑ ↓ are the level 1 headings, as in Spread, since 22 November 2026), and in Focus these take Space from Read Aloud; stepping goes past the end into the next section. Esc, or a double-clicked heading, leaves Focus for Scroll at that heading (`leaveFocus`). | `focusView`, `focusOptionsBar`, `paragraphFade`, `stepFadePoint`, `SelectableParagraph.applyFade`/`applyStep`, `focusColumn`, `rsvpOverlay`, `sentenceDisplay`, `paragraphDisplay` |
 | **Transcript** | `transcript` | Consecutive paragraphs with the same speaker form one turn. The speaker name is a headline; turns are indented 12 pt with a 3 pt rule. | `transcriptView` |
 | **Outline ▸ Outline / Overview / Citations** | fold level > 0 | Native folded view (algorithm below). Overview opens its own page (§5.5). Citations shows each section's cited works. Choosing the same shape again unfolds. | `ReadingFootBar.outlineGroup`, `choose`, `OrigamiReadingView.foldedView` |
 | **References** | `readingReferencesOn` | A page of the works this document cites (Title / Author / Date / Map views). Covered by another chapter. | `ReferencesScreen.swift` |
@@ -669,11 +704,11 @@ The result is cached by a signature of every input.
 
 | Input | Where | Effect |
 |---|---|---|
-| ← / → | Scroll | Open the previous or next book in the same venue, else in the shown shelf (pinned books first). Beeps at either end. |
-| ↓ / ↑ | Scroll | Next or previous heading. The paper title is skipped when no text stands above it. Up past the first heading goes to the top. |
+| ↑ / ↓ | Scroll | A screen back or on (the visible height less 40 px, as Page Down). EPUBs: `headingStepScript(±2)` lands on a whole line: ↓ brings the first line not wholly visible to the top, and ↑ brings the first line not wholly above −(height − 40) to the top. The gap above is half that line's height, but always at least 2 px less than the space to the line before, so none of that line shows. The line rects come from `Range.getClientRects` on text nodes plus img/svg/video/canvas/hr boxes, collected within one window height of the target; elements wholly outside are skipped. A plain screen scroll is used if nothing is found, or if the line found starts within 40 px of the top (a figure taller than the window); native documents: `scrollStep` on `ScrollPlaceBox`'s offset and height (22 November 2026; before, ← → opened the neighbouring book) |
+| → / ← | Scroll | Next or previous heading of the top two levels present (level 1 and 2, 22 November 2026; level 1 alone before). Headings inside a spliced `linear="no"` chapter (`data-origami-aside`, found by `nonLinearChapters` from the OPF; the importer puts these chapters after the reading order) are not stops and do not count towards the levels. Without this, a cover's lone h1 at the end pulled → past the whole book. Counted from the heading last stepped to while the page is still gliding there (1.5 s), or while it stands where that step left it (a heading near the end that could not reach the top); otherwise from the scroll position. `window.origamiHeadingStepLast` — the shallowest heading level present. The paper title is skipped when no text stands above it. Up past the first goes to the top. Native documents read heading tops recorded by `onGeometryChange` in `origamiPage` |
 | ← / → | Horizontal, Focus, Sentence | Turn one page or step |
-| ↓ / ↑ | Horizontal | Next or previous article (top-level heading), shown in the leftmost page |
-| ↓ / ↑, Space / ⇧Space | Focus, with a fade on | Move the fade's point a sentence (or paragraph) on or back; Space does not start Read Aloud here |
+| ↓ / ↑ | Horizontal, Focus | Next or previous article (top-level heading), shown in the leftmost page |
+| Space / ⇧Space | Focus, with a fade on | Move the fade's point a sentence (or paragraph) on or back; Space does not start Read Aloud here |
 | Esc | Focus | Leave Focus for Scroll at the section's heading |
 | ⌘F | anywhere | Library find (in the book when the list is hidden). "Find in Book" opens the book's find bar; if text is selected in a native mode, it opens the find-fold instead. |
 | ⌘G / ⇧⌘G | book | Next or previous match |
