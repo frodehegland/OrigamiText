@@ -3414,6 +3414,27 @@ final class VisionModel {
     /// once the panel stands.
     var roomReadingRequest: String?
 
+    #if os(visionOS)
+    /// A knowledge chandelier asked for from a reading's foot bar (26 Nov
+    /// 2026): the room hangs it, or puts it away.
+    var chandelierRequest: ReadingChandelier.Request?
+    /// The reading whose chandelier hangs in the room now.
+    var chandelierDocID: String? {
+        guard let request = chandelierRequest, request.layoutIndex != nil else { return nil }
+        return request.docID
+    }
+
+    /// The reading's first chandelier hung, or the one hanging put away.
+    func toggleChandelier(_ docID: String) {
+        if chandelierDocID == docID {
+            chandelierRequest = .init(docID: docID, layoutIndex: nil)
+            return
+        }
+        let index = document(docID)?.layouts.firstIndex { $0.chandelier != nil }
+        chandelierRequest = .init(docID: docID, layoutIndex: index)
+    }
+    #endif
+
     /// Opens a book the way the room opens one: its Map up, and the
     /// reading standing in front of the reader.
     func openInRoom(_ record: EPUBRecord) {
@@ -6141,10 +6162,18 @@ struct VisionReaderView: View {
                     })
                     .offset(z: 40)
                 } else if let target = noteTarget {
+                    let note = OrigamiReading.endnote(withID: target.noteID, in: doc)
+                    // Its recording, when it was spoken (26 Nov 2026).
+                    let recording = note.flatMap { OrigamiReading.recordingPath(in: $0.text) }
+                        .flatMap { model.mediaURL($0, docID: docID) }
                     VisionEndnoteSheet(
-                        text: OrigamiReading.endnote(withID: target.noteID, in: doc)
-                            .map { inline($0, doc: doc) }
-                            ?? AttributedString("The document carries no note \(target.noteID).")) {
+                        text: note.map { paragraph -> AttributedString in
+                            var words = paragraph
+                            words.text = OrigamiReading.withoutRecording(paragraph.text)
+                            return inline(words, doc: doc)
+                        }
+                            ?? AttributedString("The document carries no note \(target.noteID)."),
+                        recording: recording, hasRecording: note.map { OrigamiReading.recordingPath(in: $0.text) != nil } ?? false) {
                         noteTarget = nil
                     }
                 }
@@ -7691,6 +7720,15 @@ struct VisionReaderView: View {
                 .disabled(!notes)
                 .opacity(notes ? 1 : 0.35)
                 .help(notes ? "Endnotes — above the page" : "This paper has no endnotes")
+                // The author's knowledge chandelier (26 Nov 2026): only for
+                // a paper that carries one.
+                if doc.layouts.contains(where: { $0.chandelier != nil }) {
+                    separator
+                    modeWord("Chandelier", chosen: model.chandelierDocID == docID) {
+                        model.toggleChandelier(docID)
+                    }
+                    .help("The author's knowledge chandelier — the paper's sections and concepts hung from the ceiling")
+                }
                 // (Focus stands under the page now, 19 Nov 2026, Frode:
                 // ReaderFocusButton.)
                 // (The pose — upright, drafting board, flat — and Pin and Set
@@ -8917,9 +8955,13 @@ struct VisionEndnoteStrip: View {
     }
 
     private func card(_ note: LiquidDoc.Paragraph, doc: LiquidDoc?, lit: Bool, spawned: Bool) -> some View {
-        let words = doc.map { OrigamiReading.inlineAttributed(note.text, in: $0, citations: .authorDate,
+        // A spoken note's words without its recording's link; the
+        // recording a Play button on the card (26 Nov 2026).
+        let plain = OrigamiReading.withoutRecording(note.text)
+        let recordingPath = OrigamiReading.recordingPath(in: note.text)
+        let words = doc.map { OrigamiReading.inlineAttributed(plain, in: $0, citations: .authorDate,
                                                             appearance: .dark) }
-            ?? AttributedString(note.text)
+            ?? AttributedString(plain)
         return Button {
             model.focusEndnote(note.id, in: docID)
         } label: {
@@ -8944,6 +8986,15 @@ struct VisionEndnoteStrip: View {
             .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottomTrailing) {
+            if let recordingPath {
+                NoteRecordingButton(url: model.mediaURL(recordingPath, docID: docID))
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.mini)
+                    .padding(4)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if spawned {
                 Button {
@@ -9161,6 +9212,8 @@ struct VisionMediaPlayer: View {
 
 private struct VisionEndnoteSheet: View {
     let text: AttributedString
+    var recording: URL? = nil
+    var hasRecording = false
     let onClose: () -> Void
 
     var body: some View {
@@ -9183,6 +9236,10 @@ private struct VisionEndnoteSheet: View {
                     .tint(.primary)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if hasRecording {
+                NoteRecordingButton(url: recording)
+                    .padding(.bottom, 14)
             }
         }
         .frame(width: 420, height: 280)

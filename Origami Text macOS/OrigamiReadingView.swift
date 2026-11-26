@@ -1120,9 +1120,14 @@ struct OrigamiReadingView: View {
             CitationCardSheet(doc: doc, key: target.key)
         }
         .sheet(item: $noteTarget) { target in
-            EndnoteSheet(text: OrigamiReading.endnote(withID: target.noteID, in: doc)
-                .map { rendered($0.text) }
-                ?? AttributedString("The document carries no note \(target.noteID)."))
+            let note = OrigamiReading.endnote(withID: target.noteID, in: doc)
+            // Its recording, when it was spoken (26 Nov 2026).
+            let recording = note.flatMap { OrigamiReading.recordingPath(in: $0.text) }.map { raw in
+                doc.fileURL.appendingPathComponent(raw.removingPercentEncoding ?? raw)
+            }
+            EndnoteSheet(text: note.map { rendered(OrigamiReading.withoutRecording($0.text)) }
+                ?? AttributedString("The document carries no note \(target.noteID)."),
+                         recording: recording)
         }
         .sheet(item: $figureTarget) { target in
             FigureJumpSheet(doc: doc, paragraphID: target.paragraphID)
@@ -6003,6 +6008,7 @@ struct FigureJumpSheet: View {
 private struct EndnoteSheet: View {
     @Environment(\.dismiss) private var dismiss
     let text: AttributedString
+    var recording: URL? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -6014,6 +6020,7 @@ private struct EndnoteSheet: View {
             }
             .frame(maxHeight: 260)
             HStack {
+                if let recording { NoteRecordingButton(url: recording) }
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)

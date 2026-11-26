@@ -274,6 +274,8 @@ struct EPUBMapView: View {
     /// The Concepts ladder off the left forearm — Interatlas's levels,
     /// carrying the reader's macOS concepts.
     @State private var conceptLadder = ConceptLadder()
+    /// An author's knowledge chandelier, hung from the room's ceiling.
+    @State private var chandelier = ReadingChandelier()
     @State private var faceTurner = CardFaceTurner()
     /// Every real surface in the room, for a lifted card to rest on.
     @State private var roomSurfaces = RoomSurfaces()
@@ -2908,6 +2910,13 @@ struct EPUBMapView: View {
             .onChange(of: model.roomReadingRequest) {
                 openRequestedReading()
             }
+            // A reading's Chandelier (26 Nov 2026).
+            .onChange(of: model.chandelierRequest) {
+                chandelier.handle(model.chandelierRequest, model: model)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ReadingChandelierRelayout.name)) { _ in
+                chandelier.relayout()
+            }
             // Horizontal chosen (or left) in a reading's foot bar: the
             // panel must be allowed to become as wide as the reading
             // now asks for.
@@ -4105,6 +4114,9 @@ struct EPUBMapView: View {
                              })
             cardTick.targetScale = { [cardSizes] in cardSizes.targetScale[$0] }
             cardTick.ceilingHeight = { [roomSurfaces] in roomSurfaces.ceilingHeight() ?? MapCardTick.usualCeiling }
+            chandelier.ceilingHeight = { [roomSurfaces] in roomSurfaces.ceilingHeight() }
+            chandelier.headPose = { [faceTurner] in faceTurner.headPose() }
+            chandelier.install(in: content)
             cardTick.faceShift = { [spaceJelly] node in spaceJelly.faceShift(node) }
             cardTick.stillOpen = { id in
                 items.first(where: { $0.id == id }).map { $0.isSelected && $0.showsAbstract } ?? false

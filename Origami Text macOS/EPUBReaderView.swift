@@ -3011,7 +3011,7 @@ struct EPUBReaderView: NSViewRepresentable {
                 }
                 guard let reqID = body["reqId"] as? String else { return }
                 webView.evaluateJavaScript(
-                    "window.origamiInsertEndnote(\(Self.jsStringLiteral(reqID)), \(Self.jsStringLiteral(text)));")
+                    "window.origamiInsertEndnote(\(Self.jsStringLiteral(reqID)), \(Self.jsStringLiteral(OrigamiReading.withoutRecording(text))));")
             case "transclude":
                 // The reader asked for the source passage of a quote link.
                 // Prefer the live source paragraph; fall back to the quoted
@@ -5279,7 +5279,12 @@ final class ReaderWebView: WKWebView {
         definitionPopover?.close()
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: NotePopup(text: text))
+        // A spoken note's recording, a Play button under its words (26 Nov 2026).
+        let recording = OrigamiReading.recordingPath(in: text).map { raw in
+            URL(fileURLWithPath: raw.removingPercentEncoding ?? raw)
+        }
+        popover.contentViewController = NSHostingController(
+            rootView: NotePopup(text: OrigamiReading.withoutRecording(text), recording: recording))
         definitionPopover = popover
         let anchor = NSRect(x: pagePoint.x - 2, y: pagePoint.y - 2, width: 4, height: 4)
         popover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
@@ -5457,13 +5462,17 @@ private struct GlossaryDefinitionPopup: View {
 /// A footnote or endnote, read in a popover beside its mark.
 private struct NotePopup: View {
     let text: String
+    var recording: URL? = nil
 
     var body: some View {
         ScrollView {
-            Text(text)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let recording { NoteRecordingButton(url: recording) }
+            }
+            .padding(14)
         }
         .frame(width: 360)
         .frame(maxHeight: 320)

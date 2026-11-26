@@ -297,10 +297,24 @@ nonisolated enum OrigamiEPUBImporter {
                     y: (node["y"] as? NSNumber)?.doubleValue ?? 0,
                     z: (node["z"] as? NSNumber)?.doubleValue ?? 0)
             }
+            // A knowledge chandelier in the view (Author, 26 Nov 2026).
+            let hung = (view["diagram"] as? [String: Any])?["chandelier"] as? [String: Any]
+            let pendants = dictionaries(hung?["pendants"]).compactMap { pendant -> LiquidDoc.Layout.Chandelier.Pendant? in
+                guard let id = pendant["id"] as? String, let ref = pendant["ref"] as? String else { return nil }
+                return LiquidDoc.Layout.Chandelier.Pendant(
+                    id: id, kind: pendant["kind"] as? String ?? "concept", ref: ref,
+                    x: (pendant["x"] as? NSNumber)?.doubleValue ?? 0,
+                    z: (pendant["z"] as? NSNumber)?.doubleValue ?? 0,
+                    drop: (pendant["drop"] as? NSNumber)?.doubleValue ?? 1,
+                    hangsFrom: pendant["hangsFrom"] as? String)
+            }
+            let chandelier = pendants.isEmpty ? nil : LiquidDoc.Layout.Chandelier(
+                ceiling: (hung?["ceiling"] as? NSNumber)?.doubleValue ?? 2.5, pendants: pendants)
             return LiquidDoc.Layout(index: position + 1,
                                     name: view["name"] as? String ?? "View \(position + 1)",
                                     positions: positions,
-                                    sourceID: view["id"] as? String)
+                                    sourceID: view["id"] as? String,
+                                    chandelier: chandelier)
         }
         let mapConnections: [LiquidDoc.MapConnection] = dictionaries(map?["connections"]).compactMap {
             guard let from = $0["from"] as? String, let to = $0["to"] as? String else { return nil }
@@ -553,6 +567,17 @@ nonisolated enum OrigamiEPUBImporter {
                       .trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty, notedIDs.insert(id).inserted else { continue }
             notes.append(LiquidDoc.Paragraph(id: id, heading: nil, text: text))
+        }
+        // A note the record already gave keeps its words, and takes the
+        // recording the page's aside carries (26 Nov 2026).
+        for footnote in capturedFootnotes where notedIDs.contains(footnote.id) {
+            guard let link = OrigamiReading.recordingPath(in: footnote.text).map(OrigamiReading.recordingLink),
+                  let index = notes.firstIndex(where: { $0.id == footnote.id }),
+                  OrigamiReading.recordingPath(in: notes[index].text) == nil else { continue }
+            let fallback = "A recording of this note."
+            let words = notes[index].text.replacingOccurrences(of: fallback, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            notes[index].text = words + (words.isEmpty ? "" : " ") + link
         }
         for footnote in capturedFootnotes where notedIDs.insert(footnote.id).inserted {
             notes.append(LiquidDoc.Paragraph(id: footnote.id, heading: nil,
@@ -2529,13 +2554,28 @@ nonisolated enum OrigamiEPUBImporter {
                     // after the body, never inlined as a stray
                     // paragraph.
                     if let id = element.attributes["id"] {
-                        let text = element.elements
+                        var text = element.elements
                             .map {
                                 collapsedLineBreaks(inlineText(
                                     of: $0, addressByCitationID: addressByCitationID))
                             }
                             .joined(separator: " ")
                             .trimmingCharacters(in: .whitespacesAndNewlines)
+                        // The note's own recording (Author, 26 Nov 2026):
+                        // a Play link in place of the player's fallback words,
+                        // which the note's views turn into a player.
+                        if let audio = element.firstDescendant(named: "audio"),
+                           let src = audio.attributes["src"]
+                            ?? audio.firstDescendant(named: "source")?.attributes["src"], !src.isEmpty {
+                            let fallback = audio.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !fallback.isEmpty {
+                                text = text.replacingOccurrences(of: fallback, with: "")
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            let path = joinedPath(contentDir, src)
+                                .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? src
+                            text += (text.isEmpty ? "" : " ") + OrigamiReading.recordingLink(path)
+                        }
                         if !text.isEmpty { footnotes.append((address(id), text)) }
                     }
                 } else {

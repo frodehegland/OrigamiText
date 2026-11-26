@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Foundation
 import NaturalLanguage
@@ -2847,4 +2848,72 @@ nonisolated enum AbstractLinks {
         }
     }
     private static let cache = Cache()
+}
+
+
+// MARK: - A note's recording (26 Nov 2026, Frode)
+
+/// A note spoken in Author carries its voice: the EPUB's note holds an
+/// `<audio>` player, which the importer keeps as a link in the note's
+/// words — `[▶ Recording](origami-media:<path in the book>)` — and the
+/// note's views show as a Play button, here and on the headset.
+extension OrigamiReading {
+    private static let recordingWord = "\u{25B6} Recording"
+
+    static func recordingLink(_ path: String) -> String {
+        "[\(recordingWord)](origami-media:\(path))"
+    }
+
+    /// The book path of a note's recording, if it has one.
+    static func recordingPath(in text: String) -> String? {
+        guard let start = text.range(of: "[\(recordingWord)](origami-media:") else { return nil }
+        guard let end = text[start.upperBound...].firstIndex(of: ")") else { return nil }
+        return String(text[start.upperBound..<end])
+    }
+
+    /// The note's words without the recording's link.
+    static func withoutRecording(_ text: String) -> String {
+        guard let path = recordingPath(in: text) else { return text }
+        return text.replacingOccurrences(of: recordingLink(path), with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Play ↔ Stop for a note's recording.
+struct NoteRecordingButton: View {
+    let url: URL?
+    @State private var player: AVAudioPlayer?
+    @State private var playing = false
+
+    var body: some View {
+        Button {
+            toggle()
+        } label: {
+            Label(playing ? "Stop" : "Play Recording", systemImage: playing ? "stop.fill" : "play.fill")
+        }
+        .disabled(url == nil)
+        .help(url == nil ? "The recording isn't in this book" : "The note as it was spoken")
+        .onDisappear { player?.stop() }
+    }
+
+    private func toggle() {
+        if let player, player.isPlaying {
+            player.stop()
+            playing = false
+            return
+        }
+        guard let url, let made = try? AVAudioPlayer(contentsOf: url) else { return }
+        #if os(visionOS) || os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+        player = made
+        made.play()
+        playing = true
+        let duration = made.duration
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(duration + 0.1))
+            if player === made, !made.isPlaying { playing = false }
+        }
+    }
 }

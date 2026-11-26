@@ -1104,6 +1104,30 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
         /// The saved View's own identity in the source document, when it
         /// has one — exporters keep it rather than substituting indices.
         var sourceID: String? = nil
+        /// A knowledge chandelier the author hung in this view (Author,
+        /// 26 Nov 2026): the view record's `diagram.chandelier`.
+        var chandelier: Chandelier? = nil
+
+        /// Sections and concepts hung from the ceiling on lines, in
+        /// metres from the crown — the point on the ceiling over the
+        /// middle: x right and z toward the reader as the author hung it,
+        /// `drop` down from the ceiling to the pendant's middle.
+        struct Chandelier: Hashable, Sendable {
+            struct Pendant: Hashable, Sendable {
+                let id: String
+                /// "concept" or "section".
+                let kind: String
+                /// The concept's id, or the section heading's stable id.
+                let ref: String
+                var x: Double
+                var z: Double
+                var drop: Double
+                /// Another pendant's id; nil: the ceiling.
+                var hangsFrom: String?
+            }
+            var ceiling: Double
+            var pendants: [Pendant]
+        }
     }
 
     /// One drawn connection between two nodes of the shared pool.

@@ -4126,7 +4126,8 @@ final class AppModel {
         for chapter in chapters {
             guard let html = try? String(contentsOf: chapter, encoding: .utf8),
                   let text = Self.elementText(in: html, matchingID: id) else { continue }
-            return text
+            return Self.withRecording(text, in: html,
+                                      idPattern: NSRegularExpression.escapedPattern(for: id), chapter: chapter)
         }
         // A re-exported chaptered book prefixes its ids per chapter
         // (s2-en-1) while the dagger still carries the document's own
@@ -4134,9 +4135,33 @@ final class AppModel {
         for chapter in chapters {
             guard let html = try? String(contentsOf: chapter, encoding: .utf8),
                   let text = Self.elementText(in: html, matchingIDSuffix: id) else { continue }
-            return text
+            return Self.withRecording(text, in: html,
+                                      idPattern: "[^\"]*-\(NSRegularExpression.escapedPattern(for: id))", chapter: chapter)
         }
         return nil
+    }
+
+    /// A spoken note (Author, 26 Nov 2026): its `<audio>` player's words
+    /// taken out, the recording's link put in — its file beside the
+    /// chapter — for the popup to play.
+    private static func withRecording(_ text: String, in html: String, idPattern: String, chapter: URL) -> String {
+        let pattern = "<aside\\b[^>]*\\b(?:id|data-id)=\"\(idPattern)\"[^>]*>(.*?)</aside>"
+        guard let element = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]),
+              let match = element.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let innerRange = Range(match.range(at: 1), in: html) else { return text }
+        let inner = String(html[innerRange])
+        guard let audio = try? NSRegularExpression(pattern: "<audio\\b[^>]*\\bsrc=\"([^\"]+)\"[^>]*>(.*?)</audio>",
+                                                   options: [.dotMatchesLineSeparators, .caseInsensitive]),
+              let found = audio.firstMatch(in: inner, range: NSRange(inner.startIndex..., in: inner)),
+              let srcRange = Range(found.range(at: 1), in: inner) else { return text }
+        let src = String(inner[srcRange]).removingPercentEncoding ?? String(inner[srcRange])
+        let fallback = Range(found.range(at: 2), in: inner).map { String(inner[$0]) }?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var words = fallback.isEmpty ? text : text.replacingOccurrences(of: fallback, with: "")
+        words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let file = chapter.deletingLastPathComponent().appendingPathComponent(src).standardizedFileURL
+        let path = file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.path
+        return words + (words.isEmpty ? "" : " ") + OrigamiReading.recordingLink(path)
     }
 
     // MARK: - Glossary of the open book (Show Definition)
