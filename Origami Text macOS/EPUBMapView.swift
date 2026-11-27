@@ -276,6 +276,8 @@ struct EPUBMapView: View {
     @State private var conceptLadder = ConceptLadder()
     /// An author's knowledge chandelier, hung from the room's ceiling.
     @State private var chandelier = ReadingChandelier()
+    /// The Chandelier Sculpture's concepts, under each hanging paper.
+    @State private var roomChandelier = RoomChandelierConcepts()
     @State private var faceTurner = CardFaceTurner()
     /// Every real surface in the room, for a lifted card to rest on.
     @State private var roomSurfaces = RoomSurfaces()
@@ -2916,6 +2918,7 @@ struct EPUBMapView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: ReadingChandelierRelayout.name)) { _ in
                 chandelier.relayout()
+                roomChandelier.relayout()
             }
             // Horizontal chosen (or left) in a reading's foot bar: the
             // panel must be allowed to become as wide as the reading
@@ -4117,6 +4120,7 @@ struct EPUBMapView: View {
             chandelier.ceilingHeight = { [roomSurfaces] in roomSurfaces.ceilingHeight() }
             chandelier.headPose = { [faceTurner] in faceTurner.headPose() }
             chandelier.install(in: content)
+            roomChandelier.install(in: content)
             cardTick.faceShift = { [spaceJelly] node in spaceJelly.faceShift(node) }
             cardTick.stillOpen = { id in
                 items.first(where: { $0.id == id }).map { $0.isSelected && $0.showsAbstract } ?? false
@@ -8013,7 +8017,7 @@ struct EPUBMapView: View {
     /// line to each of its papers.
     enum RoomShape: String, CaseIterable {
         case timeline, meaning, themes, concepts, authors, people, images, constellation, colours, weight, landscape,
-             citations, territory, faults, exhibition
+             citations, territory, faults, exhibition, chandelier
 
         var title: String {
             switch self {
@@ -8033,6 +8037,7 @@ struct EPUBMapView: View {
             case .territory: "Your Territory"
             case .faults: "Fault Lines"
             case .exhibition: "Exhibition"
+            case .chandelier: "Chandelier"
             }
         }
     }
@@ -8092,7 +8097,8 @@ struct EPUBMapView: View {
                                       RoomShape.meaning.rawValue, RoomShape.images.rawValue,
                                       RoomShape.constellation.rawValue, RoomShape.colours.rawValue,
                                       RoomShape.weight.rawValue, RoomShape.landscape.rawValue,
-                                      RoomShape.territory.rawValue, RoomShape.exhibition.rawValue]
+                                      RoomShape.territory.rawValue, RoomShape.exhibition.rawValue,
+                                      RoomShape.chandelier.rawValue]
         if corpus != nil { available.insert(RoomShape.citations.rawValue) }
         if !(corpus?.stances ?? []).isEmpty { available.insert(RoomShape.faults.rawValue) }
         if !(corpus?.themes ?? []).isEmpty { available.insert(RoomShape.themes.rawValue) }
@@ -8120,7 +8126,12 @@ struct EPUBMapView: View {
     /// for one without), handed to the tick that keeps it under its card.
     private func stageExhibition(_ built: inout [EPUBMapItem]) {
         let exhibiting = roomShape?.shape == RoomShape.exhibition.rawValue
-        let ceiling = roomShape?.ceiling ?? false
+        // The Chandelier hangs every paper from the ceiling, whatever
+        // Connect to Ceiling says.
+        let chandeliering = roomShape?.shape == RoomShape.chandelier.rawValue
+        let ceiling = chandeliering || (roomShape?.ceiling ?? false)
+        var hungConcepts: [String: [RoomChandelierConcepts.Concept]] = [:]
+        var pieceOf: [String: BoundVolume.Article]?
         let grounded = exhibiting || ceiling || (roomShape?.grounded ?? false)
         let reader = spaceShift + documentsShift
         var leaning: Set<String> = []
@@ -8137,7 +8148,17 @@ struct EPUBMapView: View {
                 }
             }
             if grounded { stands[item.id] = item.tagColors.first ?? "" }
+            if chandeliering {
+                let named = chandelierConcepts(item.id) {
+                    if let known = pieceOf { return known }
+                    let index = model.roomPieceIndex()
+                    pieceOf = index
+                    return index
+                }
+                if !named.isEmpty { hungConcepts[item.id] = named }
+            }
         }
+        roomChandelier.hang(hungConcepts)
         // Out of the Exhibition: its cards stand upright again.
         for id in cardTick.leaning.subtracting(leaning) { cardTick.heldFacing[id] = nil }
         cardTick.leaning = leaning
@@ -8200,6 +8221,7 @@ struct EPUBMapView: View {
         case .territory: runTerritoryShape()
         case .faults: runFaultLinesShape()
         case .exhibition: runExhibitionShape()
+        case .chandelier: runChandelierShape()
         default:
             let targets = shapeTargets()
             guard targets.count > 2 else { return }
@@ -8275,6 +8297,77 @@ struct EPUBMapView: View {
         NodeGlide.open()
         applyWatchPositions3D(placedNow, heights: 0.6...2.6)
     }
+
+    /// The Chandelier (27 Nov 2026, Author's knowledge chandelier, after
+    /// Eric): the papers hung from the ceiling in a ring, oldest nearest
+    /// the reader and on round to the right, 0.7 m below the ceiling as
+    /// Author hangs a document's sections — each one's concepts hanging
+    /// under it (`RoomChandelierConcepts`). The ring is 1.4 m ahead, its
+    /// middle further off when it is wider than that, so the reader stands
+    /// outside it; the ceiling the headset found, never more than 1.6 m
+    /// over the head.
+    private func runChandelierShape() {
+        let targets = shapeTargets().sorted {
+            let a = watchDate($0.id), b = watchDate($1.id)
+            return a != b ? a < b : $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+        guard !targets.isEmpty else { return }
+        let pose = faceTurner.headPose()
+        let head = pose?.position ?? (spaceShift + documentsShift + SIMD3<Float>(0, 1.6, 0))
+        var forward = pose.map { SIMD3<Float>($0.forward.x, 0, $0.forward.z) } ?? SIMD3<Float>(0, 0, -1)
+        forward = simd_length(forward) > 0.01 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        let found = roomSurfaces.ceilingHeight() ?? MapCardTick.usualCeiling
+        let ceiling = min(max(found, head.y + 0.5), head.y + 1.6)
+        // Room round the ring for each: a card's width and a gap.
+        let radius = max(0.45, Float(targets.count) * (Self.columnPitch + 0.08) / (2 * .pi))
+        let middle = head + forward * max(1.4, radius + 0.6)
+        let turn = atan2(-forward.x, -forward.z)
+        var placedNow: [String: SIMD3<Float>] = [:]
+        for (index, item) in targets.enumerated() {
+            // The first nearest the reader (+z), on round to the right.
+            let angle = Float(index) / Float(targets.count) * 2 * .pi + turn
+            placedNow[item.id] = SIMD3<Float>(middle.x + radius * sin(angle), ceiling - 0.7,
+                                              middle.z + radius * cos(angle))
+        }
+        storeShape(.chandelier, labels: [])
+        NodeGlide.open()
+        applyWatchPositions3D(placedNow, heights: 0.6...2.9)
+    }
+
+    /// What hangs under a paper in the Chandelier: the concepts its book
+    /// carries (those its pages use, where the binding says), the reader's
+    /// Defined Concepts it uses, else its keywords — six at most, as
+    /// Author hangs under a section.
+    private func chandelierConcepts(_ id: String, pieces: () -> [String: BoundVolume.Article])
+        -> [RoomChandelierConcepts.Concept] {
+        if let known = Self.chandelierConceptCache[id] { return known }
+        let piece = pieces()[id]
+        var found: [RoomChandelierConcepts.Concept] = []
+        var names = Set<String>()
+        func add(_ title: String, _ detail: String) {
+            let key = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, names.insert(key).inserted else { return }
+            found.append(.init(title: title, detail: detail))
+        }
+        if let doc = model.document(id) {
+            let used = Set(piece?.concepts ?? [])
+            for concept in doc.concepts where used.isEmpty || used.contains(concept.id) {
+                add(concept.name, concept.userDefinition ?? concept.description)
+            }
+        }
+        for name in piece?.definedConcepts ?? [] { add(name, "") }
+        if found.isEmpty {
+            let keywords = piece.map(\.keywords).flatMap { $0.isEmpty ? nil : $0 }
+                ?? model.seriesIndex?.entry(id)?.keywords ?? []
+            for keyword in keywords { add(keyword, "") }
+        }
+        let hung = Array(found.prefix(6))
+        Self.chandelierConceptCache[id] = hung
+        return hung
+    }
+
+    /// Read once a paper: its concepts do not change while the room stands.
+    private static var chandelierConceptCache: [String: [RoomChandelierConcepts.Concept]] = [:]
 
     /// The groups a Shape makes of the papers, each with how typical each
     /// member is (1 where the Shape has no measure of it).
@@ -8356,7 +8449,8 @@ struct EPUBMapView: View {
             }
             return plain([("Many pictures", many), ("Several pictures", several), ("One picture", one)],
                          rest: "Text only")
-        case .timeline, .constellation, .weight, .landscape, .citations, .territory, .faults, .exhibition:
+        case .timeline, .constellation, .weight, .landscape, .citations, .territory, .faults, .exhibition,
+             .chandelier:
             return []
         }
     }

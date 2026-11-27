@@ -5015,27 +5015,30 @@ struct VisionVolumeToolbar: View {
                 // under any Sculpture; the Exhibition has them whatever this says.
                 Divider()
                 let inExhibition = model.currentShapeID == "exhibition"
+                // The Chandelier (27 Nov 2026) hangs from the ceiling always.
+                let inChandelier = model.currentShapeID == "chandelier"
                 Button {
                     model.volumeBarRequest = .init(action: .toggleGrounded)
                 } label: {
-                    if model.roomGrounded || (inExhibition && !model.roomCeiling) {
+                    if !inChandelier, model.roomGrounded || (inExhibition && !model.roomCeiling) {
                         Label("Connect to Ground", systemImage: "checkmark")
                     } else {
                         Text("Connect to Ground")
                     }
                 }
-                .disabled(inExhibition)
+                .disabled(inExhibition || inChandelier)
                 // Connect to Ceiling (9 Nov 2026): lines up to the ceiling,
                 // no plate there — in the Exhibition, in place of the stands.
                 Button {
                     model.volumeBarRequest = .init(action: .toggleCeiling)
                 } label: {
-                    if model.roomCeiling {
+                    if model.roomCeiling || inChandelier {
                         Label("Connect to Ceiling", systemImage: "checkmark")
                     } else {
                         Text("Connect to Ceiling")
                     }
                 }
+                .disabled(inChandelier)
             } label: {
                 Text("Sculptures")
             }

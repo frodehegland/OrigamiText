@@ -284,6 +284,167 @@ final class ReadingChandelier {
     }
 }
 
+/// The room's Chandelier Sculpture (27 Nov 2026, Author's knowledge
+/// chandelier brought to the Map): the room hangs its papers in a ring
+/// from the ceiling, as Author hangs a document's sections; here, under
+/// each paper on lines of its own, the concepts it names — a little apart
+/// and staggered, following the paper wherever it is carried. A tap opens
+/// a concept's definition.
+@MainActor
+final class RoomChandelierConcepts {
+
+    struct Concept: Hashable {
+        let title: String
+        let detail: String
+    }
+
+    private var root: Entity?
+    private var subscription: EventSubscription?
+    private let cardQuery = EntityQuery(where: .has(EPUBNodeIDComponent.self))
+    /// By paper (card) id.
+    private var concepts: [String: [Concept]] = [:]
+    private var pendants: [String: [Entity]] = [:]
+    private var lines: [String: [ModelEntity]] = [:]
+    /// Where each paper stood when its concepts were last hung.
+    private var lastPlace: [String: SIMD3<Float>] = [:]
+    /// How far below its middle each paper's lower edge hangs, measured
+    /// now and then — a paper opening grows downward.
+    private var drops: [String: (drop: Float, frame: Int)] = [:]
+    private var unit: Float?
+    private var frame = 0
+    private var needsLayout = true
+
+    private static let conceptHeight: Float = 0.045
+
+    func install(in content: RealityViewContent) {
+        guard root == nil else { return }
+        let made = Entity()
+        made.name = "room.chandelier.concepts"
+        content.add(made)
+        root = made
+        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            MainActor.assumeIsolated { self?.tick(scene: event.scene) }
+        }
+    }
+
+    /// Each paper's concepts, by card id; empty when the room leaves the
+    /// Chandelier.
+    func hang(_ wanted: [String: [Concept]]) {
+        guard wanted != concepts else { return }
+        for id in Array(pendants.keys) where wanted[id] != concepts[id] { remove(id) }
+        for (id, list) in wanted where pendants[id] == nil { make(id, list) }
+        concepts = wanted
+        needsLayout = true
+    }
+
+    /// A concept's words opened or closed: the lines follow its height.
+    func relayout() { needsLayout = true }
+
+    private func make(_ id: String, _ list: [Concept]) {
+        guard let root else { return }
+        var made: [Entity] = []
+        var strings: [ModelEntity] = []
+        for concept in list {
+            let entity = Entity()
+            entity.name = "room.chandelier.concept." + id
+            entity.components.set(ViewAttachmentComponent(rootView: ChandelierPendantLabel(
+                title: concept.title, detail: concept.detail, isSection: false)))
+            entity.components.set(BillboardComponent())
+            entity.isEnabled = false
+            root.addChild(entity)
+            made.append(entity)
+            let line = ModelEntity(mesh: .generateCylinder(height: 1, radius: 0.0011),
+                                   materials: [UnlitMaterial(color: UIColor(white: 0.9, alpha: 0.75))])
+            line.isEnabled = false
+            root.addChild(line)
+            strings.append(line)
+        }
+        pendants[id] = made
+        lines[id] = strings
+    }
+
+    private func remove(_ id: String) {
+        pendants[id]?.forEach { $0.removeFromParent() }
+        lines[id]?.forEach { $0.removeFromParent() }
+        pendants[id] = nil
+        lines[id] = nil
+        lastPlace[id] = nil
+        drops[id] = nil
+    }
+
+    private func hide(_ id: String) {
+        pendants[id]?.forEach { $0.isEnabled = false }
+        lines[id]?.forEach { $0.isEnabled = false }
+        lastPlace[id] = nil
+    }
+
+    private func tick(scene: RealityKit.Scene) {
+        frame &+= 1
+        guard !pendants.isEmpty else { return }
+        // One size for every concept, from the first one measured.
+        if unit == nil {
+            for entity in pendants.values.joined() {
+                let height = entity.visualBounds(relativeTo: entity).extents.y
+                guard height > 0.0001 else { continue }
+                unit = Self.conceptHeight / height
+                break
+            }
+            guard unit != nil else { return }
+        }
+        guard let unit else { return }
+        let relayAll = needsLayout
+        needsLayout = false
+        var seen: Set<String> = []
+        for card in scene.performQuery(cardQuery) {
+            guard let id = card.components[EPUBNodeIDComponent.self]?.id, let hung = pendants[id] else { continue }
+            guard card.isEnabledInHierarchy else { continue }
+            seen.insert(id)
+            let place = card.position(relativeTo: nil)
+            var changed = relayAll
+            if drops[id].map({ frame - $0.frame > 45 }) ?? true {
+                let drop = max(place.y - card.visualBounds(relativeTo: nil).min.y, 0)
+                if abs(drop - (drops[id]?.drop ?? -1)) > 0.001 { changed = true }
+                drops[id] = (drop, frame)
+            }
+            if let last = lastPlace[id] {
+                if simd_distance(last, place) > 0.001 { changed = true }
+            } else {
+                changed = true
+            }
+            guard changed else { continue }
+            lastPlace[id] = place
+            let bottom = place - SIMD3<Float>(0, drops[id]?.drop ?? 0, 0)
+            let count = hung.count
+            // Round the paper's foot, a little apart and staggered, as
+            // Author hangs a section's concepts.
+            let spread: Float = count == 1 ? 0 : 0.12
+            for (index, entity) in hung.enumerated() {
+                let angle = Float(index) / Float(max(count, 1)) * 2 * .pi
+                let top = SIMD3<Float>(bottom.x + spread * sin(angle),
+                                       bottom.y - 0.18 - Float(index % 2) * 0.09,
+                                       bottom.z + spread * cos(angle))
+                let height = entity.visualBounds(relativeTo: entity).extents.y * unit
+                entity.position = SIMD3<Float>(top.x, top.y - height / 2, top.z)
+                entity.scale = SIMD3<Float>(repeating: unit)
+                entity.isEnabled = true
+                if let line = lines[id]?[index] { draw(line, from: bottom, to: top) }
+            }
+        }
+        // A paper out of sight this frame takes its concepts with it.
+        for id in pendants.keys where !seen.contains(id) && lastPlace[id] != nil { hide(id) }
+    }
+
+    private func draw(_ line: ModelEntity, from upper: SIMD3<Float>, to lower: SIMD3<Float>) {
+        let span = upper - lower
+        let length = simd_length(span)
+        guard length > 0.001 else { line.isEnabled = false; return }
+        line.transform = Transform(scale: [1, length, 1],
+                                   rotation: simd_quatf(from: [0, 1, 0], to: span / length),
+                                   translation: (upper + lower) / 2)
+        line.isEnabled = true
+    }
+}
+
 /// One pendant: a section on a dark card, a concept on a capsule; a tap
 /// opens its words below.
 private struct ChandelierPendantLabel: View {
