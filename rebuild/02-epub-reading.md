@@ -1792,6 +1792,34 @@ No Ollama or LM Studio is needed: Origami downloads and runs models in-process o
   - Read, Open/Fold, Lift and the Pictures count are gone. Two hands spread open the reading, two taps fold the card, and the edge thumbnails raise the gallery.
   - The Connects and Show Only rows are 11 pt above and below, with 6 pt between them.
 
+### 5.47 Author's writing pad controls under an open reading (visionOS, 29 November 2026)
+
+This replaces the 19 November row under a room reading (Angle · Fold · grab bar · Focus · Scale). An open reading is now handled exactly as Author's free-standing writing pad is (Author `WallWriteBarView`, `PadCircleButton`, `RowGrabOutline`, at Author commit 8bcf35b). Author is canonical for the look. The reading's own foot bar inside the page (view modes, Pictures, C, E, Annotate, Find, Aa) is unchanged.
+
+- **The bar** (`ReaderPadBar`, its own attachment in `ReaderPanels.open`, from the `padBar` closure):
+  - Size and colour: 56 pt tall, filled `rgb(0.25, 0.26, 0.28)`, corner radius 6, `fixedSize`. It stands 4 mm under the page's measured foot.
+  - Layout: a 26 pt leading spacer, then Gather, Ask and Back, each with 34 pt trailing padding. Then `HStack(spacing: 34)` of Focus, Scale and Connect, with 24 pt trailing padding.
+  - Words are `PadBarWord` (18 pt white; semibold with a 0.22 white wash while on). Icons are `PadBarIcon` (20 pt). Each button carries `PadBarHover` (a `.highlight` look on a 6 pt rounded shape).
+- **What each control does:**
+  - **Gather** (`VisionModel.toggleGather`): brings the reading's concept shelf, endnotes and media round it, or sends all three back.
+  - **Ask**: sets `assistantFocusID` to the reading and opens `volume-assistant`. It is dimmed outside volume rooms.
+  - **Back** (`arrow.uturn.backward`): the reading's close, which folds it into its card.
+  - **Focus**: toggles `readingDeskDocID`.
+  - **Scale** (`arrow.up.left.and.arrow.down.right`): toggles `scalingReadings`. While on, four white unlit spheres (radius 1.2 cm, collision 3.5 cm, `ReaderScaleComponent`) stand at the page's corners, and dragging one scales the reading about its middle, as the old Scale pill did. `ReaderPadTypeRow` (A− / A+, 92 × 38 pt outline capsules, the reading's −4…12 limits) stands 12 mm over the page, and the endnotes strip lifts clear of it.
+  - **Connect**: toggles `connectedReadings`. The Hallway draws lines from the page to `openDocCitations` and to every concept or people pill whose `LooseConceptMatch.key` matches one of `concepts(mentionedIn:)`. This works even though other lines are suppressed while reading. `ReadingSelectionWatch` reloads the Hallway on a change.
+- **The circles** are `ReaderPadCircle`: 48 pt, 40 % semibold glyph, bar grey (0.45 while on), a highlight look, and a tap gesture rather than a Button.
+  - Placement: at the bar's ends, `x = ±(barWidth/2 + 24/1360 + 0.015)`.
+  - **Left:** `xmark`, which closes the reading.
+  - **Right:** `ReaderPadPoseCircle`, whose arrow names the next pose: `arrow.down.to.line.compact` from upright, `arrow.down.to.line` from tilted, `arrow.up.to.line.compact` from flat.
+- **The grab bar** is an all-but-clear plane 12 mm tall, the bar's width (at least 300 pt), 2.2 cm under the bar's middle line.
+  - It carries `ReaderHandleComponent` and a white 0.9 `HoverEffectComponent` highlight.
+  - On it sits `ReaderPadGrabOutline`: a capsule outline, 2 pt white at 0.22, 16 pt tall.
+  - Its mesh and collision are remade as the bar's width changes.
+- **Housekeeping:**
+  - The twice-a-second loop that follows the page's bounds places the bar, circles, grab bar, handles and A− / A+.
+  - The concept shelf stands under the grab bar.
+  - Closing the reading clears its Connect and Scale.
+
 ### 5.46 Tags: categories in colour (2 November 2026)
 
 - **`OrigamiTags`** (`EPUBShelf.swift`, shared) holds `tags: [Tag]`, each with id, name, `color` ("#RRGGBB"), `words` and `isOn`. It is kept in `<community>/origami-tags.json`, so it is set on the Mac and inherited by the headset (5.45).
@@ -1881,6 +1909,28 @@ This supersedes the foot sphere of 5.39 and the sphere column of 5.40.
 - **Its menu** (`VisionSelectionMenu`) leads with **Lift** (`arrow.up`, which calls `floatText`: the words become a card of their own in the room).
 - **In a room reading** (`openDocIDs` holds the reading), the menu also offers **Connects ▾** and **Show Only ▾**, which unfold the selection's relations (5.40) with counts, AI marks and a check. While one stands, **Clear Connections** is offered too.
 - Then come Show All, Annotate, Copy as Citation and Context, as before.
+- **Defined concepts in the selected words (29 November 2026).** Selections made in the headset are rarely exact, so they are matched to concepts loosely.
+  - **Where to look.** `VisionModel.concepts(forSelection:prefix:suffix:docID:)` checks four sources in this order: the library's `libraryTerms`, including every other name in `ConceptRecord.terms` (`LibraryTerm.names`); the document's own `concepts`, including `markedForms`; `roomTerms`; and the book's glossary. A concept found in several sources keeps the first non-empty definition.
+  - **How words are compared** (`LooseConceptMatch`):
+    - A word cut at either edge of the selection is completed from the `prefix` and `suffix` around it.
+    - Words are folded and plurals and possessives taken off. Small words ("the", "of" and so on) don't count. Two words of five letters or more match when one begins the other.
+  - **Scores:**
+    - exactly the concept's name: 1
+    - the whole name inside a longer selection: 0.7–0.95. A one- or two-letter name counts only when the selection has three words or fewer.
+    - every selected word part of the name: 0.5–0.8, provided one selected word has four or more letters, or half the name is covered.
+    - at least half the name's words among the selection's: 0.3–0.6.
+  - **What is kept.** Matches more than 0.35 below the best are dropped, then at most four are kept, best first.
+  - **When it runs.** `dotSelection`'s `didSet` publishes the result to `model.selectedConcepts[docID]` and clears it when the selection goes.
+  - **What the reader sees.** The dot joins a `HoverEffectGroup` on `dotLookNamespace`, as Author's dot does. While the menu is closed, `SelectionConceptsCard` (name, definition, source; at most three) stands beside the dot at opacity 0 and comes up when the group is looked at. With the menu open, `SelectionConceptsList` leads the menu.
+  - **The lines.** The Hallway's `showSelectedConceptLines()` sets `relationShown` with the title `sel:Defined concept`. It reaches every concept pill whose `LooseConceptMatch.key` matches, and every other article whose title or text names the concept as whole words. It carries no Confirm/Sever marks and never replaces a relation the reader chose. The room's three selection watchers sit in `ReadingSelectionWatch` so the room's modifier chain still type-checks.
+- **Wikipedia on the selected words (29 November 2026).**
+  - **When it runs.** `VisionReaderView.lookUpWiki` runs from a `.task` on `dotLayer`, keyed on the selection, 350 ms after the selection settles.
+  - **What it asks about:**
+    - the best matching concept's name, when its score is at least 0.7;
+    - otherwise the words themselves, when `ContextQuery.make` classes them as `.name` or `.term` and they are eight words or fewer;
+    - never a claim or a passage.
+  - **The fetch.** It calls `ContextOnline.concept(for:)`, which is cached for the session and respects Settings' Wikipedia switch and Local Only. `ContextOnline.Concept` now also carries `detail` (Wikidata's short description) and `thumbnail`, both from the REST summary.
+  - **Where it shows.** `SelectionConceptsList` shows the picture, title, description and six lines of the article under the definitions. In the menu (`opensLink`) it adds **Open Article**. The look card appears when there are concepts *or* a Wikipedia answer.
 
 ### 5.40 Unfolding lists, not menus; the selected words' relations (visionOS, 2 November 2026)
 

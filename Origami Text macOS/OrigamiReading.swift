@@ -2325,6 +2325,11 @@ enum ContextOnline {
         var title: String
         var extract: String
         var url: URL?
+        /// Wikidata's short description ("American computer scientist"),
+        /// as Wikipedia's summary carries it (29 Nov 2026).
+        var detail: String? = nil
+        /// The article's lead picture, small.
+        var thumbnail: URL? = nil
     }
 
     struct Work: Hashable, Sendable {
@@ -2379,8 +2384,11 @@ enum ContextOnline {
                   (object["type"] as? String) != "disambiguation",
                   let extract = object["extract"] as? String, !extract.isEmpty else { return nil }
             let page = ((object["content_urls"] as? [String: Any])?["desktop"] as? [String: Any])?["page"] as? String
+            let thumbnail = (object["thumbnail"] as? [String: Any])?["source"] as? String
             return Concept(title: object["title"] as? String ?? title, extract: extract,
-                           url: page.flatMap(URL.init(string:)))
+                           url: page.flatMap(URL.init(string:)),
+                           detail: (object["description"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                           thumbnail: thumbnail.flatMap(URL.init(string:)))
         }
         var found = await summary(term)
         if found == nil,

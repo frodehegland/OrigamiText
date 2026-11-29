@@ -1371,7 +1371,9 @@ struct EPUBMapView: View {
             // edge facing where the line comes from, with Confirm and
             // Sever. A stance's mark is its record's (quotes and all);
             // any other relation's is the pair's own decision.
-            if let shown = relationShown, shown.title != "Images",
+            // (The selected words' concept lines are a look, not a claim:
+            // no Confirm or Sever at their ends.)
+            if let shown = relationShown, shown.title != "Images", shown.title != Self.selectedConceptsTitle,
                let origin = built.first(where: { $0.id == shown.from })?.position
                 ?? readerPanels.worldPosition(of: shown.from) {
                 let title = shown.title.hasPrefix("sel:") ? String(shown.title.dropFirst(4)) : shown.title
@@ -1733,8 +1735,14 @@ struct EPUBMapView: View {
         // A reading's selected words, connected: lines from its panel to
         // the cards they reach, whatever else is suppressed.
         var panelLines = linesActive ? model.openDocCitations : [:]
+        // Connect on the pad's bar (29 Nov 2026): lines from the reading to
+        // everything it mentions in the room — the works it cites, and the
+        // concept and people cards it names.
+        for docID in model.connectedReadings where model.openDocIDs.contains(docID) {
+            panelLines[docID, default: []].formUnion(connectedIDs(of: docID))
+        }
         if let shown = relationShown, model.openDocIDs.contains(shown.from) {
-            panelLines[shown.from] = shown.ids
+            panelLines[shown.from, default: []].formUnion(shown.ids)
         }
         citationLines.rebuild(
             docCitations: panelLines,
@@ -2891,12 +2899,15 @@ struct EPUBMapView: View {
             }
             // A reading's selected words: what they connect to, and a
             // relation chosen on the reading's sphere.
-            .onChange(of: model.readerSelectedWords) {
-                computeSelectionRelations()
-            }
-            .onChange(of: model.selectionRelationRequest) {
-                performSelectionRelationRequest()
-            }
+            // (One modifier for the three, so the room's chain stays one
+            // the compiler can read.)
+            .modifier(ReadingSelectionWatch(
+                words: model.readerSelectedWords, request: model.selectionRelationRequest,
+                concepts: model.selectedConcepts, connected: model.connectedReadings,
+                onWords: { computeSelectionRelations() },
+                onRequest: { performSelectionRelationRequest() },
+                onConcepts: { showSelectedConceptLines() },
+                onConnected: { reload() }))
             // A piece corrected, or a zone shown or put away: the room
             // stands its cards again.
             .onChange(of: model.volumeStamp) { reload() }
@@ -3998,6 +4009,22 @@ struct EPUBMapView: View {
             readerPanels.focusButton = { [model] docID in
                 AnyView(ReaderFocusButton(model: model, docID: docID))
             }
+            // Author's writing pad controls under a reading (29 Nov 2026).
+            readerPanels.padBar = { [model, openWindow] docID, onBack in
+                AnyView(ReaderPadBar(model: model, docID: docID, onBack: onBack, onAsk: {
+                    // The reading assistant, about this article.
+                    model.assistantFocusID = docID
+                    openWindow(id: "volume-assistant")
+                }))
+            }
+            readerPanels.padClose = { docID, onClose in
+                AnyView(ReaderPadCircle(symbol: "xmark", action: onClose).help("Close — fold the reading into its card"))
+            }
+            readerPanels.padPose = { [model] docID in
+                AnyView(ReaderPadPoseCircle(model: model, docID: docID))
+            }
+            readerPanels.padTypeRow = { AnyView(ReaderPadTypeRow()) }
+            readerPanels.isScaling = { [model] docID in model.scalingReadings.contains(docID) }
             // A reading laid flat rests on the table under it (18 Nov 2026).
             readerPanels.tableBelow = { [roomSurfaces] place in
                 roomSurfaces.tableTop(under: place)
@@ -7489,6 +7516,53 @@ struct EPUBMapView: View {
         reload()
     }
 
+    /// What a reading's Connect reaches (29 Nov 2026): the cards of the
+    /// works it cites, and the concept and people cards standing whose
+    /// names it mentions.
+    private func connectedIDs(of docID: String) -> Set<String> {
+        var ids = model.openDocCitations[docID] ?? []
+        let keys = Set(model.concepts(mentionedIn: docID).map { LooseConceptMatch.key($0.term) })
+        for item in items where !item.isGhost && Self.isConceptPill(item)
+            && keys.contains(LooseConceptMatch.key(item.title)) {
+            ids.insert(item.id)
+        }
+        return ids
+    }
+
+    /// The relation the selected words' defined concepts stand as.
+    private static let selectedConceptsTitle = "sel:Defined concept"
+
+    /// A reading's selected words naming defined concepts (29 Nov 2026,
+    /// Frode): lines from the reading to everything in the room that
+    /// carries them — each concept's own pill where it stands, and the
+    /// other papers that name it — for as long as the words are selected.
+    /// A relation the reader chose on the sphere is never replaced.
+    private func showSelectedConceptLines() {
+        if let current = relationShown, current.title != Self.selectedConceptsTitle { return }
+        var shown: RelationShown?
+        for (docID, concepts) in model.selectedConcepts
+        where model.openDocIDs.contains(docID) && !concepts.isEmpty {
+            let names = Set(concepts.flatMap(\.names))
+            let keys = Set(names.map(LooseConceptMatch.key))
+            var ids: Set<String> = []
+            for item in items where !item.isGhost && item.id != docID {
+                if Self.isConceptPill(item) {
+                    if keys.contains(LooseConceptMatch.key(item.title)) { ids.insert(item.id) }
+                } else if item.kind == .article, VisionModel.annotationAddress(item.id) != docID {
+                    let text = item.title + "\n" + paperText(item.id)
+                    if names.contains(where: { ConceptTerm.text(text, contains: $0) }) { ids.insert(item.id) }
+                }
+            }
+            if !ids.isEmpty {
+                shown = RelationShown(from: docID, title: Self.selectedConceptsTitle, ids: ids)
+                break
+            }
+        }
+        guard shown != relationShown else { return }
+        relationShown = shown
+        reload()
+    }
+
     private func toggleAbstract(_ item: EPUBMapItem) {
         if abstractOpenIDs.contains(item.id) {
             abstractOpenIDs.remove(item.id)
@@ -10765,6 +10839,10 @@ struct EPUBMapView: View {
             model.litSelectionRelation = nil
         }
         model.readerSelectedWords[docID] = nil
+        model.selectedConcepts[docID] = nil
+        // Its pad's Connect and Scale end with it.
+        model.connectedReadings.remove(docID)
+        model.scalingReadings.remove(docID)
         // Its endnotes and pictures go with it.
         model.endnoteShelves[docID] = nil
         model.picturesShown.remove(docID)
@@ -13242,6 +13320,217 @@ private struct ReaderWordPill: View {
     }
 }
 
+// MARK: - Author's writing pad controls under a reading (29 Nov 2026, Frode)
+
+// The bar, its two circles and the grab bar as Author's free-standing
+// writing pad has them (AuthorMobile WallWriteBarView, PadCircleButton,
+// RowGrabOutline; Author 8bcf35b), so a document fully open reads and is
+// handled as Author's pad is: Gather · Ask · Back · Focus · Scale ·
+// Connect on a grey bar, a ✕ at its left end, the pose arrow at its right,
+// the grab bar under it. Author is canonical for the look.
+
+/// Author's bar grey.
+private let padBarGrey = Color(red: 0.25, green: 0.26, blue: 0.28)
+
+/// A word on the bar (Author's BarWord): white, semibold and washed
+/// while on.
+private struct PadBarWord: View {
+    let title: String
+    var isOn = false
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 18, weight: isOn ? .semibold : .regular))
+            .foregroundStyle(Color.white)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.white.opacity(isOn ? 0.22 : 0)))
+            .contentShape(Rectangle())
+    }
+}
+
+/// An icon on the bar (Author's BarIcon).
+private struct PadBarIcon: View {
+    let symbol: String
+    let title: String
+    var isOn = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 20))
+            .foregroundStyle(Color.white)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.white.opacity(isOn ? 0.22 : 0)))
+            .contentShape(Rectangle())
+            .accessibilityLabel(title)
+    }
+}
+
+/// The bar's look (Author's BarHover).
+private struct PadBarHover: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .hoverEffect(.highlight)
+    }
+}
+
+/// The bar under an open reading, as Author's pad bar: Gather · Ask ·
+/// Back, then Focus · Scale · Connect.
+struct ReaderPadBar: View {
+    let model: VisionModel
+    let docID: String
+    let onBack: () -> Void
+    let onAsk: () -> Void
+
+    var body: some View {
+        let gathered = model.isGathered(docID)
+        let focusing = model.readingDeskDocID == docID
+        let scaling = model.scalingReadings.contains(docID)
+        let connecting = model.connectedReadings.contains(docID)
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 26, height: 1)
+            // Gather: the reading's concepts, endnotes and media round it.
+            Button { model.toggleGather(docID) } label: { PadBarWord(title: "Gather", isOn: gathered) }
+                .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+                .help(gathered ? "Send the concepts, endnotes and media back" : "Bring the reading's concepts, endnotes and media round it")
+            // Ask: the reading assistant, about this article.
+            Button(action: onAsk) { PadBarWord(title: "Ask") }
+                .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+                .disabled(!model.isVolumeRoom)
+                .opacity(model.isVolumeRoom ? 1 : 0.4)
+                .help("Ask the reading assistant about this article")
+            // Back: the reading folds into its card.
+            Button(action: onBack) { PadBarIcon(symbol: "arrow.uturn.backward", title: "Back") }
+                .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+                .help("Back — fold the reading into its card")
+            HStack(alignment: .center, spacing: 34) {
+                // Focus: everything else in the room put away.
+                Button {
+                    model.readingDeskDocID = focusing ? nil : docID
+                } label: { PadBarWord(title: "Focus", isOn: focusing) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .help(focusing ? "Bring the room back" : "Focus — hide everything else in the room")
+                // Scale: the size handles at the page's corners, and A− A+.
+                Button {
+                    if scaling { model.scalingReadings.remove(docID) } else { model.scalingReadings.insert(docID) }
+                } label: {
+                    PadBarIcon(symbol: "arrow.up.left.and.arrow.down.right", title: "Scale", isOn: scaling)
+                }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .help(scaling ? "Done sizing" : "Scale — drag a corner to size the reading; A− A+ for the type")
+                // Connect: lines to everything the reading mentions.
+                Button {
+                    if connecting { model.connectedReadings.remove(docID) } else { model.connectedReadings.insert(docID) }
+                } label: { PadBarWord(title: "Connect", isOn: connecting) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .help(connecting ? "Clear the lines" : "Connect — lines to everything the reading cites or names in the room")
+            }
+            .padding(.trailing, 24)
+        }
+        .frame(height: 56)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(padBarGrey))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// A circle at the bar's end (Author's PadCircleButton): no Button, so no
+/// square platter.
+struct ReaderPadCircle: View {
+    let symbol: String
+    var size: CGFloat = 48
+    var isOn = false
+    let action: () -> Void
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(isOn ? Color(white: 0.45) : padBarGrey))
+            .clipShape(Circle())
+            .contentShape(.hoverEffect, Circle())
+            .contentShape(Circle())
+            .hoverEffect(.highlight)
+            .onTapGesture(perform: action)
+    }
+}
+
+/// The pose circle at the bar's right end: its arrow names the next pose,
+/// as Author's — upright → drafting → flat → upright.
+struct ReaderPadPoseCircle: View {
+    let model: VisionModel
+    let docID: String
+
+    var body: some View {
+        let pose = model.pose(of: docID)
+        ReaderPadCircle(symbol: {
+            switch pose {
+            case .upright: "arrow.down.to.line.compact"
+            case .tilted: "arrow.down.to.line"
+            case .flat: "arrow.up.to.line.compact"
+            }
+        }()) {
+            switch pose {
+            case .upright: model.panelPoses[docID] = .tilted
+            case .tilted: model.panelPoses[docID] = .flat
+            case .flat: model.panelPoses[docID] = nil
+            }
+        }
+        .help({
+            switch pose {
+            case .upright: "Tilt the page like a drafting board"
+            case .tilted: "Lay the page flat on the table"
+            case .flat: "Stand the page back up"
+            }
+        }())
+    }
+}
+
+/// The grab bar's outline (Author's RowGrabOutline at rest): a faint
+/// capsule the width of the bar. The clear bar under it takes the drag
+/// and lights white under the gaze.
+private struct ReaderPadGrabOutline: View {
+    var width: CGFloat
+
+    var body: some View {
+        Capsule()
+            .strokeBorder(.white.opacity(0.22), lineWidth: 2)
+            .frame(width: width, height: 16)
+            .allowsHitTesting(false)
+    }
+}
+
+/// A− and A+ over the page while Scale is on (Author's resize row): the
+/// reading's type smaller or larger.
+struct ReaderPadTypeRow: View {
+    @AppStorage("visionReaderFontDelta") private var fontDelta = 0.0
+
+    var body: some View {
+        HStack(spacing: 18) {
+            // The reading's own limits (its Aa strip's).
+            button("A\u{2212}") { fontDelta = max(fontDelta - 1, -4) }
+            button("A+") { fontDelta = min(fontDelta + 1, 12) }
+        }
+    }
+
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 14)
+            .frame(width: 92, height: 38)
+            .overlay(Capsule().strokeBorder(.white.opacity(0.7), lineWidth: 1.2))
+            .contentShape(.hoverEffect, Capsule())
+            .contentShape(Capsule())
+            .hoverEffect(.highlight)
+            .onTapGesture(perform: action)
+    }
+}
+
 /// The reading's Scale and Fold (16 Nov 2026, Frode): the word in a
 /// pill's border only. Touches pass to the clear pill beneath.
 private struct ReaderButtonOutline: View {
@@ -13623,6 +13912,14 @@ final class ReaderPanels {
     var poseButton: (_ docID: String) -> AnyView? = { _ in nil }
     /// Focus under a reading (19 Nov 2026), set by the room.
     var focusButton: (_ docID: String) -> AnyView? = { _ in nil }
+    /// Author's pad controls under a reading (29 Nov 2026): its bar, given
+    /// the reading's Back; its ✕ circle; its pose circle; its A− A+ row; and
+    /// whether its Scale is on.
+    var padBar: (_ docID: String, _ onBack: @escaping () -> Void) -> AnyView? = { _, _ in nil }
+    var padClose: (_ docID: String, _ onClose: @escaping () -> Void) -> AnyView? = { _, _ in nil }
+    var padPose: (_ docID: String) -> AnyView? = { _ in nil }
+    var padTypeRow: () -> AnyView? = { nil }
+    var isScaling: (_ docID: String) -> Bool = { _ in false }
 
     /// The table under a place, as the room's plane detection finds it:
     /// its top's world height, nil where no table is (set by the room).
@@ -13738,85 +14035,114 @@ final class ReaderPanels {
         var material = UnlitMaterial()
         material.color = .init(tint: .white)
         material.blending = .transparent(opacity: 0.001)
-        // The row under a reading (19 Nov 2026, Frode): Angle · Fold · the
-        // grab bar · Focus · Scale. The bar is a long outline again, no
-        // word, in the middle; still only it drags, so the page keeps every
-        // touch.
+        // Author's writing pad controls under the page (29 Nov 2026, Frode:
+        // "the same controls as Author writing pad and in the same way"; was
+        // the row Angle · Fold · grab bar · Focus · Scale of 19 Nov): the
+        // grey bar — Gather · Ask · Back · Focus · Scale · Connect — just
+        // under the page's foot, a ✕ circle at its left end and the pose
+        // circle at its right, the grab bar under it the bar's width. Only
+        // the grab bar drags, so the page keeps every touch.
+        let padBarEntity = Entity()
+        if let view = padBar(docID, { [weak self] in self?.closeActions[docID]?() }) {
+            padBarEntity.components.set(ViewAttachmentComponent(rootView: view))
+        }
+        padBarEntity.position = SIMD3<Float>(0, Self.padBarY, 0.002)
+        root.addChild(padBarEntity)
+        let closeCircle = Entity()
+        if let view = padClose(docID, { [weak self] in self?.closeActions[docID]?() }) {
+            closeCircle.components.set(ViewAttachmentComponent(rootView: view))
+        }
+        root.addChild(closeCircle)
+        let poseCircle = Entity()
+        if let view = padPose(docID) {
+            poseCircle.components.set(ViewAttachmentComponent(rootView: view))
+        }
+        root.addChild(poseCircle)
+        // The grab bar: all but clear, kept as a mesh so the gaze lights it
+        // white; the faint outline rides on it. Remade as the bar's width is
+        // known.
         let bar = ModelEntity(
-            mesh: .generatePlane(width: Self.grabWidth, height: Self.buttonHeight,
-                                 cornerRadius: Self.buttonHeight / 2),
+            mesh: .generatePlane(width: Self.grabWidth, height: Self.grabHeight, cornerRadius: Self.grabHeight / 2),
             materials: [material])
-        bar.position = SIMD3<Float>(0, -0.305, 0)
+        bar.position = SIMD3<Float>(0, Self.padBarY - Self.padBarHeight / 2 - Self.grabGap, 0)
         bar.components.set(CollisionComponent(
-            shapes: [.generateBox(size: SIMD3<Float>(Self.grabWidth + 0.01, 0.03, 0.02))]))
+            shapes: [.generateBox(size: SIMD3<Float>(Self.grabWidth, 0.04, 0.03))]))
         bar.components.set(InputTargetComponent())
-        bar.components.set(HoverEffectComponent())
+        bar.components.set(HoverEffectComponent(.highlight(.init(color: .white, strength: 0.9))))
         bar.components.set(ReaderHandleComponent(docID: docID))
         let outline = Entity()
-        outline.components.set(ViewAttachmentComponent(rootView: ReaderButtonOutline(word: "", width: Self.grabWidth)))
+        outline.components.set(ViewAttachmentComponent(
+            rootView: ReaderPadGrabOutline(width: CGFloat(Self.grabWidth) * 1360)))
         outline.position = SIMD3<Float>(0, 0, 0.001)
         bar.addChild(outline)
         root.addChild(bar)
-        // The scale dot (16 Nov 2026, Frode): a small white dot just right
-        // of the bar. Dragged away from the page's middle the reading
-        // grows, toward it it shrinks — the dot rides the page, so it stays
-        // under the hand.
-        // Only its border (16 Nov 2026, Frode): the disc under it all but
-        // clear, kept so the gaze still lights it.
-        let dot = ModelEntity(mesh: .generatePlane(width: Self.buttonWidth, height: Self.buttonHeight,
-                                                   cornerRadius: Self.buttonHeight / 2),
-                              materials: [material])
-        dot.position = SIMD3<Float>(Self.scaleX, -0.305, 0)
-        dot.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(Self.buttonWidth + 0.01,
-                                                                                      0.03, 0.02))]))
-        dot.components.set(InputTargetComponent())
-        dot.components.set(HoverEffectComponent())
-        dot.components.set(ReaderScaleComponent(docID: docID))
-        let ring = Entity()
-        ring.components.set(ViewAttachmentComponent(rootView: ReaderButtonOutline(word: "Scale")))
-        ring.position = SIMD3<Float>(0, 0, 0.001)
-        dot.addChild(ring)
-        root.addChild(dot)
-        // The close, left of the bar for balance (16 Nov 2026, Frode): Fold
-        // in the same outline pill; pinched, the reading folds into its card.
-        // Zoom In to Fold (18 Nov 2026, Frode; was Fold): its own wider pill.
-        let close = ModelEntity(mesh: .generatePlane(width: Self.foldWidth, height: Self.buttonHeight,
-                                                     cornerRadius: Self.buttonHeight / 2),
-                                materials: [material])
-        // Fold left of the bar, in the row (19 Nov 2026, Frode).
-        close.position = SIMD3<Float>(Self.foldX, -0.305, 0)
-        close.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(Self.foldWidth + 0.01,
-                                                                                        0.03, 0.02))]))
-        close.components.set(InputTargetComponent())
-        close.components.set(HoverEffectComponent())
-        close.components.set(ReaderCloseComponent(docID: docID))
-        let cross = Entity()
-        cross.components.set(ViewAttachmentComponent(rootView: ReaderButtonOutline(word: "Fold",
-                                                                                   width: Self.foldWidth)))
-        cross.position = SIMD3<Float>(0, 0, 0.001)
-        close.addChild(cross)
-        root.addChild(close)
-        // Angle (the pose: upright, drafting board, flat) at the left, and
-        // Focus (moved here from the reading's bar) right of the grab bar
-        // (19 Nov 2026, Frode).
-        if let view = poseButton(docID) {
-            let pose = Entity()
-            pose.components.set(ViewAttachmentComponent(rootView: view))
-            pose.position = SIMD3<Float>(Self.angleX, -0.305, 0.002)
-            root.addChild(pose)
+        // Scale on (Author's resize): a white handle at each of the page's
+        // corners — dragged away from the page's middle the reading grows,
+        // toward it it shrinks — and A− A+ over the page.
+        var unlitWhite = UnlitMaterial()
+        unlitWhite.color = .init(tint: .white)
+        let handles: [ModelEntity] = (0..<4).map { _ in
+            let handle = ModelEntity(mesh: .generateSphere(radius: 0.012), materials: [unlitWhite])
+            handle.components.set(CollisionComponent(shapes: [.generateSphere(radius: 0.035)]))
+            handle.components.set(InputTargetComponent())
+            handle.components.set(HoverEffectComponent())
+            handle.components.set(ReaderScaleComponent(docID: docID))
+            handle.isEnabled = false
+            root.addChild(handle)
+            return handle
         }
-        if let view = focusButton(docID) {
-            let focus = Entity()
-            focus.components.set(ViewAttachmentComponent(rootView: view))
-            focus.position = SIMD3<Float>(Self.focusX, -0.305, 0.002)
-            root.addChild(focus)
+        let typeRow = Entity()
+        if let view = padTypeRow() {
+            typeRow.components.set(ViewAttachmentComponent(rootView: view))
         }
+        typeRow.isEnabled = false
+        root.addChild(typeRow)
         // One whole document wide (15 Nov 2026, Frode): the bar follows
-        // the page's measured width — which changes with the view (the
-        // Horizontal pages, the margin) — checked twice a second while the
-        // reading stands.
-        Task { @MainActor [weak self, weak bar, weak page, weak strip, weak stripHandle, weak shelf] in
+        // the page's measured width and foot — which change with the view
+        // (the Horizontal pages, the margin) — checked twice a second while
+        // the reading stands.
+        Task { @MainActor [weak self, weak bar, weak page, weak strip, weak stripHandle, weak shelf,
+                           weak padBarEntity, weak closeCircle, weak poseCircle, weak typeRow] in
+            var grabWidthNow = Self.grabWidth
             while let bar, let page, bar.parent != nil {
+                if let holder = bar.parent, let padBarEntity, let closeCircle, let poseCircle, let typeRow {
+                    let bounds = page.visualBounds(recursive: false, relativeTo: holder)
+                    if bounds.min.y.isFinite {
+                        // The bar just under the page's foot, the circles at
+                        // its ends, the grab bar under it.
+                        let barY = bounds.min.y - Self.padBarGap - Self.padBarHeight / 2
+                        let barWidth = max(padBarEntity.visualBounds(recursive: false, relativeTo: padBarEntity).extents.x,
+                                           0.22)
+                        if abs(padBarEntity.position.y - barY) > 0.002 { padBarEntity.position = [0, barY, 0.002] }
+                        let reach = barWidth / 2 + Self.padCircleRadius + 0.015
+                        closeCircle.position = [-reach, barY, 0.002]
+                        poseCircle.position = [reach, barY, 0.002]
+                        let grabY = barY - Self.padBarHeight / 2 - Self.grabGap
+                        if abs(bar.position.y - grabY) > 0.002 { bar.position.y = grabY }
+                        let width = max(barWidth, 300.0 / 1360)
+                        if abs(width - grabWidthNow) > 0.003 {
+                            grabWidthNow = width
+                            bar.model?.mesh = .generatePlane(width: width, height: Self.grabHeight,
+                                                             cornerRadius: Self.grabHeight / 2)
+                            bar.components.set(CollisionComponent(
+                                shapes: [.generateBox(size: SIMD3<Float>(width, 0.04, 0.03))]))
+                            outline.components.set(ViewAttachmentComponent(
+                                rootView: ReaderPadGrabOutline(width: CGFloat(width) * 1360)))
+                        }
+                        // Scale's handles and A− A+, while it is on.
+                        let scaling = self?.isScaling(docID) ?? false
+                        let corners: [SIMD3<Float>] = [
+                            [bounds.min.x, bounds.max.y, 0.01], [bounds.max.x, bounds.max.y, 0.01],
+                            [bounds.min.x, bounds.min.y, 0.01], [bounds.max.x, bounds.min.y, 0.01],
+                        ]
+                        for (handle, corner) in zip(handles, corners) {
+                            handle.isEnabled = scaling
+                            handle.position = corner
+                        }
+                        typeRow.isEnabled = scaling
+                        typeRow.position = [0, bounds.max.y + 0.012 + Self.typeRowHeight / 2, 0.004]
+                    }
+                }
                 if let strip, let holder = bar.parent {
                     // The notes' own height: the strip's attachment alone, not
                     // its grab bar (which would push itself up each look).
@@ -13829,17 +14155,19 @@ final class ReaderPanels {
                     if !standing, let self, let docID = self.docID(ofStrip: strip) { self.stripMoved.remove(docID) }
                     if let self, let docID = self.docID(ofStrip: strip), !self.stripMoved.contains(docID) {
                         let top = page.visualBounds(relativeTo: holder).max.y
-                        let y = top + 0.015 + height / 2
+                        // Clear of A− A+ while Scale is on.
+                        let lift: Float = (self.isScaling(docID) ? Self.typeRowHeight + 0.012 : 0)
+                        let y = top + 0.015 + lift + height / 2
                         if top.isFinite, abs(strip.position.y - y) > 0.002 || abs(strip.position.x) > 0.002 {
                             strip.position = SIMD3<Float>(0, y, 0.004)
                         }
                     }
                 }
                 if let shelf, let holder = bar.parent {
-                    let foot = page.visualBounds(relativeTo: holder).min.y
+                    let foot = page.visualBounds(recursive: false, relativeTo: holder).min.y
                     let height = shelf.visualBounds(relativeTo: shelf).extents.y
-                    // Clear of the pills' row (19 Nov 2026: one row again).
-                    let y = foot - 0.04 - height / 2
+                    // Clear of the pad's bar and its grab bar (29 Nov 2026).
+                    let y = foot - Self.padBarGap - Self.padBarHeight - Self.grabGap - 0.03 - height / 2
                     if foot.isFinite, abs(shelf.position.y - y) > 0.002 { shelf.position.y = y }
                 }
                 try? await Task.sleep(for: .milliseconds(500))
@@ -14256,6 +14584,17 @@ final class ReaderPanels {
     static let angleX: Float = foldX - foldWidth / 2 - rowGap - buttonWidth / 2
     static let focusX: Float = grabWidth / 2 + rowGap + buttonWidth / 2
     static let scaleX: Float = focusX + buttonWidth + rowGap
+    /// Author's pad controls (29 Nov 2026), in metres at 1360 points to
+    /// the metre: the 56-point bar, 4 mm under the page; the 48-point
+    /// circles; the grab bar 12 mm tall, 2.2 cm under the bar's middle line;
+    /// A− A+ 38 points tall.
+    static let padBarHeight: Float = 56.0 / 1360
+    static let padBarGap: Float = 0.004
+    static let padBarY: Float = -0.32
+    static let padCircleRadius: Float = 24.0 / 1360
+    static let grabHeight: Float = 0.012
+    static let grabGap: Float = 0.022
+    static let typeRowHeight: Float = 38.0 / 1360
     /// An open reading's size when the reader has given it none.
     private static let defaultScale: Float = 0.6
     /// How small and large a reading may be made.
@@ -19221,6 +19560,29 @@ struct ArrangementRelease: ViewModifier {
             .onChange(of: conceptsShown) { onConcepts() }
             // The room's frames take their own gestures (16 Nov 2026).
             .modifier(RoomFrameGestures())
+    }
+}
+
+/// A reading's selection as the room follows it: the words (their
+/// relations worked out), a relation chosen on its sphere, and the
+/// defined concepts the words name (29 Nov 2026).
+struct ReadingSelectionWatch: ViewModifier {
+    let words: [String: VisionModel.SelectedWords]
+    let request: VisionModel.SelectionRelationRequest?
+    let concepts: [String: [VisionModel.SelectedConcept]]
+    /// The readings whose pad Connect is on (29 Nov 2026).
+    let connected: Set<String>
+    let onWords: () -> Void
+    let onRequest: () -> Void
+    let onConcepts: () -> Void
+    let onConnected: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: words) { onWords() }
+            .onChange(of: request) { onRequest() }
+            .onChange(of: concepts) { onConcepts() }
+            .onChange(of: connected) { onConnected() }
     }
 }
 

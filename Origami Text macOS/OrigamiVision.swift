@@ -1384,6 +1384,34 @@ final class VisionModel {
     /// Toggled from the reader panel's own toolbar.
     var readingDeskDocID: String?
 
+    /// Author's writing pad bar under a reading (29 Nov 2026, Frode): the
+    /// readings whose Connect is on — lines from the page to everything it
+    /// mentions in the room — and those whose Scale is on, their size
+    /// handles and A− / A+ standing.
+    var connectedReadings: Set<String> = []
+    var scalingReadings: Set<String> = []
+
+    /// Gather: whether any of the reading's knowledge stands round it —
+    /// its concepts under the page, its endnotes above, its media.
+    func isGathered(_ docID: String) -> Bool {
+        conceptShelves[docID]?.shown == true || endnoteShelves[docID]?.all == true
+            || picturesShown.contains(docID)
+    }
+
+    /// Gather, as Author's pad has it: everything the reading knows brought
+    /// round it — concepts, endnotes, media — or, gathered, all sent back.
+    func toggleGather(_ docID: String) {
+        if isGathered(docID) {
+            if conceptShelves[docID]?.shown == true { toggleConcepts(docID) }
+            endnoteShelves[docID] = nil
+            picturesShown.remove(docID)
+        } else {
+            if !concepts(mentionedIn: docID).isEmpty || OrigamiLLM.shared.canRespond { toggleConcepts(docID) }
+            if !endnotes(of: docID).isEmpty { toggleEndnotes(docID) }
+            if !media(of: docID).isEmpty { picturesShown.insert(docID) }
+        }
+    }
+
     /// A reading's endnotes standing above its page in the room (16 Nov
     /// 2026, Frode): all of them (the bar's E), or those spawned from their
     /// marks in the text — and the one lit, with its mark.
@@ -2522,6 +2550,9 @@ final class VisionModel {
         /// Author's kind for a document's concept — concept, person,
         /// artifact, location, institution, event (15 Nov 2026).
         var kind: String? = nil
+        /// Every other name the library's concept has gone by, normalised
+        /// (29 Nov 2026) — selected words naming any of them name it.
+        var names: [String] = []
     }
     private(set) var libraryTerms: [LibraryTerm] = []
     /// The concept the editor opens with: its term and definition.
@@ -2719,7 +2750,7 @@ final class VisionModel {
     func reloadConcepts() {
         let terms = withConceptStore { store in
             store.readAll().records.filter { !$0.isDeleted && !$0.headTerm.isEmpty }
-                .map { LibraryTerm(id: $0.id, term: $0.headTerm, definition: $0.headDefinition) }
+                .map { LibraryTerm(id: $0.id, term: $0.headTerm, definition: $0.headDefinition, names: $0.terms) }
                 .sorted { $0.term.localizedCaseInsensitiveCompare($1.term) == .orderedAscending }
         } ?? []
         if terms != libraryTerms { libraryTerms = terms }
@@ -3763,16 +3794,108 @@ final class VisionModel {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "“”\"'‘’.,;:!?()[]"))
             .lowercased()
-        guard !key.isEmpty, key.count <= 100,
-              let record = epubRecords.first(where: {
-                  $0.id == (BoundVolume.split(articleDocID: docID)?.volume ?? docID) || $0.folder == docID })
+        guard !key.isEmpty, key.count <= 100 else { return nil }
+        return glossary(for: docID)?[key]
+    }
+
+    /// The book's whole glossary, by lowercased term, read once.
+    private func glossary(for docID: String) -> [String: (name: String, description: String)]? {
+        guard let record = epubRecords.first(where: {
+            $0.id == (BoundVolume.split(articleDocID: docID)?.volume ?? docID) || $0.folder == docID })
         else { return nil }
         if glossaryCache[record.folder] == nil {
             let base = Self.epubsRoot.appendingPathComponent(record.folder, isDirectory: true)
             glossaryCache[record.folder] = OrigamiEPUBImporter.glossary(
                 content: base.appendingPathComponent(record.contentSubpath), base: base)
         }
-        return glossaryCache[record.folder]?[key]
+        return glossaryCache[record.folder]
+    }
+
+    // MARK: Defined concepts in selected words (29 Nov 2026, Frode)
+
+    /// A defined concept the selected words are taken to name: its name,
+    /// the definition in force and where that came from.
+    struct SelectedConcept: Identifiable, Hashable {
+        let term: String
+        let definition: String
+        /// "Your library", "This document" or "The book's glossary".
+        let source: String
+        let kind: String?
+        /// Every name it goes by, for finding it in the room.
+        let names: [String]
+        let score: Double
+        var id: String { LooseConceptMatch.key(term) }
+    }
+
+    /// The concepts each open reading's live selection names — set while
+    /// words are selected, gone with the selection. The sphere shows their
+    /// definitions; the room draws lines to whatever carries them.
+    var selectedConcepts: [String: [SelectedConcept]] = [:]
+
+    /// The defined concepts selected words name, loosely (29 Nov 2026,
+    /// Frode: "it should not have to be exactly right" — a selection made
+    /// by eye and pinch is rarely exact). Words cut at the selection's
+    /// edges are made whole from the text either side; plurals and small
+    /// words don't count; words part of a concept's name, too many words
+    /// round one, or most of its words all name it. The reader's library
+    /// first, then the document's own concepts, then its glossary; the
+    /// best few, best first.
+    func concepts(forSelection text: String, prefix: String?, suffix: String?,
+                  docID: String) -> [SelectedConcept] {
+        let words = LooseConceptMatch.wholeWords(text, prefix: prefix, suffix: suffix)
+        guard !words.isEmpty else { return [] }
+        let selection = LooseConceptMatch.Words(words)
+        guard !selection.content.isEmpty else { return [] }
+
+        var found: [String: SelectedConcept] = [:]
+        func consider(_ term: String, names: [String], definition: String, source: String, kind: String?) {
+            let best = ([term] + names).compactMap { LooseConceptMatch.score(selection, against: stems(of: $0)) }.max()
+            guard let best else { return }
+            let key = LooseConceptMatch.key(term)
+            if let known = found[key] {
+                // The first source to define it keeps its definition; a
+                // better match or an empty definition filled raises it.
+                found[key] = SelectedConcept(
+                    term: known.term,
+                    definition: known.definition.isEmpty ? definition : known.definition,
+                    source: known.definition.isEmpty && !definition.isEmpty ? source : known.source,
+                    kind: known.kind ?? kind,
+                    names: Array(Set(known.names + names + [term])),
+                    score: max(known.score, best))
+            } else {
+                found[key] = SelectedConcept(term: term, definition: definition, source: source,
+                                             kind: kind, names: Array(Set(names + [term])), score: best)
+            }
+        }
+        for term in libraryTerms {
+            consider(term.term, names: term.names, definition: term.definition, source: "Your library", kind: term.kind)
+        }
+        for concept in document(docID)?.concepts ?? [] {
+            consider(concept.name, names: concept.markedForms, definition: concept.userDefinition ?? concept.description,
+                     source: "This document", kind: concept.tag)
+        }
+        for term in roomTerms {
+            consider(term.term, names: [], definition: term.definition, source: "This document", kind: term.kind)
+        }
+        for entry in glossary(for: docID)?.values.map({ $0 }) ?? [] {
+            consider(entry.name, names: [], definition: entry.description, source: "The book\u{2019}s glossary", kind: nil)
+        }
+        // Beside a clear match, the loose ones fall away: those well below
+        // the best are left out.
+        let best = found.values.map(\.score).max() ?? 0
+        return found.values
+            .filter { $0.score >= best - 0.35 }
+            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.term.count > $1.term.count }
+            .prefix(4).map { $0 }
+    }
+
+    /// Each concept name's comparable words, worked out once.
+    @ObservationIgnored private var conceptStems: [String: LooseConceptMatch.Words] = [:]
+    private func stems(of name: String) -> LooseConceptMatch.Words {
+        if let known = conceptStems[name] { return known }
+        let made = LooseConceptMatch.Words(LooseConceptMatch.stems(name))
+        conceptStems[name] = made
+        return made
     }
 
     /// Every annotation on the given book, oldest first.
@@ -4783,7 +4906,13 @@ struct VisionVolumeToolbar: View {
                 }
             }
             if model.libraryTerms.isEmpty {
-                Text("No concepts in the library yet")
+                // Where the library would come from, so an empty one can be
+                // put right on the Mac (29 Nov 2026).
+                if let settings = model.librarySettings {
+                    Text("Your library is empty: \(settings.setBy) keeps it in \(settings.conceptsSource), which holds no concepts. Choose Author\u{2019}s iCloud library there (Settings \u{25B8} Concepts).")
+                } else {
+                    Text("No concepts in the library yet \u{2014} your Mac shares its library through the community folder")
+                }
             } else {
                 Section("From the Library") {
                     ForEach(model.libraryTerms.prefix(60)) { concept in
@@ -5955,7 +6084,26 @@ struct VisionReaderView: View {
     @State private var verbShowsKinds = false
     /// The selection the chrome dot stands beside, and whether its menu
     /// is open — the Mac's selection dot, here.
-    @State private var dotSelection: VisionDotSelection?
+    @State private var dotSelection: VisionDotSelection? {
+        // The defined concepts the words name follow the selection: the
+        // sphere shows them, the room draws lines to them (29 Nov 2026).
+        didSet {
+            guard oldValue?.text != dotSelection?.text || oldValue?.paragraphID != dotSelection?.paragraphID
+            else { return }
+            let concepts = dotSelection.map {
+                model.concepts(forSelection: $0.text, prefix: $0.prefix, suffix: $0.suffix, docID: docID)
+            } ?? []
+            if (model.selectedConcepts[docID] ?? []) != concepts {
+                model.selectedConcepts[docID] = concepts.isEmpty ? nil : concepts
+            }
+        }
+    }
+    /// Looking at the selection's sphere fades its concepts' definitions
+    /// in beside it.
+    @Namespace private var dotLookNamespace
+    /// Wikipedia (and Wikidata's description) on the selected words, when
+    /// they are of note — fetched as they are selected (29 Nov 2026).
+    @State private var dotWiki: ContextOnline.Concept?
     @State private var dotMenuOpen = false
     /// The dot's centre in the reading's own space ("visionReader"),
     /// where its menu and the context panel are hung.
@@ -7445,6 +7593,10 @@ struct VisionReaderView: View {
             }
             .buttonStyle(.plain)
             .hoverEffect(.highlight)
+            // A look at the sphere is a look at its group: the selected
+            // words' definitions fade in beside it (29 Nov 2026), as
+            // Author's dot fades its menu in.
+            .hoverEffect(in: HoverEffectGroup(dotLookNamespace)) { effect, _, _ in effect.opacity(1) }
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .named(Self.readerSpace))
             } action: { frame in
@@ -7466,7 +7618,7 @@ struct VisionReaderView: View {
             address: docID, paragraphID: dot.paragraphID,
             text: dot.text, prefix: dot.prefix, suffix: dot.suffix)
         VisionSelectionMenu(
-            doc: doc, docID: docID, text: dot.text,
+            doc: doc, docID: docID, text: dot.text, wiki: dotWiki,
             onShowAll: {
                 startFind(dot.text)
                 closeDotMenu()
@@ -7522,6 +7674,20 @@ struct VisionReaderView: View {
                 dotMenu(dot, doc: doc)
                     .offset(x: dotAnchor.x + 26, y: dotAnchor.y - 6)
                     .offset(z: 40)
+            } else if dotSelection != nil, !(model.selectedConcepts[docID] ?? []).isEmpty || dotWiki != nil {
+                // The words' defined concepts and Wikipedia's account,
+                // faded out until the sphere (or the card) is looked at.
+                SelectionConceptsCard(concepts: model.selectedConcepts[docID] ?? [], wiki: dotWiki)
+                    .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 20))
+                    .contentShape(Rectangle())
+                    .hoverEffect(in: HoverEffectGroup(dotLookNamespace)) { effect, isActive, _ in
+                        effect.animation(isActive ? .easeOut(duration: 0.15)
+                                                  : .easeIn(duration: 0.25).delay(0.4)) {
+                            $0.opacity(isActive ? 1 : 0)
+                        }
+                    }
+                    .offset(x: dotAnchor.x + 26, y: dotAnchor.y - 6)
+                    .offset(z: 40)
             }
             if let target = contextTarget {
                 let width: CGFloat = 420
@@ -7556,6 +7722,36 @@ struct VisionReaderView: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // The selected words looked up as they settle, ready before the
+        // sphere is looked at.
+        .task(id: dotSelection.map { $0.paragraphID + "\u{1F}" + $0.text }) { await lookUpWiki(doc) }
+    }
+
+    /// Wikipedia on the selected words, when they are of note (29 Nov
+    /// 2026, Frode: "wiki data quickly for any element the user selects"):
+    /// a name or a term, or words naming a defined concept — never a
+    /// sentence or a passage. The concept's own name is asked when the
+    /// words were only near it. Off with Settings' Wikipedia switch or
+    /// Local Only; answers are kept for the session.
+    private func lookUpWiki(_ doc: LiquidDoc) async {
+        dotWiki = nil
+        guard let dot = dotSelection, ContextOnline.isOn(ContextOnline.conceptKey) else { return }
+        // A selection still being dragged is not asked about.
+        try? await Task.sleep(for: .milliseconds(350))
+        if Task.isCancelled { return }
+        let query = ContextQuery.make(text: dot.text, doc: doc, isKnownName: { model.knowsAuthor(named: $0) })
+        let term: String
+        if let concept = model.selectedConcepts[docID]?.first, concept.score >= 0.7 {
+            term = concept.term
+        } else if [.name, .term].contains(query.kind),
+                  query.text.split(whereSeparator: \.isWhitespace).count <= 8 {
+            term = query.text
+        } else {
+            return
+        }
+        let found = await ContextOnline.concept(for: term)
+        if Task.isCancelled { return }
+        dotWiki = found
     }
 
     /// The menu done with: it closes, and the dot goes with it.
@@ -9578,6 +9774,97 @@ struct VisionDotSelection: Equatable {
     let point: CGPoint
 }
 
+/// Loose matching of selected words to defined concepts (29 Nov 2026,
+/// Frode: a selection made in the headset is rarely exact, so words that
+/// are part of a concept's name, or a few words too many round it, still
+/// name it). Words are compared folded, plurals and possessives off, the
+/// small words left out; a word of five letters or more matches another
+/// it begins ("hypertext" and "hypertextual").
+nonisolated enum LooseConceptMatch {
+    /// A name or selection as comparable words, and those that count.
+    struct Words: Hashable {
+        let all: [String]
+        let content: [String]
+        init(_ stems: [String]) {
+            all = stems
+            let kept = stems.filter { !LooseConceptMatch.small.contains($0) }
+            content = kept.isEmpty ? stems : kept
+        }
+    }
+
+    static let small: Set<String> = [
+        "a", "an", "the", "of", "and", "or", "in", "on", "to", "for", "with", "by", "as", "at",
+        "from", "into", "is", "are", "be", "it", "its", "this", "that", "these", "those", "which",
+    ]
+
+    /// A word without its plural ending.
+    static func stem(_ word: String) -> String {
+        if word.count > 4, word.hasSuffix("ies") { return String(word.dropLast(3)) + "y" }
+        if word.count > 4, ["sses", "xes", "ches", "shes", "zes"].contains(where: word.hasSuffix) {
+            return String(word.dropLast(2))
+        }
+        if word.count > 3, word.hasSuffix("s"),
+           !word.hasSuffix("ss"), !word.hasSuffix("us"), !word.hasSuffix("is") {
+            return String(word.dropLast())
+        }
+        return word
+    }
+
+    /// The text's words, folded and stemmed; a possessive's lone "s" gone.
+    static func stems(_ text: String) -> [String] {
+        ConceptTerm.words(in: text).map { stem($0.lowercased()) }.filter { $0 != "s" }
+    }
+
+    /// One key per concept however it is written or pluralised.
+    static func key(_ name: String) -> String { stems(name).joined(separator: " ") }
+
+    /// The selection's words, any word cut at either edge made whole from
+    /// the text beside it ("ypertext syst" reads "hypertext system").
+    static func wholeWords(_ text: String, prefix: String?, suffix: String?) -> [String] {
+        func isWordCharacter(_ c: Character) -> Bool { c.isLetter || c.isNumber }
+        var whole = text
+        if let first = text.first, isWordCharacter(first), let prefix {
+            whole = String(prefix.reversed().prefix(while: isWordCharacter).reversed()) + whole
+        }
+        if let last = text.last, isWordCharacter(last), let suffix {
+            whole += String(suffix.prefix(while: isWordCharacter))
+        }
+        return stems(whole)
+    }
+
+    static func same(_ a: String, _ b: String) -> Bool {
+        a == b || (min(a.count, b.count) >= 5 && (a.hasPrefix(b) || b.hasPrefix(a)))
+    }
+
+    /// How well the selected words name the concept, 0–1; nil when they
+    /// don't. Exactly: 1. The concept whole among more words: 0.7–0.95.
+    /// The words all part of the concept: 0.5–0.8. Most of the concept's
+    /// words among the selection's: 0.3–0.6.
+    static func score(_ selection: Words, against concept: Words) -> Double? {
+        guard !concept.content.isEmpty, !selection.content.isEmpty else { return nil }
+        let conceptHit = concept.content.filter { c in selection.content.contains { same($0, c) } }.count
+        guard conceptHit > 0 else { return nil }
+        let selectionHit = selection.content.filter { s in concept.content.contains { same(s, $0) } }.count
+        let conceptCovered = Double(conceptHit) / Double(concept.content.count)
+        let selectionCovered = Double(selectionHit) / Double(selection.content.count)
+        if conceptCovered == 1, selectionCovered == 1 { return 1 }
+        if conceptCovered == 1 {
+            // Too much selected, the concept within it — but a name of a
+            // letter or two among many other words is chance.
+            if concept.content.count == 1, concept.content[0].count < 3, selection.content.count > 3 { return nil }
+            return 0.7 + 0.25 * selectionCovered
+        }
+        if selectionCovered == 1 {
+            // Part of the concept: a real word of it, not a short one only.
+            guard selection.content.contains(where: { $0.count >= 4 }) || conceptCovered >= 0.5 else { return nil }
+            return 0.5 + 0.3 * conceptCovered
+        }
+        // Overlapping: most of the concept's words among the selection's.
+        guard conceptCovered >= 0.5, conceptHit >= 2 || concept.content.count <= 2 else { return nil }
+        return 0.3 + 0.3 * conceptCovered * selectionCovered
+    }
+}
+
 /// What a Context window stands for — ids and words, never the document.
 struct VisionContextTarget: Codable, Hashable {
     let docID: String
@@ -9595,6 +9882,8 @@ private struct VisionSelectionMenu: View {
     let doc: LiquidDoc
     let docID: String
     let text: String
+    /// Wikipedia's account of the words, when they are of note.
+    let wiki: ContextOnline.Concept?
     let onShowAll: () -> Void
     let onContext: () -> Void
     let onHighlight: (ReaderAnnotationKind) -> Void
@@ -9650,6 +9939,14 @@ private struct VisionSelectionMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // The defined concepts the words name, kept up while the menu
+            // is (29 Nov 2026).
+            if !(model.selectedConcepts[docID] ?? []).isEmpty || wiki != nil {
+                SelectionConceptsList(concepts: model.selectedConcepts[docID] ?? [], wiki: wiki, opensLink: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                Divider().padding(.horizontal, 10)
+            }
             if let quickAnswer {
                 Text(quickAnswer)
                     .font(.callout)
@@ -9712,6 +10009,98 @@ private struct VisionSelectionMenu: View {
         }
         .buttonStyle(.plain)
         .hoverEffect()
+    }
+}
+
+/// The defined concepts selected words name (29 Nov 2026) — a first, plain
+/// display: each name, its definition and where that comes from, the
+/// closest first.
+struct SelectionConceptsList: View {
+    let concepts: [VisionModel.SelectedConcept]
+    /// Wikipedia's account of the words, under the definitions.
+    var wiki: ContextOnline.Concept? = nil
+    /// Whether Wikipedia's page can be opened from here (the menu; the
+    /// look card is for reading only).
+    var opensLink = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(concepts.prefix(3)) { concept in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(concept.term)
+                        .font(.system(size: 17, weight: .semibold))
+                    Text(concept.definition.isEmpty ? "No definition yet." : concept.definition)
+                        .font(.system(size: 15))
+                        .foregroundStyle(concept.definition.isEmpty ? .secondary : .primary)
+                        .lineLimit(8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(concept.source)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            if let wiki {
+                if !concepts.isEmpty { Divider() }
+                wikiSection(wiki)
+            }
+        }
+        .frame(width: 320, alignment: .leading)
+    }
+
+    /// Wikipedia's article: its title and Wikidata's description beside
+    /// its picture, then the opening of the article.
+    @ViewBuilder private func wikiSection(_ wiki: ContextOnline.Concept) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                if let thumbnail = wiki.thumbnail {
+                    AsyncImage(url: thumbnail) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.white.opacity(0.08)
+                    }
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(wiki.title)
+                        .font(.system(size: 17, weight: .semibold))
+                    if let detail = wiki.detail {
+                        Text(detail)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Text(wiki.extract)
+                .font(.system(size: 14))
+                .lineLimit(6)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("Wikipedia")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                if opensLink, let url = wiki.url {
+                    Button("Open Article") { openURL(url) }
+                        .font(.system(size: 13, weight: .medium))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tint)
+                }
+            }
+        }
+    }
+}
+
+/// The same, on its own glass: what a look at the sphere brings up.
+struct SelectionConceptsCard: View {
+    let concepts: [VisionModel.SelectedConcept]
+    var wiki: ContextOnline.Concept? = nil
+
+    var body: some View {
+        SelectionConceptsList(concepts: concepts, wiki: wiki)
+            .padding(16)
+            .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 20))
     }
 }
 

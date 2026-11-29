@@ -715,17 +715,37 @@ struct ConceptsSettingsView: View {
         importSummary = "Knowledge Space: \(docs.count) document\(docs.count == 1 ? "" : "s") read. " + report.summary
     }
 
-    private func chooseFolder(startingAt start: URL?) {
+    private func chooseFolder(startingAt start: URL?, message: String? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = start
-        panel.message = "Choose the folder that holds your Defined Concepts library — a synced folder shares it with your other devices and with Author."
+        panel.message = message ?? "Choose the folder that holds your Defined Concepts library — a synced folder shares it with your other devices and with Author."
         panel.prompt = "Use Folder"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        // An app's folder in iCloud Drive ("Author") is its container's
+        // Documents; Author's library is the Concepts folder beside it,
+        // which iCloud Drive does not show (29 Nov 2026: the Mac had taken
+        // the empty Documents, and the headset's library stood empty). The
+        // chooser opens again there — the folder must be granted itself.
+        if message == nil, let beside = Self.libraryBeside(url) {
+            chooseFolder(startingAt: beside, message: "“\(url.lastPathComponent)” holds no concept library. The app’s library is the Concepts folder shown here — choose it and press Use Folder.")
+            return
+        }
         library.setFolder(url)
+    }
+
+    /// For an iCloud app's Documents folder with no library of its own,
+    /// the container's Concepts folder beside it.
+    private static func libraryBeside(_ url: URL) -> URL? {
+        let fileManager = FileManager.default
+        guard url.lastPathComponent == "Documents",
+              url.deletingLastPathComponent().lastPathComponent.hasPrefix("iCloud~"),
+              !fileManager.fileExists(atPath: url.appendingPathComponent("concepts").path)
+        else { return nil }
+        return url.deletingLastPathComponent().appendingPathComponent("Concepts", isDirectory: true)
     }
 }
 

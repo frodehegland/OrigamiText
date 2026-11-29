@@ -3127,6 +3127,17 @@ final class PhysicalRooms {
         stopScanning()
     }
 
+    /// Right Room (29 Nov 2026, Frode: "we know it's the right room"): the
+    /// room is taken as found and the scan ends at once — nothing waited
+    /// for, nothing brought before the reader. Panels not yet found stay
+    /// hidden and appear in their own places as the headset finds them.
+    func skipScan() {
+        if case .looking(let room) = phase { settle(room, why: "right room, scan skipped") }
+        guard scanning else { return }
+        scanning = false
+        RoomLog.write("scan skipped: \(foundHere) of \(expectedHere) found, the rest left to appear in place")
+    }
+
     /// Back to the question.
     func askAgain() {
         RoomLog.write("asked again")
@@ -3597,6 +3608,8 @@ struct RoomQuestionView: View {
                 HStack {
                     Button("Another Room") { rooms.askAgain() }
                     Spacer()
+                    Button("Right Room — Skip Scan") { rooms.skipScan() }
+                    Spacer()
                     if rooms.isSettled {
                         Button("Done") { rooms.stopScanning() }
                     } else {
@@ -3604,7 +3617,7 @@ struct RoomQuestionView: View {
                     }
                 }
                 .font(.system(size: 22, weight: .semibold))
-                Text("Panels not found yet come before you; they still move to their places if found later.")
+                Text("Skip Scan leaves panels not found yet to appear in their places as they are found. \(rooms.isSettled ? "Done" : "Place Panels Here") brings them before you; they still move to their places if found later.")
                     .font(.system(size: 16))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
