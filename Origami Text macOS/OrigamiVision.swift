@@ -1391,6 +1391,44 @@ final class VisionModel {
     var connectedReadings: Set<String> = []
     var scalingReadings: Set<String> = []
 
+    /// Raised by a pinch on anything in the room (29 Nov 2026, Frode): every
+    /// reading's selection, its sphere, menu and card, put away.
+    var dismissSelectionsStamp = 0
+
+    /// A definition moved aside off a reading (29 Nov 2026, Frode): the
+    /// defined concept, or Wikipedia's entry, standing beside the reading
+    /// as its own panel in the room — kept until its ✕, whatever Focus
+    /// puts away, and after the reading folds.
+    struct AsideCard: Identifiable, Equatable {
+        let id = UUID().uuidString
+        let docID: String
+        let title: String
+        let detail: String?
+        let text: String
+        let source: String
+        let thumbnail: URL?
+        let url: URL?
+        /// −1 to the reading's left, +1 to its right.
+        let side: Float
+    }
+    var asideCards: [AsideCard] = []
+
+    /// What a selection shows above its sphere: the defined concept the
+    /// words name, if any, else Wikipedia's entry.
+    func asideCard(docID: String, concept: SelectedConcept?, wiki: ContextOnline.Concept?,
+                   side: Float) -> AsideCard? {
+        if let concept {
+            return AsideCard(docID: docID, title: concept.term, detail: concept.kind.map { $0.capitalized },
+                             text: concept.definition.isEmpty ? "No definition yet." : concept.definition,
+                             source: concept.source, thumbnail: nil, url: nil, side: side)
+        }
+        if let wiki {
+            return AsideCard(docID: docID, title: wiki.title, detail: wiki.detail, text: wiki.extract,
+                             source: "Wikipedia", thumbnail: wiki.thumbnail, url: wiki.url, side: side)
+        }
+        return nil
+    }
+
     /// Gather: whether any of the reading's knowledge stands round it —
     /// its concepts under the page, its endnotes above, its media.
     func isGathered(_ docID: String) -> Bool {
@@ -6104,6 +6142,22 @@ struct VisionReaderView: View {
     /// Wikipedia (and Wikidata's description) on the selected words, when
     /// they are of note — fetched as they are selected (29 Nov 2026).
     @State private var dotWiki: ContextOnline.Concept?
+    /// The definition card over the sphere, as it is pulled aside.
+    @State private var dotDrag: CGSize = .zero
+    /// When the sphere, its menu or its card was last touched — a
+    /// selection cleared just then was cleared by that touch.
+    @State private var dotTouchedAt = Date.distantPast
+    /// Raised to clear the text views' selection with the sphere.
+    @State private var selectionClearToken = 0
+
+    /// The definition card set beside the reading, on the side it was
+    /// pulled to; the selection is done with.
+    private func setAside(_ card: VisionModel.AsideCard, side: Float) {
+        model.asideCards.append(VisionModel.AsideCard(
+            docID: card.docID, title: card.title, detail: card.detail, text: card.text,
+            source: card.source, thumbnail: card.thumbnail, url: card.url, side: side))
+        closeDotMenu()
+    }
     @State private var dotMenuOpen = false
     /// The dot's centre in the reading's own space ("visionReader"),
     /// where its menu and the context panel are hung.
@@ -7503,16 +7557,25 @@ struct VisionReaderView: View {
                                     text: report.text, prefix: report.prefix,
                                     suffix: report.suffix)
                             }
-                        } else if dotSelection?.paragraphID == paragraph.id, !dotMenuOpen {
-                            // While the menu is open it keeps its words:
-                            // the pinch on the dot can clear the text
-                            // view's selection on its way past.
-                            dotSelection = nil
+                        } else if let dot = dotSelection, dot.paragraphID == paragraph.id {
+                            // A pinch elsewhere on the page (29 Nov 2026,
+                            // Frode): the sphere, its menu and its card go.
+                            // But a pinch on the sphere, the menu or the
+                            // card can clear the text view's selection on
+                            // its way past — so a moment is waited, and a
+                            // touch of theirs keeps them.
                             // (The room keeps the last words: the sphere is
-                            // pinched after the selection, which the pinch
-                            // can clear on its way.)
+                            // pinched after the selection.)
+                            let cleared = Date.now
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(450))
+                                guard dotSelection == dot, dotTouchedAt < cleared.addingTimeInterval(-0.2)
+                                else { return }
+                                closeDotMenu()
+                            }
                         }
-                    })
+                    },
+                    clearToken: selectionClearToken)
                 // NO presented menu can appear on a RealityKit
                 // attachment (no window to present into) — the text
                 // view's own long-press recognizer summons the
@@ -7571,6 +7634,7 @@ struct VisionReaderView: View {
                                            doc: LiquidDoc) -> some View {
         ZStack(alignment: .topLeading) {
             Button {
+                dotTouchedAt = .now
                 dotMenuOpen.toggle()
             } label: {
                 // Author's real chrome ball (2 Nov 2026), lit by the room,
@@ -7672,22 +7736,43 @@ struct VisionReaderView: View {
             Color.clear.allowsHitTesting(false)
             if dotMenuOpen, let dot = dotSelection {
                 dotMenu(dot, doc: doc)
+                    // A pinch on the menu is not a pinch elsewhere.
+                    .simultaneousGesture(SpatialTapGesture().onEnded { _ in dotTouchedAt = .now })
                     .offset(x: dotAnchor.x + 26, y: dotAnchor.y - 6)
                     .offset(z: 40)
-            } else if dotSelection != nil, !(model.selectedConcepts[docID] ?? []).isEmpty || dotWiki != nil {
-                // The words' defined concepts and Wikipedia's account,
-                // faded out until the sphere (or the card) is looked at.
-                SelectionConceptsCard(concepts: model.selectedConcepts[docID] ?? [], wiki: dotWiki)
-                    .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 20))
-                    .contentShape(Rectangle())
-                    .hoverEffect(in: HoverEffectGroup(dotLookNamespace)) { effect, isActive, _ in
-                        effect.animation(isActive ? .easeOut(duration: 0.15)
-                                                  : .easeIn(duration: 0.25).delay(0.4)) {
-                            $0.opacity(isActive ? 1 : 0)
-                        }
-                    }
-                    .offset(x: dotAnchor.x + 26, y: dotAnchor.y - 6)
+            } else if dotSelection != nil,
+                      let card = model.asideCard(docID: docID, concept: model.selectedConcepts[docID]?.first,
+                                                 wiki: dotWiki, side: 1) {
+                // Over the sphere (29 Nov 2026, Frode): the defined concept,
+                // or else Wikipedia's entry, its foot just over the selected
+                // line — or under the sphere when the line is near the
+                // page's top. Dragged sideways, or its Aside pinched, it
+                // goes to stand beside the reading.
+                let width: CGFloat = 340
+                let below = dotAnchor.y < 300
+                let x = min(max(dotAnchor.x - width / 2 + dotDrag.width, 8), max(size.width - width - 8, 8))
+                AsideCardView(card: card, onAside: { setAside(card, side: 1) })
+                    .frame(width: width, height: 0, alignment: below ? .top : .bottom)
+                    .offset(x: x, y: below ? dotAnchor.y + 24 : dotAnchor.y - 78)
                     .offset(z: 40)
+                    // Nor is a pinch on the card.
+                    .simultaneousGesture(SpatialTapGesture().onEnded { _ in dotTouchedAt = .now })
+                    .gesture(
+                        DragGesture(minimumDistance: 12)
+                            .onChanged {
+                                dotTouchedAt = .now
+                                dotDrag = $0.translation
+                            }
+                            .onEnded { value in
+                                dotTouchedAt = .now
+                                dotDrag = .zero
+                                // A deliberate pull to either side sets it
+                                // aside there.
+                                if abs(value.translation.width) > 60 {
+                                    setAside(card, side: value.translation.width < 0 ? -1 : 1)
+                                }
+                            })
+                    .animation(.easeOut(duration: 0.15), value: dotDrag == .zero)
             }
             if let target = contextTarget {
                 let width: CGFloat = 420
@@ -7725,6 +7810,13 @@ struct VisionReaderView: View {
         // The selected words looked up as they settle, ready before the
         // sphere is looked at.
         .task(id: dotSelection.map { $0.paragraphID + "\u{1F}" + $0.text }) { await lookUpWiki(doc) }
+        // A pinch out in the room (29 Nov 2026, Frode): the sphere, its
+        // menu and its card go, and the words are no longer selected.
+        .onChange(of: model.dismissSelectionsStamp) {
+            guard dotSelection != nil || dotMenuOpen else { return }
+            closeDotMenu()
+            selectionClearToken += 1
+        }
     }
 
     /// Wikipedia on the selected words, when they are of note (29 Nov
@@ -9501,11 +9593,15 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
     /// the text view's own space — or nil when it empties. The reading's
     /// selection dot stands there.
     var onSelection: ((text: String, prefix: String?, suffix: String?, point: CGPoint)?) -> Void = { _ in }
+    /// Raised by the reading to clear any selection here (29 Nov 2026).
+    var clearToken = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, UITextViewDelegate,
                              UIGestureRecognizerDelegate {
+        /// The last clear acted on.
+        var clearedAt = 0
         @objc func longPressed(_ recognizer: UILongPressGestureRecognizer) {
             guard recognizer.state == .began else { return }
             parent.onLongPress()
@@ -9627,6 +9723,14 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
         // content changes are worth that.
         if view.attributedText?.isEqual(to: converted) != true {
             view.attributedText = converted
+        }
+        // The reading put its selection away (a pinch elsewhere): the
+        // highlight goes with the sphere.
+        if context.coordinator.clearedAt != clearToken {
+            context.coordinator.clearedAt = clearToken
+            if view.selectedRange.length > 0 {
+                view.selectedRange = NSRange(location: view.selectedRange.location, length: 0)
+            }
         }
     }
 
@@ -10089,6 +10193,89 @@ struct SelectionConceptsList: View {
                 }
             }
         }
+    }
+}
+
+/// A selection's definition card (29 Nov 2026, Frode): the defined
+/// concept or Wikipedia's entry — over the sphere while the words are
+/// selected, and the same card beside the reading once moved aside. Its
+/// foot carries what can be done with it there: Aside over the sphere, ✕
+/// beside the reading.
+struct AsideCardView: View {
+    let card: VisionModel.AsideCard
+    /// Over the sphere: moves the card aside.
+    var onAside: (() -> Void)? = nil
+    /// Beside the reading: puts it away.
+    var onClose: (() -> Void)? = nil
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                if let thumbnail = card.thumbnail {
+                    AsyncImage(url: thumbnail) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.white.opacity(0.08)
+                    }
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title)
+                        .font(.system(size: 18, weight: .semibold))
+                    if let detail = card.detail {
+                        Text(detail)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if let onClose {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 30, height: 30)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
+                        .contentShape(Circle())
+                        .onTapGesture(perform: onClose)
+                        .accessibilityLabel("Close")
+                }
+            }
+            Text(card.text)
+                .font(.system(size: 15))
+                .lineLimit(onClose == nil ? 5 : 14)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) {
+                Text(card.source)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                if onClose != nil, let url = card.url {
+                    Text("Open Article")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.tint)
+                        .contentShape(.hoverEffect, Capsule())
+                        .hoverEffect(.highlight)
+                        .onTapGesture { openURL(url) }
+                }
+                if let onAside {
+                    Label("Aside", systemImage: "arrow.right.to.line")
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(.white.opacity(0.12)))
+                        .contentShape(.hoverEffect, Capsule())
+                        .hoverEffect(.highlight)
+                        .contentShape(Capsule())
+                        .onTapGesture(perform: onAside)
+                        .help("Move it beside the reading, where it stays")
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 340, alignment: .leading)
+        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 20))
     }
 }
 

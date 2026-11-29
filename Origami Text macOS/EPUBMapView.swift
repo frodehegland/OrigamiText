@@ -369,6 +369,8 @@ struct EPUBMapView: View {
     /// card stood, dragged anywhere by its handle bar — free of the
     /// timeline; an open book is in the hand, not on the shelf.
     @State private var readerPanels = ReaderPanels()
+    /// Definitions moved aside off a reading (29 Nov 2026).
+    @State private var asideCards = AsideCards()
 
     /// The reading view every open panel is showing — watched here, not
     /// used here: a panel's attachment keeps the size it was made at,
@@ -2904,10 +2906,16 @@ struct EPUBMapView: View {
             .modifier(ReadingSelectionWatch(
                 words: model.readerSelectedWords, request: model.selectionRelationRequest,
                 concepts: model.selectedConcepts, connected: model.connectedReadings,
+                aside: model.asideCards,
                 onWords: { computeSelectionRelations() },
                 onRequest: { performSelectionRelationRequest() },
                 onConcepts: { showSelectedConceptLines() },
-                onConnected: { reload() }))
+                onConnected: { reload() },
+                onAside: {
+                    asideCards.sync(model.asideCards, readerPanels: readerPanels) { id in
+                        model.asideCards.removeAll { $0.id == id }
+                    }
+                }))
             // A piece corrected, or a zone shown or put away: the room
             // stands its cards again.
             .onChange(of: model.volumeStamp) { reload() }
@@ -3067,6 +3075,12 @@ struct EPUBMapView: View {
                                 value.gestureValue.translation3D, from: .local, to: .scene)
                             return
                         }
+                        // A definition set aside, carried by its bar (29 Nov 2026).
+                        if let id = asideCards.cardID(for: value.entity) {
+                            asideCards.move(id, travel: value.convert(
+                                value.gestureValue.translation3D, from: .local, to: .scene))
+                            return
+                        }
                         // A reading's endnotes, carried by their bar (16 Nov 2026).
                         if let docID = readerPanels.stripHandle(for: value.entity) {
                             readerPanels.moveStrip(docID: docID, travel: value.convert(
@@ -3109,6 +3123,10 @@ struct EPUBMapView: View {
                         }
                         if let docID = readerPanels.scaleDot(for: value.entity) {
                             readerPanels.endScale(docID: docID)
+                            return
+                        }
+                        if let id = asideCards.cardID(for: value.entity) {
+                            asideCards.endMove(id)
                             return
                         }
                         if let docID = readerPanels.stripHandle(for: value.entity) {
@@ -4085,6 +4103,7 @@ struct EPUBMapView: View {
             floorBandRight.install(in: content)
             floorDecadeLines.install(in: content)
             readerPanels.install(in: content)
+            asideCards.install(in: content)
             // A room just made has no readings open in it: any left listed
             // from a room closed with readings standing are let go, or
             // their cards would stay away (16 Nov 2026 — the room's Fold,
@@ -4228,7 +4247,10 @@ struct EPUBMapView: View {
                 })
         }
         view = view.onTapEntity { entity in
-            handleArmTap(on: entity)
+            // A pinch out in the room, off every reading's page: their
+            // selections, spheres, menus and cards go (29 Nov 2026, Frode).
+            model.dismissSelectionsStamp += 1
+            return handleArmTap(on: entity)
         }
         return view
     }
@@ -13320,6 +13342,112 @@ private struct ReaderWordPill: View {
     }
 }
 
+// MARK: - Definitions set aside (29 Nov 2026, Frode)
+
+/// Marks an aside card's grab bar, carrying the card.
+struct AsideCardComponent: Component {
+    var id: String
+}
+
+/// The definition cards moved aside off a reading: each its own panel in
+/// the room, first standing beside the reading on the side it was pulled
+/// to, at the reading's scale and facing as it does; then wherever its grab
+/// bar carries it. Not one of the room's cards, so Focus never puts it
+/// away, and it stays after the reading folds — until its ✕.
+@MainActor
+final class AsideCards {
+    private var root: Entity?
+    private var cards: [String: Entity] = [:]
+    private var dragStart: [String: SIMD3<Float>] = [:]
+    /// How many stand on each side of each reading, for stacking.
+    private var placed: [String: Int] = [:]
+
+    func install(in content: RealityViewContent) {
+        AsideCardComponent.registerComponent()
+        let made = Entity()
+        made.name = "aside.cards"
+        content.add(made)
+        root = made
+    }
+
+    /// The cards standing made to match the model's: new ones put beside
+    /// their reading, gone ones taken away.
+    func sync(_ wanted: [VisionModel.AsideCard], readerPanels: ReaderPanels,
+              onClose: @escaping (String) -> Void) {
+        guard let root else { return }
+        let ids = Set(wanted.map(\.id))
+        for (id, entity) in cards where !ids.contains(id) {
+            entity.removeFromParent()
+            cards[id] = nil
+        }
+        for card in wanted where cards[card.id] == nil {
+            let key = card.docID + (card.side < 0 ? "|L" : "|R")
+            let index = placed[key, default: 0]
+            placed[key] = index + 1
+            let holder = Entity()
+            // Beside the reading, or before the reader if it has folded.
+            if let pose = readerPanels.asidePose(docID: card.docID, side: card.side, index: index) {
+                holder.transform = Transform(matrix: pose)
+            } else {
+                holder.position = SIMD3<Float>(card.side * 0.4, 1.4, -0.9)
+            }
+            let face = Entity()
+            face.components.set(ViewAttachmentComponent(
+                rootView: AsideCardView(card: card, onClose: { onClose(card.id) })))
+            holder.addChild(face)
+            // The grab bar under it, as a reading's: clear, lit by the gaze,
+            // an outline riding on it; only it carries the card.
+            var clear = UnlitMaterial()
+            clear.color = .init(tint: .white)
+            clear.blending = .transparent(opacity: 0.001)
+            let bar = ModelEntity(mesh: .generatePlane(width: 0.16, height: 0.012, cornerRadius: 0.006),
+                                  materials: [clear])
+            bar.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(0.2, 0.04, 0.03))]))
+            bar.components.set(InputTargetComponent())
+            bar.components.set(HoverEffectComponent(.highlight(.init(color: .white, strength: 0.9))))
+            bar.components.set(AsideCardComponent(id: card.id))
+            let outline = Entity()
+            outline.components.set(ViewAttachmentComponent(
+                rootView: Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 2)
+                    .frame(width: 0.16 * 1360, height: 16).allowsHitTesting(false)))
+            outline.position = SIMD3<Float>(0, 0, 0.001)
+            bar.addChild(outline)
+            holder.addChild(bar)
+            root.addChild(holder)
+            cards[card.id] = holder
+            // The bar kept just under the card as its words load and settle.
+            Task { @MainActor [weak face, weak bar] in
+                for _ in 0..<6 {
+                    guard let face, let bar else { return }
+                    let height = face.visualBounds(recursive: false, relativeTo: face).extents.y
+                    if height > 0.01 { bar.position = SIMD3<Float>(0, -height / 2 - 0.022, 0) }
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            }
+        }
+    }
+
+    /// The card a touched entity carries, walking up parents.
+    func cardID(for entity: Entity) -> String? {
+        var node: Entity? = entity
+        while let current = node {
+            if let mark = current.components[AsideCardComponent.self] { return mark.id }
+            node = current.parent
+        }
+        return nil
+    }
+
+    /// The card carried by its bar: `travel` is the hand's, in the room.
+    func move(_ id: String, travel: SIMD3<Float>) {
+        guard let holder = cards[id] else { return }
+        let start = dragStart[id] ?? holder.position
+        dragStart[id] = start
+        holder.position = start + travel
+    }
+
+    func endMove(_ id: String) { dragStart[id] = nil }
+}
+
 // MARK: - Author's writing pad controls under a reading (29 Nov 2026, Frode)
 
 // The bar, its two circles and the grab bar as Author's free-standing
@@ -14639,6 +14767,22 @@ final class ReaderPanels {
 
     func endStripMove(docID: String) {
         stripStart[docID] = nil
+    }
+
+    /// Where a definition set aside off this reading first stands (29 Nov
+    /// 2026): beside the page on the side asked, 3 cm clear of its edge,
+    /// the reading's scale and facing, each further card on that side
+    /// under the last.
+    func asidePose(docID: String, side: Float, index: Int) -> simd_float4x4? {
+        guard let root = roots[docID], let page = pages[docID] else { return nil }
+        let bounds = page.visualBounds(recursive: false, relativeTo: root)
+        guard bounds.max.x.isFinite else { return nil }
+        let halfCard: Float = 170.0 / 1360
+        let x = side < 0 ? bounds.min.x - 0.03 - halfCard : bounds.max.x + 0.03 + halfCard
+        let y = bounds.max.y - 0.12 - Float(index) * 0.24
+        let place = root.convert(position: SIMD3<Float>(x, y, 0), to: nil)
+        return Transform(scale: root.scale(relativeTo: nil),
+                         rotation: root.orientation(relativeTo: nil), translation: place).matrix
     }
 
     /// The reading a scale dot belongs to.
@@ -19572,10 +19716,13 @@ struct ReadingSelectionWatch: ViewModifier {
     let concepts: [String: [VisionModel.SelectedConcept]]
     /// The readings whose pad Connect is on (29 Nov 2026).
     let connected: Set<String>
+    /// The definitions moved aside (29 Nov 2026).
+    let aside: [VisionModel.AsideCard]
     let onWords: () -> Void
     let onRequest: () -> Void
     let onConcepts: () -> Void
     let onConnected: () -> Void
+    let onAside: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -19583,6 +19730,7 @@ struct ReadingSelectionWatch: ViewModifier {
             .onChange(of: request) { onRequest() }
             .onChange(of: concepts) { onConcepts() }
             .onChange(of: connected) { onConnected() }
+            .onChange(of: aside) { onAside() }
     }
 }
 

@@ -1820,6 +1820,25 @@ This replaces the 19 November row under a room reading (Angle · Fold · grab ba
   - The concept shelf stands under the grab bar.
   - Closing the reading clears its Connect and Scale.
 
+### 5.48 The definition over the sphere, and set aside (visionOS, 29 November 2026)
+
+This replaces the look-revealed card beside the sphere described in 5.42. The sphere's pinch-opened menu still lists every match together with Wikipedia.
+
+- **Over the sphere.** While words are selected, `dotLayer` shows one `AsideCardView`.
+  - **What it holds:** the best defined concept (`selectedConcepts[docID].first`), or else the Wikipedia entry (`dotWiki`), built by `VisionModel.asideCard`.
+  - **Where it stands:** 340 pt wide, centred on the sphere and kept inside the page. It sits in a zero-height frame aligned to the bottom, so it grows upward with its foot 78 pt above the sphere's centre. When the sphere is within 300 pt of the page's top, the frame aligns to the top instead and the card stands 24 pt under the sphere.
+  - **When it shows:** it is always visible, with no look needed.
+- **Setting it aside.** A drag of 60 pt or more sideways (`DragGesture(minimumDistance: 12)`; the card follows the hand while dragged), or a pinch on its **Aside** capsule, calls `setAside(card, side:)`. That appends a `VisionModel.AsideCard` to `model.asideCards` and closes the selection's dot.
+- **In the room** (`AsideCards`, synced through `ReadingSelectionWatch`):
+  - **Placement:** each card is its own entity, outside the room's cards. It first stands at `ReaderPanels.asidePose`: 3 cm clear of the page's edge on the side it was pulled to, 12 cm under the page's top, each further card on that side 24 cm lower. It takes the reading's scale and facing.
+  - **Carrying:** a 16 cm grab bar under it (clear, lit white by the gaze, outlined, `AsideCardComponent`) carries it through the room's drag gesture.
+  - **What it shows:** 14 lines, plus ✕, and **Open Article** for Wikipedia entries.
+  - **How long it stays:** Focus (`readingDeskDocID`) hides other readings, frames and cards but not this layer, so the cards stay. They also outlast their reading's fold, until their ✕.
+- **A pinch elsewhere puts the selection away** (the sphere, its menu and the card over it).
+  - **On the page:** the text view's cleared selection closes them. The close waits 450 ms and is skipped when the sphere, the menu or the card was touched within 0.2 s before the clear or at any point after it. The sphere's button sets `dotTouchedAt`, as do a `SpatialTapGesture` running alongside the menu's and card's own gestures, and the card's drag.
+  - **In the room:** `onTapEntity` raises `model.dismissSelectionsStamp`. Every reading then calls `closeDotMenu()` and raises `selectionClearToken`, which `VisionSelectableParagraph.updateUIView` takes as a cue to collapse its `selectedRange`.
+  - **Limit:** a pinch on empty air hits no entity, so nothing reports it.
+
 ### 5.46 Tags: categories in colour (2 November 2026)
 
 - **`OrigamiTags`** (`EPUBShelf.swift`, shared) holds `tags: [Tag]`, each with id, name, `color` ("#RRGGBB"), `words` and `isOn`. It is kept in `<community>/origami-tags.json`, so it is set on the Mac and inherited by the headset (5.45).
