@@ -2347,6 +2347,11 @@ final class VisionModel {
     /// Kept across launches.
     enum CardLook: String, CaseIterable {
         case cards, authorCards, spheres, sphereSimple, titles, blobs, covers, fast, solid
+        /// Floating's Cynapse look (30 Nov 2026, Frode), after Cynapse's
+        /// Live View: each article an amber glowing dot, each concept a
+        /// blue one, a small monospace name beneath, faint threads between.
+        /// Worn only through Floating's chit, never offered in Objects.
+        case cynapse
         var title: String {
             switch self {
             case .cards: "Cards with Covers"
@@ -2363,6 +2368,7 @@ final class VisionModel {
             case .covers: "Covers"
             case .fast: "Fast"
             case .solid: "Solid Spheres"
+            case .cynapse: "Cynapse"
             }
         }
         /// A ball under the title: Color Spheres, the soft Blobs, or the
@@ -2550,7 +2556,39 @@ final class VisionModel {
         /// concepts they name, some round the room, some at its centre.
         case standard, fot26, fot26Cards, floating
     }
-    var hallwayStyle = HallwayStyle(rawValue: UserDefaults.standard.string(forKey: "visionHallwayStyle") ?? "") ?? .standard {
+    /// Hyperbolic (30 Nov 2026, Frode): Floating shown as hyperbolic space,
+    /// a Poincaré ball before the reader — the toolbar's last toggle.
+    var hyperbolicRoom = false
+    /// The room and style Hyperbolic was turned on from, to go back to.
+    private var roomBeforeHyperbolic: (venue: String?, style: HallwayStyle)?
+
+    /// Hyperbolic on: the series as Floating, the room it left kept. Off:
+    /// back to that room as it stood — a volume, All, or Floating itself.
+    func setHyperbolic(_ on: Bool, seriesID: String?) {
+        if on {
+            guard let seriesID else { return }
+            if !(openSeriesID != nil && hallwayStyle == .floating) {
+                roomBeforeHyperbolic = (openJournalVenue, hallwayStyle)
+                openSeries(seriesID, style: .floating)
+            }
+            hyperbolicRoom = true
+        } else {
+            hyperbolicRoom = false
+            guard let before = roomBeforeHyperbolic else { return }
+            roomBeforeHyperbolic = nil
+            hallwayStyle = before.style
+            if openJournalVenue != before.venue {
+                openJournalVenue = before.venue
+            } else {
+                volumeStamp += 1
+            }
+        }
+    }
+    /// Kept across launches — except the experimental Floating (30 Nov
+    /// 2026, Frode): the room always opens in its ordinary hallway, and
+    /// Floating and Hyperbolic only ever stand when asked for.
+    var hallwayStyle = HallwayStyle(rawValue: UserDefaults.standard.string(forKey: "visionHallwayStyle") ?? "")
+        .flatMap { $0 == .floating ? nil : $0 } ?? .standard {
         didSet { UserDefaults.standard.set(hallwayStyle.rawValue, forKey: "visionHallwayStyle") }
     }
     /// The look the room's papers wear: Shapes' choice, except in the
@@ -2683,6 +2721,8 @@ final class VisionModel {
     /// The series' hallway in the given style — restanding it at once
     /// when only the style changed.
     func openSeries(_ seriesID: String, style: HallwayStyle) {
+        // Another hallway chosen: Hyperbolic goes off with Floating.
+        if style != .floating { hyperbolicRoom = false; roomBeforeHyperbolic = nil }
         let restyled = hallwayStyle != style
         hallwayStyle = style
         if openSeriesID == seriesID {
@@ -3544,6 +3584,9 @@ final class VisionModel {
         guard boundVolume(for: record) != nil else { return }
         let venue = Self.volumeVenuePrefix + record.id
         guard openJournalVenue != venue else { return }
+        // A volume chosen: Hyperbolic goes off with Floating.
+        hyperbolicRoom = false
+        roomBeforeHyperbolic = nil
         // Volume to volume keeps the way home to the room before them all.
         if !isVolumeRoom { venueBeforeArticles = openJournalVenue }
         openJournalVenue = venue
@@ -5375,7 +5418,7 @@ struct VisionVolumeToolbar: View {
             // Shapes: how each paper stands, wherever the Sculpture put it —
             // a card, a coloured sphere or title, a blob, a cover, Fast.
             Menu {
-                ForEach(VisionModel.CardLook.allCases, id: \.self) { look in
+                ForEach(VisionModel.CardLook.allCases.filter { $0 != .cynapse }, id: \.self) { look in
                     Button {
                         // A Shape chosen in the Fast FoT '26 hallway keeps
                         // the hallway and wears the Shape.
@@ -5460,6 +5503,23 @@ struct VisionVolumeToolbar: View {
             // The assistant reads a series' index — volumes only, for now.
             .disabled(!model.isVolumeRoom)
             .help("Ask about the articles of every volume in this series")
+            // Hyperbolic (30 Nov 2026, Frode, after Mark): set apart at the
+            // bar's right end, in Cynapse's blue. On, the series stands as
+            // Floating in hyperbolic space — a ball before the reader.
+            Divider().frame(height: 28)
+            let hyperbolic = model.hyperbolicRoom && model.openSeriesID != nil
+                && model.hallwayStyle == .floating
+            Toggle(isOn: Binding(get: { hyperbolic }, set: { on in
+                model.setHyperbolic(on, seriesID: seriesID)
+            })) {
+                Label("Hyperbolic", systemImage: "circle.circle")
+                    .foregroundStyle(hyperbolic ? Color(red: 0.45, green: 0.6, blue: 1.0) : Color.primary)
+            }
+            .toggleStyle(.button)
+            .liveRing(hyperbolic)
+            // Always able to turn off, wherever the room stands.
+            .disabled(volumes.count < 2 && !model.hyperbolicRoom)
+            .help("The series' articles and concepts in hyperbolic space: a ball before you, what is near its centre large, the rest drawn in toward its edge. Pinch a dot to bring it to the centre; pinch it again to go home")
         }
     }
 }

@@ -136,6 +136,10 @@ struct EPUBMapItem: ItemProtocol {
     var wearsLook: Bool {
         !look.isCard && kind == .article && !isAside && !isGhost && !showsAbstract && !isExhibited
     }
+    /// Drawn as a Cynapse dot (30 Nov 2026): a standing paper, or a concept.
+    var wearsCynapse: Bool {
+        look == .cynapse && (wearsLook || (kind == .concept && !isGhost))
+    }
     struct AuthorFace: Hashable {
         var name: String
         var path: String?
@@ -1767,6 +1771,7 @@ struct EPUBMapView: View {
                 ? shown.ids.map { (from: shown.from, to: $0) } : []
         } ?? []
         conceptConnectionLines.sizes = cardSizes
+        conceptConnectionLines.cynapse = floatingDots
         conceptConnectionLines.rebuild(items: linesActive || !floatEdges.isEmpty ? items : [],
                                        edges: linesActive ? conceptEdges() : floatEdges)
         citedToDeepLines.rebuild(items: linesActive ? items : [])
@@ -2291,6 +2296,12 @@ struct EPUBMapView: View {
         model.openSeriesID != nil && model.hallwayStyle == .floating
     }
 
+    /// Floating as hyperbolic space (30 Nov 2026): the toolbar's toggle.
+    private var isHyperbolic: Bool { isFloating && model.hyperbolicRoom }
+
+    /// Floating drawn as Cynapse dots: by its chit, and always hyperbolic.
+    private var floatingDots: Bool { isFloating && (floating.cynapse || model.hyperbolicRoom) }
+
     /// Floating's chits (30 Nov 2026, Frode): the articles' on the left
     /// arm, the concepts' on the right; each kind round the room or in its
     /// centre, and the shape the centre takes. Worn only in Floating.
@@ -2299,11 +2310,15 @@ struct EPUBMapView: View {
     static let floatConceptsPlaceChipID = "float.concepts.place"
     static let floatConceptsShapesChipID = "float.concepts.shapes"
     static let floatMoreConceptsChipID = "float.concepts.more"
+    static let floatCynapseChipID = "float.cynapse"
+    static let floatLeaveHyperbolicChipID = "float.hyperbolic.leave"
     static func floatShapeChipID(_ kind: String, _ shape: FloatingShape) -> String {
         "float.\(kind).shape.\(shape.rawValue)"
     }
     static var floatingChips: [ArmMenu.Chip] {
-        [ArmMenu.Chip(id: floatArticlesPlaceChipID, title: "Articles: Around", side: .left),
+        [ArmMenu.Chip(id: floatLeaveHyperbolicChipID, title: "Leave Hyperbolic", side: .left),
+         ArmMenu.Chip(id: floatCynapseChipID, title: "Cynapse", side: .left),
+         ArmMenu.Chip(id: floatArticlesPlaceChipID, title: "Articles: Around", side: .left),
          ArmMenu.Chip(id: floatArticlesShapesChipID, title: "Article Shapes", side: .left)]
         + FloatingShape.allCases.map {
             ArmMenu.Chip(id: floatShapeChipID("articles", $0), title: $0.title, side: .left,
@@ -2971,6 +2986,12 @@ struct EPUBMapView: View {
             // A piece corrected, or a zone shown or put away: the room
             // stands its cards again.
             .onChange(of: model.volumeStamp) { reload() }
+            .onChange(of: model.hyperbolicRoom) {
+                floating.hyperbolicCentre = .zero
+                floating.ball = nil
+                NodeGlide.open()
+                reload()
+            }
             .onChange(of: model.shownZones) { reload() }
             .onChange(of: armMenuInverted) {
                 armMenu.setInverted(armMenuInverted)
@@ -4467,6 +4488,8 @@ struct EPUBMapView: View {
                 .padding(.horizontal, 7 * s)
                 .padding(.vertical, 5 * s)
                 .opacity(0.35)
+        } else if item.wearsCynapse {
+            cynapseDot(for: item)
         } else if item.wearsLook && item.look.isRound {
             colorSphere(for: item)
         } else if item.wearsLook && item.look == .titles {
@@ -4986,6 +5009,50 @@ struct EPUBMapView: View {
         }
     }
 
+    /// Cynapse's look (30 Nov 2026, Frode), after its Live View: a glowing
+    /// dot — a white core in a soft halo, amber for an article, blue for a
+    /// concept — its name beneath in small monospace. The dot stands at the
+    /// face's middle (an empty row above balances the name), so the threads
+    /// meet it. Chosen, the whole name, brighter, ringed as Cynapse rings
+    /// its picked dot.
+    @ViewBuilder private func cynapseDot(for item: EPUBMapItem) -> some View {
+        let s = Self.crisp
+        let colour = item.kind == .article ? Self.cynapseArticle : Self.cynapseConcept
+        let row = 11 * s
+        VStack(spacing: 2 * s) {
+            Color.clear.frame(height: row)
+            // Solid colour only (30 Nov 2026): a soft halo faded to clear
+            // read on the headset as black discs, so the glow is rings of
+            // the colour round a white core, nothing see-through.
+            ZStack {
+                Circle()
+                    .fill(colour.mix(with: .white, by: 0.25))
+                    .frame(width: 9 * s, height: 9 * s)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 4 * s, height: 4 * s)
+                if item.isSelected {
+                    Circle()
+                        .strokeBorder(colour.opacity(0.95), lineWidth: 0.9 * s)
+                        .frame(width: 11 * s, height: 11 * s)
+                }
+            }
+            .frame(width: 24 * s, height: 24 * s)
+            Text(item.isSelected ? item.title : shortTitle(item.title))
+                .font(.system(size: 4.2 * s, design: .monospaced))
+                .foregroundStyle(Color(white: item.isSelected ? 0.97 : 0.72))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(width: 64 * s, height: row, alignment: .top)
+        }
+    }
+
+    /// Cynapse's two colours: its answers' amber and its questions' blue.
+    static let cynapseArticle = Color(red: 1.0, green: 0.7, blue: 0.25)
+    static let cynapseConcept = Color(red: 0.36, green: 0.52, blue: 1.0)
+    /// How many of a concept's articles Cynapse threads it to.
+    static let cynapseThreads = 5
+
     /// The authors beneath a sphere or a coloured title, in light grey:
     /// the first (and "…" for more) while closed, every one when chosen.
     @ViewBuilder private func lookByline(_ item: EPUBMapItem, size: CGFloat, width: CGFloat) -> some View {
@@ -5459,7 +5526,7 @@ struct EPUBMapView: View {
         // Color Spheres: the words beneath a sphere turn to the reader
         // wherever they stand (2 Nov 2026) — the sphere itself looks the
         // same from every side.
-        if item.wearsLook && item.look.isRound {
+        if (item.wearsLook && item.look.isRound) || item.wearsCynapse {
             frontFace.components.set(BillboardComponent())
             backFace.components.set(BillboardComponent())
         }
@@ -5699,6 +5766,15 @@ struct EPUBMapView: View {
             for other in pills where other.id != item.id
                 && !labelMembers(other).isDisjoint(with: members) {
                 edges.append((from: item.id, to: other.id))
+            }
+        }
+        // Cynapse (30 Nov 2026): every concept threaded to the articles
+        // naming it — a handful each, so the web stays light.
+        if floatingDots {
+            for (concept, articles) in floating.conceptArticles {
+                for article in articles.sorted().prefix(Self.cynapseThreads) {
+                    edges.append((from: concept, to: article))
+                }
             }
         }
         return edges
@@ -8311,14 +8387,17 @@ struct EPUBMapView: View {
     /// down at; with either, each paper's stand in its first colour (grey
     /// for one without), handed to the tick that keeps it under its card.
     private func stageExhibition(_ built: inout [EPUBMapItem]) {
-        let exhibiting = roomShape?.shape == RoomShape.exhibition.rawValue
+        // Floating (30 Nov 2026) has no floor or ceiling lines, whatever
+        // the series' Sculpture or Connect to Ground / Ceiling says.
+        let floating = isFloating
+        let exhibiting = !floating && roomShape?.shape == RoomShape.exhibition.rawValue
         // The Chandelier hangs every paper from the ceiling, whatever
         // Connect to Ceiling says.
-        let chandeliering = roomShape?.shape == RoomShape.chandelier.rawValue
-        let ceiling = chandeliering || (roomShape?.ceiling ?? false)
+        let chandeliering = !floating && roomShape?.shape == RoomShape.chandelier.rawValue
+        let ceiling = !floating && (chandeliering || (roomShape?.ceiling ?? false))
         var hungConcepts: [String: [RoomChandelierConcepts.Concept]] = [:]
         var pieceOf: [String: BoundVolume.Article]?
-        let grounded = exhibiting || ceiling || (roomShape?.grounded ?? false)
+        let grounded = !floating && (exhibiting || ceiling || (roomShape?.grounded ?? false))
         let reader = spaceShift + documentsShift
         var leaning: Set<String> = []
         var stands: [String: String] = [:]
@@ -10554,6 +10633,11 @@ struct EPUBMapView: View {
             items.append(item)
         }
 
+        if isHyperbolic {
+            applyHyperbolic(articles: articles, concepts: Array(chosen))
+            return
+        }
+        floating.ball = nil
         // Laid afresh when the room's members or the arrangement change.
         let key = [articles.map(\.id).joined(separator: ","), chosen.joined(separator: ","),
                    "\(floating.articlesCentre)\(floating.conceptsCentre)",
@@ -10567,7 +10651,97 @@ struct EPUBMapView: View {
         for index in items.indices {
             let id = items[index].id
             if let place = floating.placed[id] ?? floating.targets[id] { items[index].position = place }
+            // Cynapse: every article and concept standing a dot.
+            if floatingDots, items[index].kind == .article || floating.conceptArticles[id] != nil {
+                items[index].look = .cynapse
+            }
         }
+    }
+
+    /// Hyperbolic (30 Nov 2026, Frode, after Mark): the series as a tree in
+    /// hyperbolic space — volumes, their articles, each concept under one of
+    /// the articles naming it — shown in a Poincaré ball before the reader
+    /// (`HyperbolicSpace`). Each thing is drawn at the ball's own scale where
+    /// it stands, large near the centre, small toward the edge. The ball
+    /// stays where it was raised; the tree is laid afresh only when its
+    /// members change.
+    private func applyHyperbolic(articles: [EPUBMapItem], concepts: [String]) {
+        let key = articles.map(\.id).joined(separator: ",") + "|" + concepts.joined(separator: ",")
+        if key != floating.hyperbolicKey {
+            floating.hyperbolicKey = key
+            // Each volume's articles in year order, the volumes in theirs.
+            var byVolume: [String: [(id: String, year: Int)]] = [:]
+            for article in articles {
+                let volume = BoundVolume.split(articleDocID: article.id)?.volume ?? ""
+                let year = model.record(forDocID: article.id)?.dateISO.flatMap { Int($0.prefix(4)) } ?? 0
+                byVolume[volume, default: []].append((article.id, year))
+            }
+            let volumes = byVolume.keys.sorted().map { volume in
+                (volume: volume, articles: byVolume[volume, default: []]
+                    .sorted { ($0.year, $0.id) < ($1.year, $1.id) }.map(\.id))
+            }
+            let under = HyperbolicSpace.conceptsUnder(floating.conceptArticles, order: concepts)
+            floating.hyperbolicBase = HyperbolicSpace.layout(
+                HyperbolicSpace.tree(volumes: volumes, conceptsUnder: under))
+            if !floating.hyperbolicBase.values.contains(where: {
+                simd_distance($0, floating.hyperbolicCentre) < 1e-6 }) {
+                floating.hyperbolicCentre = .zero
+            }
+            NodeGlide.open()
+        }
+        if floating.ball == nil {
+            let head = faceTurner.headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
+            var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+            forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+            let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+            // The reader stands inside the room-size ball; its centre, the
+            // focus, stays a little beyond the toolbar, so the dot there
+            // never stands over the bar that turns Hyperbolic off.
+            var distance = HyperbolicSpace.ballDistance
+            if let bar = model.toolbarAnchor, !model.toolbarHidden {
+                let barAhead = simd_dot(bar.bottom - head.position, forward)
+                distance = max(distance, barAhead + 0.35)
+            }
+            let centre = head.position + forward * distance
+                - SIMD3<Float>(0, HyperbolicSpace.ballDrop, 0)
+            floating.ball = (centre, right, forward)
+        }
+        guard let ball = floating.ball else { return }
+        let r = HyperbolicSpace.ballRadius
+        // The way from the eyes to the toolbar kept clear (30 Nov 2026): a
+        // dot standing on it would take the pinch meant for the bar.
+        let eye = faceTurner.headPose()?.position
+        let bar = model.toolbarHidden ? nil : model.toolbarAnchor?.bottom
+        for index in items.indices {
+            guard let base = floating.hyperbolicBase[items[index].id] else { continue }
+            let p = HyperbolicSpace.seen(base, centre: floating.hyperbolicCentre)
+            // The ball's −z runs away from the reader.
+            let offset = ball.right * Float(p.x) + SIMD3<Float>(0, Float(p.y), 0) - ball.forward * Float(p.z)
+            var place = ball.centre + offset * r
+            if let eye, let bar {
+                place = Self.clearOfLine(place, from: eye, to: bar + SIMD3<Float>(0, 0.05, 0), by: 0.45)
+            }
+            items[index].position = place
+            items[index].sizeScale = HyperbolicSpace.scale(at: p)
+            items[index].look = .cynapse
+        }
+    }
+
+    /// A point moved straight out from the line from `a` to `b` until it
+    /// stands at least `by` from it; points beyond either end stay put.
+    static func clearOfLine(_ p: SIMD3<Float>, from a: SIMD3<Float>, to b: SIMD3<Float>,
+                            by gap: Float) -> SIMD3<Float> {
+        let line = b - a
+        let length = simd_length(line)
+        guard length > 0.01 else { return p }
+        let along = simd_dot(p - a, line) / (length * length)
+        guard along > 0, along < 1.15 else { return p }
+        let nearest = a + line * along
+        var away = p - nearest
+        let distance = simd_length(away)
+        guard distance < gap else { return p }
+        if distance < 1e-4 { away = SIMD3<Float>(0, 1, 0) } else { away /= distance }
+        return nearest + away * gap
     }
 
     /// Where Floating stands everything: the centre's kinds in their shapes
@@ -10662,6 +10836,9 @@ struct EPUBMapView: View {
         armMenu.setChipVisible(Self.floatConceptsPlaceChipID, on)
         armMenu.setChipVisible(Self.floatConceptsShapesChipID, on)
         armMenu.setChipVisible(Self.floatMoreConceptsChipID, on)
+        armMenu.setChipVisible(Self.floatCynapseChipID, on)
+        armMenu.setChipVisible(Self.floatLeaveHyperbolicChipID, on && model.hyperbolicRoom)
+        armMenu.setChipActive(Self.floatCynapseChipID, floating.cynapse)
         for shape in FloatingShape.allCases {
             let articleID = Self.floatShapeChipID("articles", shape)
             let conceptID = Self.floatShapeChipID("concepts", shape)
@@ -10686,6 +10863,11 @@ struct EPUBMapView: View {
         case Self.floatArticlesPlaceChipID: floating.articlesCentre.toggle()
         case Self.floatConceptsPlaceChipID: floating.conceptsCentre.toggle()
         case Self.floatMoreConceptsChipID: floating.conceptLimit += 150
+        case Self.floatCynapseChipID: floating.cynapse.toggle()
+        case Self.floatLeaveHyperbolicChipID:
+            // The way out from the arm, whatever stands before the bar.
+            model.setHyperbolic(false, seriesID: model.openSeriesID)
+            return true
         case Self.floatArticlesShapesChipID:
             floating.shapesOpen = floating.shapesOpen == "articles" ? nil : "articles"
         case Self.floatConceptsShapesChipID:
@@ -10915,7 +11097,8 @@ struct EPUBMapView: View {
             // ones stay as the other hallways left them.
             if isFloating, let position,
                item.kind == .article || floating.conceptArticles[item.id] != nil {
-                floating.placed[item.id] = position
+                // Hyperbolic places are the space's own, never the hand's.
+                if !isHyperbolic { floating.placed[item.id] = position }
                 continue
             }
             // The Gather's own card carried by hand: it stays still where
@@ -10990,6 +11173,16 @@ struct EPUBMapView: View {
             // own card, and every selected card keeps its lines and
             // its raise until deselected.
             let willSelect = !item.isSelected
+            // Hyperbolic: a dot pinched comes to the ball's centre; the
+            // centred one pinched again, the series comes home.
+            if isHyperbolic, let base = floating.hyperbolicBase[item.id] {
+                let centred = simd_distance(floating.hyperbolicCentre, base) < 1e-6
+                if willSelect || centred {
+                    floating.hyperbolicCentre = willSelect ? base : .zero
+                    NodeGlide.open()
+                    Task { @MainActor in reload() }
+                }
+            }
             // The bar's second row turns to the card just chosen.
             if willSelect { cardSizes.barItemID = item.id }
             defer {
@@ -17281,6 +17474,9 @@ private final class ConceptConnectionLines: MapLineLayer {
     /// Grey and faint (2 Nov 2026, Frode): the lines say "these belong
     /// together" without drawing the eye away from the cards.
     private static let lineColor = UIColor(white: 0.72, alpha: 1)
+    /// Floating's Cynapse look: Cynapse's blue threads, dot to dot.
+    var cynapse = false
+    private static let cynapseColor = UIColor(red: 0.36, green: 0.52, blue: 1.0, alpha: 1)
 
     /// The cards' sizes as they stand, so each line runs edge to edge and
     /// never across a card's face — a Gather's star least of all, where
@@ -17330,6 +17526,8 @@ private final class ConceptConnectionLines: MapLineLayer {
     /// millimetres clear of each — none at all when the cards touch.
     private func trim(_ line: ModelEntity, from fromID: String, at a: SIMD3<Float>,
                       to toID: String, at b: SIMD3<Float>) {
+        // Cynapse's threads run dot to dot, each dot at its face's middle.
+        if cynapse { positionLine(line, from: a, to: b); return }
         let delta = b - a
         func share(_ id: String) -> Float {
             guard let size = sizes?.shown[id] else { return 0 }
@@ -17362,7 +17560,8 @@ private final class ConceptConnectionLines: MapLineLayer {
     }
 
     private func makeLine(from: SIMD3<Float>, to: SIMD3<Float>) -> ModelEntity {
-        let line = FadingLine.make(tint: Self.lineColor, opacity: 0.22, thickness: FadingLine.thin)
+        let line = FadingLine.make(tint: cynapse ? Self.cynapseColor : Self.lineColor,
+                                   opacity: cynapse ? 0.3 : 0.22, thickness: FadingLine.thin)
         positionLine(line, from: from, to: to)
         return line
     }

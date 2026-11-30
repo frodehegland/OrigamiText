@@ -44,6 +44,16 @@ final class FloatingState {
     var articleShape: FloatingShape = .neighborhoods
     var conceptShape: FloatingShape = .clusters
     var conceptLimit = 150
+    /// Drawn simply, in Cynapse's look: glowing dots and threads.
+    var cynapse = false
+    /// Hyperbolic (the toolbar's toggle): each thing's place in the
+    /// Poincaré ball with the series at its centre, what they were laid
+    /// for, the point brought to the middle, and where the ball stands —
+    /// its centre and the reader's right and forward when it was raised.
+    var hyperbolicBase: [String: SIMD3<Double>] = [:]
+    var hyperbolicKey = ""
+    var hyperbolicCentre = SIMD3<Double>.zero
+    var ball: (centre: SIMD3<Float>, right: SIMD3<Float>, forward: SIMD3<Float>)?
     /// Which arm's shapes are unfolded: "articles", "concepts" or nil.
     var shapesOpen: String?
     /// The places worked out for the present arrangement, by item id.
