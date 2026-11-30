@@ -1395,6 +1395,157 @@ final class VisionModel {
     /// reading's selection, its sphere, menu and card, put away.
     var dismissSelectionsStamp = 0
 
+    /// What the bar under a reading asks of it (30 Nov 2026, Frode): the
+    /// bar stands outside the reading's own view, so it asks through here.
+    struct ReaderRequest: Equatable {
+        enum Kind: Equatable { case find(String), endFind, themes, annotate }
+        let docID: String
+        let kind: Kind
+        let id = UUID()
+    }
+    var readerRequest: ReaderRequest?
+    /// The readings folded to a find now — the bar's magnifier lit.
+    var findingReadings: Set<String> = []
+
+    // MARK: Links with a view (30 Nov 2026, Frode, after Engelbart's NLS)
+
+    /// A reading's view, carried in a link as NLS carried a viewspec: the
+    /// layout (Scroll, 2 or 3 pages, All, Outline), Expand, Focus. Written
+    /// as `view=` tokens — `scroll`, `2pages`, `3pages`, `all`, `outline`,
+    /// then `expand` and `focus` when on — so a person can read and edit
+    /// it: `origamitext://open/<document>?view=2pages,expand#<paragraph>`.
+    /// The Mac opens such a link at the paragraph and leaves the view.
+    struct ReadingViewSpec: Equatable {
+        enum Layout: String, CaseIterable {
+            case scroll, twoPages = "2pages", threePages = "3pages", all, outline
+        }
+        var layout: Layout
+        var expand = false
+        var focus = false
+
+        var token: String {
+            ([layout.rawValue] + (expand ? ["expand"] : []) + (focus ? ["focus"] : [])).joined(separator: ",")
+        }
+
+        /// From a link's `view=`; unknown tokens are passed over.
+        init?(token: String) {
+            let parts = token.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let layout = parts.lazy.compactMap({ Layout(rawValue: $0) }).first else { return nil }
+            self.layout = layout
+            expand = parts.contains("expand")
+            focus = parts.contains("focus")
+        }
+
+        init(layout: Layout, expand: Bool, focus: Bool) {
+            self.layout = layout
+            self.expand = expand
+            self.focus = focus
+        }
+    }
+
+    /// The link that opens a document at a paragraph in a view.
+    static func viewLink(address: String, paragraphID: String?, view: ReadingViewSpec) -> URL? {
+        var components = URLComponents()
+        components.scheme = "origamitext"
+        components.host = "open"
+        components.path = "/" + address
+        components.queryItems = [URLQueryItem(name: "view", value: view.token)]
+        components.fragment = paragraphID
+        return components.url
+    }
+
+    /// Views waiting for their reading to stand, by document.
+    var pendingViews: [String: (view: ReadingViewSpec?, paragraphID: String?)] = [:]
+
+    /// An `origamitext://open/…` link opened on the headset: the document
+    /// found in the library by its address (a document id, a record id or
+    /// a DOI), opened in the room, then given the link's view and turned
+    /// to its paragraph. False when the link names nothing here.
+    @discardableResult
+    func openLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "origamitext",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.host?.lowercased() == "open" else { return false }
+        let address = String(components.path.drop { $0 == "/" })
+        guard !address.isEmpty, let docID = docID(forAddress: address) else { return false }
+        let view = components.queryItems?.first { $0.name == "view" }?.value.flatMap(ReadingViewSpec.init(token:))
+        pendingViews[docID] = (view, components.fragment)
+        if BoundVolume.split(articleDocID: docID) != nil {
+            openPiece(docID)
+        } else if let record = epubRecords.first(where: { $0.id == docID }) {
+            openInRoom(record)
+        } else {
+            roomReadingRequest = docID
+        }
+        return true
+    }
+
+    /// The reading an address names: a record's own id, a document's id,
+    /// an article's, or a DOI.
+    private func docID(forAddress address: String) -> String? {
+        let wanted = address.removingPercentEncoding ?? address
+        if epubRecords.contains(where: { $0.id == wanted }) || document(wanted) != nil { return wanted }
+        let doi = wanted.lowercased().replacingOccurrences(of: "https://doi.org/", with: "")
+        if let record = epubRecords.first(where: {
+            index.byID[$0.id]?.doc.id == wanted || ($0.doi?.lowercased() == doi && !doi.isEmpty)
+        }) { return record.id }
+        return nil
+    }
+
+    // MARK: Expand (30 Nov 2026, Frode)
+
+    /// The readings expanded: every picture standing above the page, every
+    /// endnote and reference below it, each a card of its own the hand can
+    /// move anywhere.
+    var expandedReadings: Set<String> = []
+
+    /// A note or reference as an Expand card: its mark and its words.
+    struct ExpandItem: Identifiable, Hashable {
+        let id: String
+        let mark: String
+        let text: String
+    }
+
+    /// The reading's pictures, in the order its words show them.
+    func expandPictures(of docID: String) -> [LiquidDoc.Asset] {
+        media(of: docID).compactMap { piece in
+            if case .picture(let asset) = piece { asset } else { nil }
+        }
+    }
+
+    /// A picture's width for its height (1 when it cannot be read).
+    func pictureAspect(_ asset: LiquidDoc.Asset) -> CGFloat {
+        guard let image = visionFigureImage(for: asset), image.size.height > 0 else { return 1 }
+        return image.size.width / image.size.height
+    }
+
+    func expandNotes(of docID: String) -> [ExpandItem] {
+        endnotes(of: docID).enumerated().map { index, note in
+            ExpandItem(id: "note:" + note.id, mark: "Note \(index + 1)", text: note.displayText)
+        }
+    }
+
+    /// The reading's references, each as its list shows it: author, year,
+    /// title — else as cited.
+    func expandReferences(of docID: String) -> [ExpandItem] {
+        (document(docID)?.references ?? []).enumerated().map { index, reference in
+            let fields = BibTeXParser.first(reference.bibtex)?.fields ?? [:]
+            var parts: [String] = []
+            if let author = fields["author"], !author.isEmpty { parts.append(author) }
+            if let year = fields["year"], !year.isEmpty { parts.append("(\(year))") }
+            if let title = fields["title"], !title.isEmpty { parts.append(BibTeXParser.displayText(title)) }
+            if parts.isEmpty { parts.append(reference.citedAs ?? reference.bibtex) }
+            return ExpandItem(id: "ref:" + reference.id, mark: "Reference \(reference.number ?? index + 1)",
+                              text: parts.joined(separator: ". "))
+        }
+    }
+
+    /// Whether a reading has anything to expand.
+    func canExpand(_ docID: String) -> Bool {
+        !expandPictures(of: docID).isEmpty || !endnotes(of: docID).isEmpty
+            || !(document(docID)?.references ?? []).isEmpty
+    }
+
     /// A definition moved aside off a reading (29 Nov 2026, Frode): the
     /// defined concept, or Wikipedia's entry, standing beside the reading
     /// as its own panel in the room — kept until its ✕, whatever Focus
@@ -4615,6 +4766,12 @@ struct VisionOpeningView: View {
         // Files' Open In / a shared EPUB lands here (the Info.plist
         // declares the type): same import, same immediate reading.
         .onOpenURL { url in
+            // A link with its view (30 Nov 2026): the document opened in
+            // the room at its paragraph, in the view the link carries.
+            if url.scheme?.lowercased() == "origamitext" {
+                if model.openLink(url) { dismissWindow(id: "library") }
+                return
+            }
             guard url.isFileURL, url.pathExtension.lowercased() == "epub" else { return }
             Task {
                 if let record = await model.openEPUBFile(at: url) {
@@ -4978,6 +5135,9 @@ struct VisionVolumeToolbar: View {
                 Button("New Room Here") { PhysicalRooms.shared.startNewRoomHere() }
                 Button("Show Panels Not Found") { PhysicalRooms.shared.revealMissing() }
                     .disabled(!PhysicalRooms.shared.isSettled)
+                // The room's panels moved into place as one (30 Nov 2026).
+                Button("Line Up Panels by Hand") { PhysicalRooms.shared.lineUp() }
+                    .disabled(!PhysicalRooms.shared.canLineUp(PhysicalRooms.shared.current))
                 // Opened without panels (19 Nov 2026): they come back here.
                 Toggle("Show Panels", isOn: Binding(
                     get: { !RoomFrames.shared.panelsOff },
@@ -6200,6 +6360,9 @@ struct VisionReaderView: View {
     /// through. Kept as the reading's Scroll setting, which the room reads
     /// as Horizontal — so the panel is measured again as it changes.
     private var singlePage: Bool { inRoom && Mode(rawValue: modeRaw) == .scroll }
+    /// Spread's pages in the room (30 Nov 2026): 2 or 3 side by side, or 0
+    /// for all of them; the bar's pages icon sets it (1 is Scroll).
+    @AppStorage("visionReaderSpreadPages") private var spreadPages = 0
 
     private var isDesk: Bool { model.readingDeskDocID == docID }
     private var deskTheme: ReadingDeskTheme {
@@ -6594,6 +6757,24 @@ struct VisionReaderView: View {
                     .buttonStyle(.plain)
                     .hoverEffect(.highlight)
                 }
+                // Annotate at the outline's foot (30 Nov 2026, Frode): the
+                // reader's note on the whole article — bold once written.
+                let written = model.documentNote(forAddress: docID) != nil
+                Divider().padding(.top, 12)
+                Button {
+                    noteDraft = model.documentNote(forAddress: docID)?.body?.value ?? ""
+                    annotating = nil
+                    annotatingDocument = true
+                } label: {
+                    Label(written ? "Annotate — your note on this article" : "Annotate",
+                          systemImage: "square.and.pencil")
+                        .font(.system(size: 20, weight: written ? .semibold : .regular))
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .help(written ? "Your note on this article — pinch to edit" : "Write a note about this article")
             }
             .frame(maxWidth: 640, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -6711,9 +6892,14 @@ struct VisionReaderView: View {
         // One page in Scroll exactly (19 Nov 2026, Frode: a strip of the
         // next page showed at the right, the frame two gaps wider than
         // the page): the view is the page's width, clipped to its corners.
+        // Two or three pages (30 Nov 2026, Frode: the bar's pages icon
+        // cycles Scroll, 2, 3 and All): the view exactly that many pages
+        // wide, the rest walked by swipe.
         .frame(width: hostGrows ? (singlePage ? min(fullWidth, columnWidth)
-                                              : min(fullWidth, Self.panelWidthCeiling)) : nil)
-        .clipShape(RoundedRectangle(cornerRadius: singlePage ? 18 : 0))
+                                   : spreadPages > 1
+                                       ? min(fullWidth, CGFloat(spreadPages) * (columnWidth + gap) - gap)
+                                       : min(fullWidth, Self.panelWidthCeiling)) : nil)
+        .clipShape(RoundedRectangle(cornerRadius: singlePage || spreadPages > 1 ? 18 : 0))
         .safeAreaInset(edge: .bottom, spacing: 0) {
             footBar(doc, proxy: nil)
         }
@@ -7023,11 +7209,13 @@ struct VisionReaderView: View {
         findTerm = words
         findDraft = words
         findFieldOpen = false
+        model.findingReadings.insert(docID)
     }
 
     private func endFind() {
         findTerm = ""
         findFieldOpen = false
+        model.findingReadings.remove(docID)
         if let previous = modeBeforeFind {
             modeRaw = previous
             modeBeforeFind = nil
@@ -7711,6 +7899,14 @@ struct VisionReaderView: View {
                 }
                 closeDotMenu()
             },
+            onCopy: {
+                UIPasteboard.general.string = dot.text
+                closeDotMenu()
+            },
+            onCopyWithView: {
+                copyWithView(doc, paragraphID: dot.paragraphID, selected: dot.text)
+                closeDotMenu()
+            },
             onLift: {
                 model.floatText(on: selection)
                 closeDotMenu()
@@ -7810,6 +8006,23 @@ struct VisionReaderView: View {
         // The selected words looked up as they settle, ready before the
         // sphere is looked at.
         .task(id: dotSelection.map { $0.paragraphID + "\u{1F}" + $0.text }) { await lookUpWiki(doc) }
+        // The bar under the reading asks (30 Nov 2026): find, end the find,
+        // the type and colours strip, the note on the article.
+        .onChange(of: model.readerRequest) {
+            guard let request = model.readerRequest, request.docID == docID else { return }
+            model.readerRequest = nil
+            switch request.kind {
+            case .find(let term): startFind(term)
+            case .endFind: endFind()
+            case .themes:
+                themesOpen.toggle()
+                if themesOpen { contentsOpen = false }
+            case .annotate:
+                noteDraft = model.documentNote(forAddress: docID)?.body?.value ?? ""
+                annotating = nil
+                annotatingDocument = true
+            }
+        }
         // A pinch out in the room (29 Nov 2026, Frode): the sphere, its
         // menu and its card go, and the words are no longer selected.
         .onChange(of: model.dismissSelectionsStamp) {
@@ -7936,7 +8149,26 @@ struct VisionReaderView: View {
 
     // MARK: The foot bar — the Mac's reading controls
 
-    private func footBar(_ doc: LiquidDoc, proxy: ScrollViewProxy?) -> some View {
+    /// In the room the reading has no bar of its own (30 Nov 2026, Frode):
+    /// its controls stand on the bar under the page (ReaderPadBar). Only
+    /// what that bar unfolds here stands at the page's foot — the type and
+    /// colours strip, the contents.
+    @ViewBuilder private func footBar(_ doc: LiquidDoc, proxy: ScrollViewProxy?) -> some View {
+        if inRoom {
+            VStack(spacing: 6) {
+                if themesOpen { themeStrip }
+                if contentsOpen {
+                    contentsStrip(doc, headings: (doc.body ?? []).filter { $0.effectiveHeading != nil })
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, themesOpen || contentsOpen ? 12 : 0)
+        } else {
+            windowFootBar(doc, proxy: proxy)
+        }
+    }
+
+    private func windowFootBar(_ doc: LiquidDoc, proxy: ScrollViewProxy?) -> some View {
         let headings = (doc.body ?? []).filter { $0.effectiveHeading != nil }
         // In the room (15 Nov 2026, Frode) no Scrolling, Scroll or
         // Horizontal: the reading is Horizontal, and a chosen view pinched
@@ -8408,11 +8640,45 @@ struct VisionReaderView: View {
             bibtex: payload.bibtex,
             documentTitle: doc.title,
             documentFilename: record?.originalFilename)
-        var item: [String: Any] = ["public.utf8-plain-text": payload.content]
+        // The words and their BibTeX, its vm-id the document's id and the
+        // paragraph's (30 Nov 2026: Copy Citation pastes the place too,
+        // wherever it is pasted); Author reads the citation type.
+        var item: [String: Any] = ["public.utf8-plain-text": payload.content + "\n\n" + payload.bibtex]
         if let data = try? JSONEncoder().encode(citation) {
             item["info.futuretextlab.origami-citation"] = data
         }
         UIPasteboard.general.items = [item]
+    }
+
+    /// The reading's view as it stands — for a link that opens it so.
+    private var currentViewSpec: VisionModel.ReadingViewSpec {
+        let layout: VisionModel.ReadingViewSpec.Layout = switch modeRaw {
+        case Mode.outline.rawValue: .outline
+        case Mode.scroll.rawValue: .scroll
+        default:
+            switch spreadPages {
+            case 2: .twoPages
+            case 3: .threePages
+            default: .all
+            }
+        }
+        return .init(layout: layout, expand: model.expandedReadings.contains(docID),
+                     focus: model.readingDeskDocID == docID)
+    }
+
+    /// Copy with View (30 Nov 2026, Frode, after NLS's viewspecs): the
+    /// words, where they come from, and a link that opens them at their
+    /// paragraph in the view the reading stands in now — Scroll, 2 or 3
+    /// pages, All or Outline, Expand and Focus.
+    private func copyWithView(_ doc: LiquidDoc, paragraphID: String, selected: String) {
+        let view = currentViewSpec
+        guard let link = VisionModel.viewLink(address: doc.id, paragraphID: paragraphID, view: view) else {
+            UIPasteboard.general.string = selected
+            return
+        }
+        let year = doc.date.map { " (\($0.yearText))" } ?? ""
+        let text = "\u{201C}\(selected)\u{201D}\n\(doc.title) \u{2014} \(doc.displayAuthor)\(year)\n\(link.absoluteString)"
+        UIPasteboard.general.items = [["public.utf8-plain-text": text, "public.url": link]]
     }
 }
 
@@ -9993,6 +10259,10 @@ private struct VisionSelectionMenu: View {
     let onHighlight: (ReaderAnnotationKind) -> Void
     let onNote: () -> Void
     let onCite: () -> Void
+    /// Copy: the words alone; Copy with View: the words, where they stand
+    /// and the reading's view, as a link (30 Nov 2026).
+    var onCopy: () -> Void = {}
+    var onCopyWithView: () -> Void = {}
     let onLift: () -> Void
     @State private var quickAnswer: String?
     @State private var showsKinds = false
@@ -10085,7 +10355,12 @@ private struct VisionSelectionMenu: View {
                 }
                 item("Note\u{2026}", "square.and.pencil", indent: true, action: onNote)
             }
-            item("Copy as Citation", "quote.opening", action: onCite)
+            // The three copies (30 Nov 2026, Frode): the words; the words
+            // with their BibTeX and place; the words with a link that opens
+            // them in this very view.
+            item("Copy", "doc.on.doc", action: onCopy)
+            item("Copy Citation", "quote.opening", action: onCite)
+            item("Copy with View", "link", action: onCopyWithView)
             item("Context", "info.circle", action: onContext)
         }
         .padding(8)
@@ -10276,6 +10551,89 @@ struct AsideCardView: View {
         .padding(16)
         .frame(width: 340, alignment: .leading)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
+// MARK: - Expand's cards (30 Nov 2026, Frode)
+
+/// Carried by the hand: the card's own drag, its travel in the room's
+/// metres (as the reading's grab bar measures it).
+private struct ExpandDrag: ViewModifier {
+    let onDrag: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void
+    @Environment(\.physicalMetrics) private var metrics
+
+    func body(content: Content) -> some View {
+        content.gesture(DragGesture(minimumDistance: 8, coordinateSpace: .immersiveSpace)
+            .onChanged { onDrag(metres($0.translation3D), false) }
+            .onEnded { onDrag(metres($0.translation3D), true) })
+    }
+
+    private func metres(_ t: Vector3D) -> SIMD3<Float> {
+        let m = { (v: Double) in Float(metrics.convert(CGFloat(v), to: .meters)) }
+        return [m(t.x), -m(t.y), m(t.z)]
+    }
+}
+
+/// A picture of the reading above its page: in its own shape, 200 pt high,
+/// its words under it; pinched, it opens in its window; dragged, it goes
+/// where the hand takes it.
+struct ExpandPictureCard: View {
+    let docID: String
+    let asset: LiquidDoc.Asset
+    static let height: CGFloat = 200
+    let onDrag: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let image = visionFigureImage(for: asset) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: Self.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            if let alt = asset.alt, !alt.isEmpty {
+                Text(alt)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(10)
+        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .hoverEffect(.highlight)
+        .onTapGesture { openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id)) }
+        .modifier(ExpandDrag(onDrag: onDrag))
+        .help(asset.alt ?? "Open this picture")
+    }
+}
+
+/// An endnote or reference of the reading below its page: its mark and its
+/// words on a card of its own; dragged, it goes where the hand takes it.
+struct ExpandTextCard: View {
+    let item: VisionModel.ExpandItem
+    static let size = CGSize(width: 320, height: 170)
+    let onDrag: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.mark)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(item.text)
+                .font(.system(size: 15))
+                .lineLimit(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .hoverEffect(.highlight)
+        .modifier(ExpandDrag(onDrag: onDrag))
     }
 }
 

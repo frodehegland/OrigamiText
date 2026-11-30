@@ -1807,7 +1807,27 @@ This replaces the 19 November row under a room reading (Angle · Fold · grab ba
   - **Focus**: toggles `readingDeskDocID`.
   - **Scale** (`arrow.up.left.and.arrow.down.right`): toggles `scalingReadings`. While on, four white unlit spheres (radius 1.2 cm, collision 3.5 cm, `ReaderScaleComponent`) stand at the page's corners, and dragging one scales the reading about its middle, as the old Scale pill did. `ReaderPadTypeRow` (A− / A+, 92 × 38 pt outline capsules, the reading's −4…12 limits) stands 12 mm over the page, and the endnotes strip lifts clear of it.
   - **Connect**: toggles `connectedReadings`. The Hallway draws lines from the page to `openDocCitations` and to every concept or people pill whose `LooseConceptMatch.key` matches one of `concepts(mentionedIn:)`. This works even though other lines are suppressed while reading. `ReadingSelectionWatch` reloads the Hallway on a change.
-- **The circles** are `ReaderPadCircle`: 48 pt, 40 % semibold glyph, bar grey (0.45 while on), a highlight look, and a tap gesture rather than a Button.
+- **The bar's new layout** (30 November 2026, Frode's mock-up). This replaces Gather · Ask · Back · Focus · Scale · Connect, and the reading's own in-page bar in the room.
+  - **Layout:** `ReaderPadBar` keeps the grey look. From the left: a 26 pt spacer; the magnifier; the pages icon (`rectangle.on.rectangle` plus 1/2/3/All); **Outline | Expand | Focus**, with `|` separators at white 0.6 and 14 pt spacing; Scale; **Aa**. The groups are 34–44 pt apart.
+  - **The pages icon** cycles Scroll → 2 → 3 → All. It writes `visionReaderSpreadPages` (1, 2, 3, 0) and sets `visionReaderMode` to `scroll` for 1 and `horizontal` otherwise. `horizontalView`'s width is then exactly n pages (`n·(column + 12) − 12`), clipped at 18 pt corners, with the rest walked by swipe. The room re-measures panels when the setting changes (`ReadingSelectionWatch.pages`).
+  - **Outline** toggles `outline` ↔ the pages, and the Outline view ends with **Annotate** (the article note).
+  - **Expand** (built 30 November 2026) toggles `model.expandedReadings`. It is dimmed when `canExpand` is false, which is worked out once as the bar stands. Turning it on clears the older endnote/media strip. `ReaderPanels.setExpanded` (via `ReadingSelectionWatch.expanded`) then adds one attachment entity per card as children of the reading's root, so the cards travel and scale with it:
+    - **Above the page**, in centred rows from 3 cm over its top and no wider than max(page, 1.2 m), stand `expandPictures` (the reading's own pictures, via `media(of:)`). Each is an `ExpandPictureCard`: 200 pt high at its own shape (120–520 pt wide), with its alt text; a pinch opens the figure window.
+    - **Below the page**, in rows from 13 cm under its foot (clear of the bar and grab row) and no wider than max(page, 2 m), stand `expandNotes` ("Note n") and then `expandReferences` ("Reference n": author, (year), title, else as cited). Each is an `ExpandTextCard`, 320 × 170 pt.
+    - **Moving them:** every card carries its own `DragGesture` in the immersive space (`ExpandDrag`), and its travel is turned into the reading's axes and scale (`moveExpanded`).
+    - **Ending it:** turning Expand off, or closing the reading, removes the cards.
+  - **Focus** toggles `readingDeskDocID`.
+  - **Scale** works as before.
+  - **Aa** sends `ReaderRequest.themes`.
+  - **The magnifier** opens a 440 pt glass panel above the bar, inside the same 420 pt-tall attachment with the bar at its foot. The attachment centre is lifted by `(420 − 56)/2` pt so the bar keeps its place. The panel holds **Ask** (a question to `OrigamiLLM.respond`, with the document's title and its first 24,000 characters, `transformingContent`, streamed, the model's name under the answer) and, under a divider, **Find** (`ReaderRequest.find`, with **Clear** sending `endFind` while `findingReadings` holds the reading).
+  - **The reading's side:** in the room, `footBar` keeps only the Aa and contents strips at the page's foot; the window keeps `windowFootBar`. The reading answers `model.readerRequest` from `dotLayer`.
+  - **Dropped from the bar for now:** AI, Ref, C, E, Chandelier, Pictures, Gather, Connect, and the assistant's Ask.
+- **The grab row** (30 November 2026, Frode's sketch after visionOS's own window bar). This supersedes the circles and grab bar described next. `ReaderPadGrabRow` is one attachment, 2.2 cm under the bar's middle line, holding a 10 pt outline dot, the grab bar, and another dot (`ReaderPadCornerControl`), 14 pt apart, in one `HoverEffectGroup`.
+  - **At rest:** the bar is a 2 pt white outline capsule at 0.35, 16 pt tall, as long as the grey bar (at least 300 pt). The dots are outlines at 0.55.
+  - **Looked at** (the bar or either dot): the bar goes to 0.9 and thickens to 1.2× in height. Both dots fade out and 36 pt outline circles scale up from 0.3 in their place: `xmark` (close) on the left, and on the right the pose arrow naming the next pose, which cycles it. Everything stays outline. The circles answer a tap gesture, not a Button.
+  - **Dragging:** the bar carries the reading with its own `DragGesture(coordinateSpace: .immersiveSpace)`. It converts points to metres with y flipped and calls `ReaderPanels.carry(docID:travel:hand:ended:)`, which uses `dragStart`, `carried` and `endCarry` like the old mesh bar. The row is remade when the grey bar's width changes.
+  - **Removed:** the clear mesh grab bar (`ReaderHandleComponent`) and the circles at the grey bar's ends.
+- *(Before 30 November)* **The circles** were `ReaderPadCircle`: 48 pt, 40 % semibold glyph, bar grey (0.45 while on), a highlight look, and a tap gesture rather than a Button.
   - Placement: at the bar's ends, `x = ±(barWidth/2 + 24/1360 + 0.015)`.
   - **Left:** `xmark`, which closes the reading.
   - **Right:** `ReaderPadPoseCircle`, whose arrow names the next pose: `arrow.down.to.line.compact` from upright, `arrow.down.to.line` from tilted, `arrow.up.to.line.compact` from flat.
@@ -1819,6 +1839,23 @@ This replaces the 19 November row under a room reading (Angle · Fold · grab ba
   - The twice-a-second loop that follows the page's bounds places the bar, circles, grab bar, handles and A− / A+.
   - The concept shelf stands under the grab bar.
   - Closing the reading clears its Connect and Scale.
+
+### 5.49 Links that carry a view, and the three copies (visionOS, 30 November 2026)
+
+After Engelbart's NLS, where a link could carry a *viewspec* telling the display how to show its target.
+
+- **The link.** It extends the existing `origamitext://open/<address>#<paragraph>` with a `view=` query, `VisionModel.ReadingViewSpec`, e.g. `origamitext://open/<doc.id>?view=2pages,expand#<paragraph>`.
+  - The tokens are `scroll`, `2pages`, `3pages`, `all` or `outline` (the first one present wins), then `expand` and `focus` when on. Unknown tokens are ignored, so later views can be added without breaking old links.
+  - `VisionModel.viewLink` builds it with `URLComponents`, so a `#` or `?` inside the address is percent-encoded.
+  - The Mac's `handleURL` already opens such links at the paragraph and ignores the view.
+- **Opening on the headset.**
+  - The Vision `Info.plist` now declares the `origamitext` scheme. The app's `onOpenURL` passes these links to `VisionModel.openLink`.
+  - `openLink` resolves the address against record ids, document ids, article ids and DOIs. It parks the view and paragraph in `pendingViews` and opens the reading (`openPiece` for an article, `openInRoom` for a record, otherwise `roomReadingRequest`).
+  - `openRequestedReading` then calls `applyLinkView`: it sets the reader mode and Spread pages, sets Focus, inserts Expand after 1.2 s (once the page stands) and sets `readerJump` to the paragraph. The view must be applied after `openReading`, which forces Spread.
+- **The sphere menu's copies** replace Copy as Citation:
+  - **Copy:** the words alone.
+  - **Copy Citation:** `copySelectionCitation`. The plain text is now the words plus the BibTeX, whose `vm-id` is `doc.id#paragraph`. The `info.futuretextlab.origami-citation` type is kept for Author.
+  - **Copy with View** (`copyWithView`): "the words", title — author (year), and the link carrying `currentViewSpec` (the reading's mode and pages, Expand, Focus), with the link also as `public.url`.
 
 ### 5.48 The definition over the sphere, and set aside (visionOS, 29 November 2026)
 

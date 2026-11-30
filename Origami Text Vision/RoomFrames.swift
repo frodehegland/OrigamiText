@@ -884,6 +884,64 @@ final class RoomFrames {
         membersChanged()
     }
 
+    // MARK: Line Up by Hand's handle (30 Nov 2026, Frode)
+
+    @ObservationIgnored private var lineUpHandle: Entity?
+    @ObservationIgnored private var lineUpGrab: (handle: SIMD3<Float>, hand: SIMD3<Float>)?
+
+    /// A white ball before the reader: carried, every panel of the room
+    /// goes with it.
+    func showLineUpHandle() {
+        let handle = lineUpHandle ?? {
+            var white = UnlitMaterial()
+            white.color = .init(tint: .white)
+            let ball = ModelEntity(mesh: .generateSphere(radius: 0.035), materials: [white])
+            ball.name = "lineUp.handle"
+            ball.components.set(CollisionComponent(shapes: [.generateSphere(radius: 0.07)]))
+            ball.components.set(InputTargetComponent())
+            ball.components.set(HoverEffectComponent())
+            ball.components.set(LineUpHandleComponent())
+            let label = Entity()
+            label.components.set(ViewAttachmentComponent(rootView:
+                Text("Carry to move every panel")
+                    .font(.system(size: 22, weight: .semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .glassBackgroundEffect(in: Capsule())))
+            label.position = SIMD3<Float>(0, -0.07, 0)
+            ball.addChild(label)
+            root.addChild(ball)
+            lineUpHandle = ball
+            return ball
+        }()
+        let head = headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
+        var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        handle.position = head.position + forward * 0.6 - SIMD3<Float>(0, 0.3, 0)
+        handle.orientation = simd_quatf(from: SIMD3<Float>(0, 0, 1), to: -forward)
+        handle.isEnabled = true
+    }
+
+    func hideLineUpHandle() {
+        lineUpHandle?.isEnabled = false
+        lineUpGrab = nil
+    }
+
+    /// The handle carried to `world`: it follows the hand, and the panels
+    /// follow it.
+    func dragLineUpHandle(to world: SIMD3<Float>) {
+        guard let handle = lineUpHandle else { return }
+        let grab = lineUpGrab ?? (handle.position, world)
+        lineUpGrab = grab
+        let travel = world - grab.hand
+        handle.position = grab.handle + travel
+        PhysicalRooms.shared.carryLineUp(by: travel)
+    }
+
+    func endLineUpDrag() {
+        lineUpGrab = nil
+        PhysicalRooms.shared.endCarryLineUp()
+    }
+
     // MARK: The room question (19 Nov 2026, Frode)
 
     @ObservationIgnored private var question: Entity?
@@ -2868,11 +2926,23 @@ struct RoomFramePictureChooser: View {
 /// The gestures a frame takes in the room — carried, its handles pulled,
 /// resized with both hands — and the chooser's window when Photos is
 /// asked for. A modifier, so the room's long chain stays type-checkable.
+/// Marks Line Up by Hand's handle (30 Nov 2026).
+struct LineUpHandleComponent: Component {}
+
 struct RoomFrameGestures: ViewModifier {
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
         content
+            // Line Up by Hand's handle carried (30 Nov 2026).
+            .simultaneousGesture(
+                DragGesture()
+                    .targetedToEntity(where: .has(LineUpHandleComponent.self))
+                    .onChanged { value in
+                        RoomFrames.shared.dragLineUpHandle(
+                            to: value.convert(value.location3D, from: .local, to: .scene))
+                    }
+                    .onEnded { _ in RoomFrames.shared.endLineUpDrag() })
             .simultaneousGesture(
                 DragGesture()
                     .targetedToEntity(where: .has(RoomFrameHitComponent.self))
@@ -2893,6 +2963,109 @@ struct RoomFrameGestures: ViewModifier {
 }
 
 // MARK: - Physical rooms (18 Nov 2026, Frode; anchors per frame 19 Nov)
+
+/// A wall of a physical room as the floor plan has it (30 Nov 2026): a line
+/// through its middle, the way it faces (into the room) and its width, in
+/// the room's origin frame.
+struct WallPrint: Codable, Equatable {
+    var x: Float
+    var z: Float
+    var nx: Float
+    var nz: Float
+    var width: Float
+}
+
+/// Fitting a named room by its walls (30 Nov 2026, Frode: "often it does not
+/// recognize the room, even when I specify what room it is"). The saved
+/// walls are turned and shifted along the floor until they lie on today's:
+/// every two of today's walls that meet at an angle, paired with two saved
+/// walls facing the same way apart, propose one turn and shift; each is
+/// scored by the width of saved walls it lays on a wall seen today. The best
+/// few that differ are kept — a square room fits four ways, and the reader
+/// turns among them.
+nonisolated enum WallFit {
+    struct Wall {
+        var point: SIMD2<Float>
+        var normal: SIMD2<Float>
+        var width: Float
+    }
+
+    struct Fit {
+        var angle: Float
+        var shift: SIMD2<Float>
+        var score: Float
+        var matched: Int
+    }
+
+    static func rotate(_ v: SIMD2<Float>, _ a: Float) -> SIMD2<Float> {
+        SIMD2(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a))
+    }
+
+    private static func cross(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x * b.y - a.y * b.x }
+
+    /// Faces within 12°, and lines within 15 cm.
+    private static let facing: Float = cos(12 * .pi / 180)
+    private static let near: Float = 0.15
+
+    /// The saved walls' fits onto today's, best first and differing by 20°
+    /// or half a metre; only fits laying at least two walls and 2.5 m of
+    /// them.
+    static func fits(saved: [Wall], seen: [Wall], keep: Int = 4) -> [Fit] {
+        guard saved.count >= 2, seen.count >= 2 else { return [] }
+        var all: [Fit] = []
+        for i in saved.indices {
+            for j in seen.indices {
+                let a = atan2(seen[j].normal.y, seen[j].normal.x) - atan2(saved[i].normal.y, saved[i].normal.x)
+                for k in saved.indices where k != i && abs(cross(saved[i].normal, saved[k].normal)) > 0.5 {
+                    let turned = rotate(saved[k].normal, a)
+                    for l in seen.indices where l != j && simd_dot(turned, seen[l].normal) > facing {
+                        // The shift t laying both lines on today's:
+                        // n_j · (R p_i + t) = n_j · p_j, and the same for k, l.
+                        let n1 = seen[j].normal, n2 = seen[l].normal
+                        let d1 = simd_dot(n1, seen[j].point) - simd_dot(n1, rotate(saved[i].point, a))
+                        let d2 = simd_dot(n2, seen[l].point) - simd_dot(n2, rotate(saved[k].point, a))
+                        let det = cross(n1, n2)
+                        guard abs(det) > 0.3 else { continue }
+                        let shift = SIMD2<Float>((d1 * n2.y - d2 * n1.y) / det, (n1.x * d2 - n2.x * d1) / det)
+                        let (score, matched) = Self.score(saved: saved, seen: seen, angle: a, shift: shift)
+                        all.append(Fit(angle: a, shift: shift, score: score, matched: matched))
+                    }
+                }
+            }
+        }
+        var kept: [Fit] = []
+        for fit in all.sorted(by: { $0.score > $1.score }) where fit.matched >= 2 && fit.score >= 2.5 {
+            let differs = kept.allSatisfy { other in
+                let turn = abs(remainder(fit.angle - other.angle, 2 * .pi))
+                return turn > 20 * .pi / 180 || simd_distance(fit.shift, other.shift) > 0.5
+            }
+            if differs { kept.append(fit) }
+            if kept.count == keep { break }
+        }
+        return kept
+    }
+
+    /// The width of saved walls a turn and shift lays on walls seen today.
+    static func score(saved: [Wall], seen: [Wall], angle: Float, shift: SIMD2<Float>) -> (Float, Int) {
+        var score: Float = 0
+        var matched = 0
+        for wall in saved {
+            let point = rotate(wall.point, angle) + shift
+            let normal = rotate(wall.normal, angle)
+            // On the same line, facing the same way — and overlapping along
+            // it, give or take half a metre: a line alone slides anywhere.
+            if let other = seen.first(where: {
+                let along = SIMD2<Float>(-$0.normal.y, $0.normal.x)
+                return simd_dot($0.normal, normal) > facing && abs(simd_dot($0.normal, point - $0.point)) < near
+                    && abs(simd_dot(along, point - $0.point)) < (wall.width + $0.width) / 2 + 0.5
+            }) {
+                score += min(wall.width, other.width)
+                matched += 1
+            }
+        }
+        return (score, matched)
+    }
+}
 
 /// A frame's place in one physical room under the old single-anchor scheme:
 /// its matrix relative to the room's anchor, and its size there. Kept to
@@ -2931,6 +3104,18 @@ final class PhysicalRooms {
         var used: Date?
         /// The layout last used in it, brought back on entering (19 Nov 2026).
         var layoutID: String?
+        /// Each of its anchors relative to the room's own origin — an
+        /// upright frame fixed in the room (30 Nov 2026, Frode: "often it
+        /// does not recognize the room"). Once the origin is known in a
+        /// session — from any one anchor found, the walls, or the reader's
+        /// hand — every panel's place follows from it, found or not.
+        /// Anchor id → 16 floats, column-major.
+        var relative: [String: [Float]]?
+        /// Its walls in the origin's frame, and the origin's height over its
+        /// floor — saved while the origin is exact, fitted when the reader
+        /// names the room and no anchor is found (30 Nov 2026).
+        var walls: [WallPrint]?
+        var originAboveFloor: Float?
     }
 
     /// The layout now in use, kept as this room's.
@@ -3042,6 +3227,25 @@ final class PhysicalRooms {
     /// Which tracking run this is, so a late timer from an old one is dropped.
     @ObservationIgnored private var run = 0
 
+    /// Where the settled room's origin stands this session, and how it was
+    /// found: from an anchor (exact), or from the walls or the reader's hand
+    /// (near) — an anchor found later corrects either (30 Nov 2026).
+    @ObservationIgnored private var origin: simd_float4x4?
+    @ObservationIgnored private var originRoom: UUID?
+    enum OriginSource { case anchor, walls, hand }
+    private(set) var originSource: OriginSource?
+    /// The walls and floor the headset sees now (RoomSurfaces).
+    @ObservationIgnored var wallPrint: () -> (walls: [(centre: SIMD3<Float>, normal: SIMD3<Float>, width: Float)],
+                                              floor: Float?) = { ([], nil) }
+    /// The room's fits by its walls, best first, and the one standing —
+    /// Turn steps to the next (30 Nov 2026).
+    @ObservationIgnored private var wallFits: [simd_float4x4] = []
+    private(set) var wallFitIndex = 0
+    private(set) var wallFitCount = 0
+    /// The named room's walls were looked for and did not fit: the reader
+    /// is offered Line Up by Hand.
+    private(set) var wallsFailed = false
+
     /// Set by the room's surfaces: a world anchor added where asked, its id.
     @ObservationIgnored var addAnchor: (simd_float4x4) async -> UUID? = { _ in nil }
     @ObservationIgnored var removeAnchor: (UUID) async -> Void = { _ in }
@@ -3068,6 +3272,14 @@ final class PhysicalRooms {
         revealedAt = [:]
         adding = []
         madeThisRun = []
+        // A transform from another session is in that session's coordinates.
+        origin = nil
+        originRoom = nil
+        originSource = nil
+        wallFits = []
+        wallFitCount = 0
+        wallsFailed = false
+        endLineUp()
         scanning = true
         RoomLog.write("tracking started (run \(thisRun)); \(rooms.count) rooms, \(owners.count) frame anchors, \(legacy.count) old room anchors")
         // Old anchors let go after the fresh start: removed once the session
@@ -3103,6 +3315,9 @@ final class PhysicalRooms {
         phase = .looking(room)
         countFound()
         RoomFrames.shared.roomChanged()
+        // Looked for by its walls too (30 Nov 2026): the anchors may never
+        // come, the walls are seen in seconds.
+        lookByWalls(room)
     }
 
     /// The reader says this is a room not yet known: it starts here, every
@@ -3141,6 +3356,7 @@ final class PhysicalRooms {
     /// Back to the question.
     func askAgain() {
         RoomLog.write("asked again")
+        endLineUp()
         scanning = true
         phase = .asking
         RoomFrames.shared.roomChanged()
@@ -3153,8 +3369,11 @@ final class PhysicalRooms {
         let ids = RoomFrames.shared.frameIDsHere
         let placed = ids.compactMap { placements[$0]?[room] }
         expectedHere = placed.count
-        foundHere = placed.filter { tracked[$0.anchor] != nil }.count
-        if isSettled, scanning, foundHere >= expectedHere {
+        // Found, or in place from the room's origin (30 Nov 2026).
+        foundHere = placed.filter { tracked[$0.anchor] != nil || derived($0.anchor, in: room) != nil }.count
+        // Placed by the walls, the reader says when it is right — or turns
+        // it (30 Nov 2026).
+        if isSettled, scanning, foundHere >= expectedHere, originSource != .walls, !liningUp {
             scanning = false
             RoomLog.write("scan done: all \(expectedHere) panels found")
         }
@@ -3229,6 +3448,7 @@ final class PhysicalRooms {
         let missing = RoomFrames.shared.frameIDsHere.filter { id in
             guard let placement = placements[id]?[room] else { return false }
             return tracked[placement.anchor] == nil && !revealed.contains(id)
+                && derived(placement.anchor, in: room) == nil
         }
         guard !missing.isEmpty else { return }
         RoomLog.write("not found, shown before the reader: \(missing.sorted().joined(separator: ", "))")
@@ -3271,6 +3491,9 @@ final class PhysicalRooms {
             revealed.remove(owner.frame)
             RoomFrames.shared.anchorMoved(owner.frame, firstTime: !wasTracked)
         }
+        // One found brings back the rest (30 Nov 2026): the room's origin
+        // from this anchor, every panel not yet found stood from it.
+        originFrom(id, at: transform, in: owner.room)
     }
 
     func anchorRemoved(id: UUID) {
@@ -3297,6 +3520,307 @@ final class PhysicalRooms {
         Task { @MainActor in await removeAnchor(roomAnchor) }
     }
 
+    // MARK: The room's origin (30 Nov 2026, Frode)
+
+    /// An upright frame at a matrix's place, turned as its face is: up is
+    /// the world's, so the origin never leans.
+    static func level(_ m: simd_float4x4) -> simd_float4x4 {
+        var forward = SIMD3<Float>(m.columns.2.x, 0, m.columns.2.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, 1)
+        let up = SIMD3<Float>(0, 1, 0)
+        let right = simd_normalize(simd_cross(up, forward))
+        return simd_float4x4(SIMD4<Float>(right, 0), SIMD4<Float>(up, 0), SIMD4<Float>(forward, 0), m.columns.3)
+    }
+
+    /// An anchor's place relative to its room's origin, if learnt.
+    private func relative(of anchor: UUID, in room: UUID) -> simd_float4x4? {
+        guard let values = rooms.first(where: { $0.id == room })?.relative?[anchor.uuidString],
+              values.count == 16 else { return nil }
+        return RoomFrames.matrix(values)
+    }
+
+    /// Where an anchor's panel stands now when the anchor itself is not
+    /// found: worked out from the room's origin.
+    private func derived(_ anchor: UUID, in room: UUID) -> simd_float4x4? {
+        guard originRoom == room, let origin, let rel = relative(of: anchor, in: room) else { return nil }
+        return origin * rel
+    }
+
+    /// An anchor's place in the room learnt, while the origin is known.
+    private func learn(_ anchor: UUID, at m: simd_float4x4, in room: UUID) {
+        guard originRoom == room, let origin, let index = rooms.firstIndex(where: { $0.id == room }) else { return }
+        rooms[index].relative = (rooms[index].relative ?? [:])
+            .merging([anchor.uuidString: RoomFrames.columns(simd_inverse(origin) * m)]) { _, new in new }
+        save()
+    }
+
+    /// An anchor of the settled room found: the origin worked out from it
+    /// — or, the room's first anchors, the origin made at it — and every
+    /// panel not yet found stood at its place from the origin.
+    private func originFrom(_ anchor: UUID, at m: simd_float4x4, in room: UUID) {
+        guard settledRoom == room else { return }
+        if originSource == .anchor, originRoom == room {
+            if relative(of: anchor, in: room) == nil { learn(anchor, at: m, in: room) }
+            return
+        }
+        if let rel = relative(of: anchor, in: room) {
+            adoptOrigin(m * simd_inverse(rel), for: room, source: .anchor)
+        } else if (rooms.first(where: { $0.id == room })?.relative ?? [:]).isEmpty {
+            // Nothing learnt for this room yet: its origin is made here.
+            adoptOrigin(Self.level(m), for: room, source: .anchor)
+        } else if origin == nil || originRoom != room {
+            // Not yet placed relative to the others: learnt once the
+            // origin is known from one that is.
+            return
+        } else {
+            learn(anchor, at: m, in: room)
+        }
+    }
+
+    /// The room's origin known this session: anchors found learnt against
+    /// it, panels not found stood where it puts them, the scan counted.
+    func adoptOrigin(_ m: simd_float4x4, for room: UUID, source: OriginSource) {
+        guard settledRoom == room else { return }
+        // An exact origin is never traded for a near one.
+        if originRoom == room, originSource == .anchor, source != .anchor { return }
+        origin = m
+        originRoom = room
+        originSource = source
+        RoomLog.write("origin of \(name(room)) from \(source)")
+        if source == .anchor {
+            wallsFailed = false
+            wallFitCount = 0
+            keepWalls(room)
+        }
+        for (anchor, owner) in owners where owner.room == room {
+            if let at = tracked[anchor], relative(of: anchor, in: room) == nil, source == .anchor {
+                learn(anchor, at: at, in: room)
+            }
+        }
+        for id in RoomFrames.shared.frameIDsHere {
+            guard let placement = placements[id]?[room], tracked[placement.anchor] == nil,
+                  derived(placement.anchor, in: room) != nil else { continue }
+            revealed.remove(id)
+            RoomFrames.shared.anchorMoved(id, firstTime: true)
+        }
+        countFound()
+    }
+
+    // MARK: The room by its walls (30 Nov 2026, Frode)
+
+    /// The walls seen now, saved in the room's origin frame — while the
+    /// origin is exact, and only when they reach at least as far as those
+    /// already saved (a better look at the room keeps its print).
+    private func saveWalls(_ room: UUID) {
+        guard originRoom == room, originSource == .anchor, let origin,
+              let index = rooms.firstIndex(where: { $0.id == room }) else { return }
+        let seen = wallPrint()
+        guard let floor = seen.floor, seen.walls.count >= 2 else { return }
+        let inverse = simd_inverse(origin)
+        let prints = seen.walls.map { wall -> WallPrint in
+            let p = inverse * SIMD4<Float>(wall.centre, 1)
+            let n = inverse * SIMD4<Float>(wall.normal, 0)
+            return WallPrint(x: p.x, z: p.z, nx: n.x, nz: n.z, width: wall.width)
+        }
+        let reach = prints.map(\.width).reduce(0, +)
+        let held = (rooms[index].walls ?? []).map(\.width).reduce(0, +)
+        guard reach >= held * 0.9 else { return }
+        rooms[index].walls = prints
+        rooms[index].originAboveFloor = origin.columns.3.y - floor
+        save()
+        RoomLog.write("walls of \(name(room)) kept: \(prints.count), \(String(format: "%.1f", reach)) m")
+    }
+
+    /// The origin's exact for a while: the walls saved as the headset sees
+    /// more of them.
+    private func keepWalls(_ room: UUID) {
+        Task { @MainActor in
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .seconds(5))
+                guard self.originRoom == room, self.originSource == .anchor else { return }
+                self.saveWalls(room)
+            }
+        }
+    }
+
+    /// Where the named room's origin stands now, by its walls: each fit,
+    /// best first, as the origin in the world.
+    private func fitWalls(_ room: UUID) -> [simd_float4x4] {
+        guard let held = rooms.first(where: { $0.id == room }), let saved = held.walls, saved.count >= 2,
+              let above = held.originAboveFloor else { return [] }
+        let seen = wallPrint()
+        guard let floor = seen.floor else { return [] }
+        let fits = WallFit.fits(
+            saved: saved.map { .init(point: [$0.x, $0.z], normal: simd_normalize(SIMD2($0.nx, $0.nz)), width: $0.width) },
+            seen: seen.walls.map { .init(point: [$0.centre.x, $0.centre.z], normal: [$0.normal.x, $0.normal.z], width: $0.width) })
+        return fits.map { fit in
+            // x' = x cos a − z sin a, z' = x sin a + z cos a: about the up
+            // axis, the floor plan's turn.
+            let c = cos(fit.angle), s = sin(fit.angle)
+            return simd_float4x4(SIMD4<Float>(c, 0, s, 0), SIMD4<Float>(0, 1, 0, 0), SIMD4<Float>(-s, 0, c, 0),
+                                 SIMD4<Float>(fit.shift.x, floor + above, fit.shift.y, 1))
+        }
+    }
+
+    /// The room the reader named, looked for by its walls while its anchors
+    /// are not found: once they fit, the room is settled and every panel
+    /// stands where the fit puts it — an anchor found later corrects them.
+    private func lookByWalls(_ room: UUID) {
+        let thisRun = run
+        wallsFailed = false
+        Task { @MainActor in
+            for attempt in 0..<12 {
+                try? await Task.sleep(for: .seconds(attempt == 0 ? 1.5 : 2))
+                guard self.run == thisRun else { return }
+                // Found by an anchor meanwhile, or another room chosen.
+                if self.originRoom == room, self.originSource == .anchor { return }
+                guard self.phase == .looking(room) || (self.settledRoom == room && !self.hasOrigin) else { return }
+                let fits = self.fitWalls(room)
+                guard let best = fits.first else { continue }
+                self.wallFits = fits
+                self.wallFitIndex = 0
+                self.wallFitCount = fits.count
+                RoomLog.write("\(self.name(room)) fitted by its walls (\(fits.count) way\(fits.count == 1 ? "" : "s"))")
+                if self.phase == .looking(room) { self.settle(room, why: "fitted by its walls") }
+                self.adoptOrigin(best, for: room, source: .walls)
+                return
+            }
+            guard self.run == thisRun, !self.hasOrigin else { return }
+            let known = (self.rooms.first { $0.id == room }?.walls ?? []).count >= 2
+            RoomLog.write(known ? "\(self.name(room))'s walls did not fit" : "\(self.name(room)) has no walls kept yet")
+            self.wallsFailed = true
+        }
+    }
+
+    /// Turn (30 Nov 2026): the next way the walls fit — a room much the
+    /// same each way round may fit two or four ways.
+    func turnFit() {
+        guard originSource == .walls, let room = originRoom, wallFits.count > 1 else { return }
+        wallFitIndex = (wallFitIndex + 1) % wallFits.count
+        adoptOrigin(wallFits[wallFitIndex], for: room, source: .walls)
+    }
+
+    // MARK: Lined up by hand (30 Nov 2026, Frode)
+
+    /// The room's panels standing as one arrangement, moved and turned by
+    /// the reader until they are where they belong — then anchored there.
+    private(set) var liningUp = false
+    @ObservationIgnored private var lineUpStart: simd_float4x4?
+
+    /// Whether a room's panels can be lined up by hand: it has places
+    /// learnt against its origin.
+    func canLineUp(_ room: UUID?) -> Bool {
+        guard let room else { return false }
+        return !(rooms.first { $0.id == room }?.relative ?? [:]).isEmpty
+    }
+
+    /// The middle of a room's panels in its origin's frame.
+    private func middle(of room: UUID) -> SIMD3<Float>? {
+        let points = (rooms.first { $0.id == room }?.relative ?? [:]).values
+            .compactMap { $0.count == 16 ? SIMD3<Float>($0[12], $0[13], $0[14]) : nil }
+        guard !points.isEmpty else { return nil }
+        return points.reduce(.zero, +) / Float(points.count)
+    }
+
+    /// Line Up by Hand: the room taken as found, its panels standing round
+    /// the reader as they stood round the room — facing the way the reader
+    /// faces — to be carried by the white handle and turned into place.
+    func lineUp() {
+        guard let room = current ?? likelyRoom, canLineUp(room) else { return }
+        if settledRoom != room { settle(room, why: "lined up by hand") }
+        guard let centre = middle(of: room),
+              let head = RoomFrames.shared.headPose() else { return }
+        var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        // The origin turned to the reader's facing, placed so the panels'
+        // middle is where the reader stands, at the height it had over the
+        // floor — or a little under the eyes.
+        var m = Self.level(simd_float4x4(SIMD4<Float>(1, 0, 0, 0), SIMD4<Float>(0, 1, 0, 0),
+                                          SIMD4<Float>(forward, 0), SIMD4<Float>(0, 0, 0, 1)))
+        let turned = m * SIMD4<Float>(centre, 0)
+        let floor = wallPrint().floor
+        let above = rooms.first { $0.id == room }?.originAboveFloor
+        let y = (floor != nil && above != nil) ? floor! + above! : head.position.y - 0.2 - centre.y
+        m.columns.3 = SIMD4<Float>(head.position.x - turned.x, y, head.position.z - turned.z, 1)
+        // A near origin is replaced by the hand's; an exact one is not.
+        if originSource == .anchor, originRoom == room { return }
+        originSource = nil
+        liningUp = true
+        scanning = true
+        adoptOrigin(m, for: room, source: .hand)
+        RoomFrames.shared.showLineUpHandle()
+    }
+
+    /// The handle carried: every panel goes with it.
+    func carryLineUp(by travel: SIMD3<Float>) {
+        guard liningUp, let room = originRoom, let origin else { return }
+        let start = lineUpStart ?? origin
+        lineUpStart = start
+        var m = start
+        m.columns.3 += SIMD4<Float>(travel, 0)
+        replace(origin: m, in: room)
+    }
+
+    func endCarryLineUp() { lineUpStart = nil }
+
+    /// Lining up given up: the handle put away.
+    private func endLineUp() {
+        guard liningUp else { return }
+        liningUp = false
+        lineUpStart = nil
+        RoomFrames.shared.hideLineUpHandle()
+    }
+
+    /// Turned about the panels' middle, by degrees (clockwise from above
+    /// when negative).
+    func turnLineUp(degrees: Float) {
+        guard liningUp, let room = originRoom, let origin, let centre = middle(of: room) else { return }
+        let pivot = origin * SIMD4<Float>(centre, 1)
+        let spin = simd_float4x4(simd_quatf(angle: degrees * .pi / 180, axis: SIMD3<Float>(0, 1, 0)))
+        var toPivot = matrix_identity_float4x4
+        toPivot.columns.3 = pivot
+        var fromPivot = matrix_identity_float4x4
+        fromPivot.columns.3 = SIMD4<Float>(-pivot.x, -pivot.y, -pivot.z, 1)
+        replace(origin: toPivot * spin * fromPivot * origin, in: room)
+    }
+
+    /// The origin moved by hand: the panels placed from it stand anew.
+    private func replace(origin m: simd_float4x4, in room: UUID) {
+        origin = m
+        for id in RoomFrames.shared.frameIDsHere {
+            guard let placement = placements[id]?[room], tracked[placement.anchor] == nil else { continue }
+            RoomFrames.shared.anchorMoved(id, firstTime: false)
+        }
+    }
+
+    /// Right where they stand (after lining up, or a fit by the walls):
+    /// every panel placed from the origin anchored afresh there, so the
+    /// headset finds them itself next time.
+    func confirmPlacement() {
+        guard let room = settledRoom else { return }
+        liningUp = false
+        lineUpStart = nil
+        RoomFrames.shared.hideLineUpHandle()
+        var count = 0
+        for id in RoomFrames.shared.frameIDsHere {
+            guard let placement = placements[id]?[room], tracked[placement.anchor] == nil,
+                  derived(placement.anchor, in: room) != nil, let frame = RoomFrames.shared.frame(id) else { continue }
+            record(frame, force: true)
+            count += 1
+        }
+        RoomLog.write("placement confirmed in \(name(room)): \(count) panels anchored afresh")
+        stopScanning()
+    }
+
+    /// An anchor let go: its place in the room forgotten.
+    private func forgetRelative(_ anchor: UUID, in room: UUID) {
+        guard let index = rooms.firstIndex(where: { $0.id == room }) else { return }
+        rooms[index].relative?[anchor.uuidString] = nil
+    }
+
+    /// Whether the settled room's origin is known this session.
+    var hasOrigin: Bool { origin != nil && originRoom == settledRoom && settledRoom != nil }
+
     // MARK: Places
 
     /// Whether a frame may be seen now: only once its place is known here,
@@ -3309,6 +3833,7 @@ final class PhysicalRooms {
         guard let room = settledRoom else { return madeThisRun.contains(frameID) }
         guard let placement = placements[frameID]?[room] else { return true }
         return tracked[placement.anchor] != nil || revealed.contains(frameID)
+            || derived(placement.anchor, in: room) != nil
     }
 
     /// Whether a frame has never stood in this room.
@@ -3318,23 +3843,28 @@ final class PhysicalRooms {
     }
 
     /// A frame's place in the room the reader stands in, in the world —
-    /// only once its anchor is found this session.
+    /// its anchor's once found this session, else where the room's origin
+    /// puts it (30 Nov 2026).
     func pose(of frameID: String) -> (transform: simd_float4x4, width: Float, height: Float)? {
         guard let room = settledRoom, let placement = placements[frameID]?[room],
-              let transform = tracked[placement.anchor] else { return nil }
+              let transform = tracked[placement.anchor] ?? derived(placement.anchor, in: room)
+        else { return nil }
         return (transform, placement.width, placement.height)
     }
 
     /// A frame's place now, kept for this room: a new anchor on the frame,
     /// the old one let go — only when it has really moved, and never for a
     /// frame whose place here is not yet found.
-    func record(_ frame: RoomFrame) {
+    /// `force`: anchored afresh where it stands even when it has not moved —
+    /// a place lined up by hand or fitted by the walls, made the headset's
+    /// own (30 Nov 2026).
+    func record(_ frame: RoomFrame, force: Bool = false) {
         guard let room = settledRoom, frame.transform.count == 16, frame.deleted != true else { return }
         let m = RoomFrames.matrix(frame.transform)
         let old = placements[frame.id]?[room]
         if let old {
-            if let at = tracked[old.anchor] {
-                if Self.close(at, m), old.width == frame.width, old.height == frame.height { return }
+            if let at = tracked[old.anchor] ?? derived(old.anchor, in: room) {
+                if !force, Self.close(at, m), old.width == frame.width, old.height == frame.height { return }
             } else if !revealed.contains(frame.id) {
                 // Hidden, waiting for its anchor: where it stands means nothing.
                 return
@@ -3367,6 +3897,10 @@ final class PhysicalRooms {
             self.trackedNow.insert(anchor)
             self.revealed.remove(frame.id)
             self.revealedAt[frame.id] = nil
+            // Placed against the room's origin, or the room's first anchor
+            // its origin (30 Nov 2026).
+            self.originFrom(anchor, at: m, in: room)
+            if let previous { self.forgetRelative(previous, in: room) }
             self.save()
             RoomLog.write("anchored \(frame.id) in \(self.name(room))")
             RoomFrames.shared.reshow(frame.id)
@@ -3390,7 +3924,8 @@ final class PhysicalRooms {
     /// A frame deleted: its anchors let go in every room.
     func forget(_ frameID: String) {
         guard let rooms = placements.removeValue(forKey: frameID) else { return }
-        for placement in rooms.values {
+        for (room, placement) in rooms {
+            forgetRelative(placement.anchor, in: room)
             owners[placement.anchor] = nil
             tracked[placement.anchor] = nil
             Task { @MainActor in await removeAnchor(placement.anchor) }
@@ -3589,6 +4124,45 @@ struct RoomQuestionView: View {
                     Button("Start Here", action: startHere)
                         .font(.system(size: 22, weight: .semibold))
                 }
+            case .looking, .settled where rooms.liningUp:
+                // Lined up by hand (30 Nov 2026, Frode).
+                Label("Line up \(rooms.currentName ?? "the room")", systemImage: "hand.point.up.left")
+                    .font(.system(size: 30, weight: .semibold))
+                Text("Carry the white ball and every panel moves with it. Turn them until each stands where it belongs, then anchor them there.")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button { rooms.turnLineUp(degrees: 90) } label: { Label("90°", systemImage: "arrow.counterclockwise") }
+                    Button { rooms.turnLineUp(degrees: 10) } label: { Label("10°", systemImage: "arrow.counterclockwise") }
+                    Button { rooms.turnLineUp(degrees: -10) } label: { Label("10°", systemImage: "arrow.clockwise") }
+                    Button { rooms.turnLineUp(degrees: -90) } label: { Label("90°", systemImage: "arrow.clockwise") }
+                }
+                .font(.system(size: 20, weight: .medium))
+                HStack {
+                    Button("Another Room") { rooms.askAgain() }
+                    Spacer()
+                    Button("Done — Anchor Here") { rooms.confirmPlacement() }
+                }
+                .font(.system(size: 22, weight: .semibold))
+            case .settled where rooms.originSource == .walls:
+                // Placed by the walls (30 Nov 2026, Frode): the reader says
+                // whether it is right, or turns it.
+                Label("\(rooms.currentName ?? "The room") found by its walls", systemImage: "square.dashed")
+                    .font(.system(size: 30, weight: .semibold))
+                Text("Every panel stands where the walls put it. If the room is the same each way round they may be turned — Turn tries the next way.")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if rooms.wallFitCount > 1 {
+                        Button("Turn (\(rooms.wallFitIndex + 1) of \(rooms.wallFitCount))") { rooms.turnFit() }
+                    }
+                    Button("Line Up by Hand") { rooms.lineUp() }
+                    Spacer()
+                    Button("Right — Anchor Here") { rooms.confirmPlacement() }
+                }
+                .font(.system(size: 22, weight: .semibold))
             case .looking, .settled:
                 // Scanning (19 Nov 2026, Frode): what is happening, and how
                 // far it has got.
@@ -3601,10 +4175,18 @@ struct RoomQuestionView: View {
                      ? "Looking for the room."
                      : "\(rooms.foundHere) of \(rooms.expectedHere) panels in their places.")
                     .font(.system(size: 24, weight: .medium))
-                Text("Look slowly around the walls where the panels stand — each appears in its place as the headset recognises it.")
+                Text(rooms.wallsFailed
+                     ? "Its walls did not match what the headset sees. Look around a little more — or line its panels up by hand."
+                     : "Look slowly around the walls where the panels stand — each appears in its place as the headset recognises it, or all at once when the walls match.")
                     .font(.system(size: 20))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                // The sure way (30 Nov 2026): the room's panels as one
+                // arrangement, moved into place once.
+                if rooms.canLineUp(rooms.current) {
+                    Button("Line Up by Hand") { rooms.lineUp() }
+                        .font(.system(size: 22, weight: .semibold))
+                }
                 HStack {
                     Button("Another Room") { rooms.askAgain() }
                     Spacer()

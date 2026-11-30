@@ -17,9 +17,22 @@ struct BookNotices: View {
     let book: OpenEPUB
 
     @State private var showsNotes = false
+    /// The strips the reader has closed (30 Nov 2026, Frode: "let this
+    /// type of error be closed"), by book and by what they said — a new or
+    /// different notice on the same book still shows.
+    @AppStorage("closedBookNotices") private var closedRaw = ""
 
     private var record: EPUBRecord? {
         model.epubRecords.first { $0.folder == book.id }
+    }
+
+    private var closed: Set<String> {
+        Set(closedRaw.split(separator: "\n").map(String.init))
+    }
+
+    /// What a strip says, as a key: the book and each notice in it.
+    private func signature(_ parts: [String]) -> String {
+        book.id + "|" + parts.joined(separator: ";")
     }
 
     var body: some View {
@@ -37,9 +50,29 @@ struct BookNotices: View {
             let newerProfile = profile?.newerThanReader == true
             let untrusted = profile?.untrustedRecords ?? []
             let unreadable = model.unreadableChapters[book.id] ?? 0
+            let key = signature([
+                unreadable > 0 ? "unreadable \(unreadable)" : "",
+                newerProfile ? "profile \(profile?.declaredVersion ?? "")" : "",
+                untrusted.joined(separator: ","),
+                disagreement.map { "colophon " + $0.disagreements.joined(separator: ",") } ?? "",
+                newer.map { "newer " + $0.folder } ?? "",
+                notes.isEmpty ? "" : "notes \(notes.count)",
+            ])
             if newer != nil || !notes.isEmpty || disagreement != nil || newerProfile
-                || !untrusted.isEmpty || unreadable > 0 {
+                || !untrusted.isEmpty || unreadable > 0, !closed.contains(key) {
                 HStack(spacing: 14) {
+                    // Closed with the ✕ at its left (30 Nov 2026, Frode),
+                    // until the book has something different to say.
+                    Button {
+                        closedRaw = (closed.union([key])).sorted().joined(separator: "\n")
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                            .font(.system(size: 15))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Close this notice for this book")
+                    .accessibilityLabel("Close")
                     Image(systemName: "square.stack.3d.up")
                         .foregroundStyle(.secondary)
                     if unreadable > 0 {
