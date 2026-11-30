@@ -3230,6 +3230,8 @@ final class PhysicalRooms {
     /// Where the settled room's origin stands this session, and how it was
     /// found: from an anchor (exact), or from the walls or the reader's hand
     /// (near) — an anchor found later corrects either (30 Nov 2026).
+    /// The anchors ARKit has reported this session, for the log.
+    @ObservationIgnored private var reported: Set<UUID> = []
     @ObservationIgnored private var origin: simd_float4x4?
     @ObservationIgnored private var originRoom: UUID?
     enum OriginSource { case anchor, walls, hand }
@@ -3273,6 +3275,7 @@ final class PhysicalRooms {
         adding = []
         madeThisRun = []
         // A transform from another session is in that session's coordinates.
+        reported = []
         origin = nil
         originRoom = nil
         originSource = nil
@@ -3280,6 +3283,7 @@ final class PhysicalRooms {
         wallFitCount = 0
         wallsFailed = false
         endLineUp()
+        refreshing = false
         scanning = true
         RoomLog.write("tracking started (run \(thisRun)); \(rooms.count) rooms, \(owners.count) frame anchors, \(legacy.count) old room anchors")
         // Old anchors let go after the fresh start: removed once the session
@@ -3357,6 +3361,10 @@ final class PhysicalRooms {
     func askAgain() {
         RoomLog.write("asked again")
         endLineUp()
+        if refreshing {
+            refreshing = false
+            if RoomFrames.shared.isEditingAll { RoomFrames.shared.toggleEditAll() }
+        }
         scanning = true
         phase = .asking
         RoomFrames.shared.roomChanged()
@@ -3373,7 +3381,7 @@ final class PhysicalRooms {
         foundHere = placed.filter { tracked[$0.anchor] != nil || derived($0.anchor, in: room) != nil }.count
         // Placed by the walls, the reader says when it is right — or turns
         // it (30 Nov 2026).
-        if isSettled, scanning, foundHere >= expectedHere, originSource != .walls, !liningUp {
+        if isSettled, scanning, foundHere >= expectedHere, originSource != .walls, !liningUp, !refreshing {
             scanning = false
             RoomLog.write("scan done: all \(expectedHere) panels found")
         }
@@ -3462,6 +3470,13 @@ final class PhysicalRooms {
             guard isTracked else { return }
             migrate(id, poses: poses, anchor: transform)
             return
+        }
+        // Every anchor ARKit reports, logged once each per session, found or
+        // not (30 Nov 2026: the log showed no room's anchor ever found —
+        // this says whether ARKit reports them at all, and in what state).
+        if reported.insert(id).inserted {
+            let whose = owners[id].map { "\($0.frame) in \(name($0.room))" } ?? "not one of ours"
+            RoomLog.write("ARKit reports anchor \(id.uuidString.prefix(8)) (\(whose)), \(isTracked ? "tracked" : "not tracked")")
         }
         guard let owner = owners[id] else { return }
         let wasTracked = tracked[id] != nil
@@ -3762,6 +3777,84 @@ final class PhysicalRooms {
     }
 
     func endCarryLineUp() { lineUpStart = nil }
+
+    // MARK: Refresh (30 Nov 2026, Frode)
+
+    /// A named room's panels being placed by hand afresh.
+    private(set) var refreshing = false
+
+    /// Refresh, beside a named room (Frode: "the panels show as they want
+    /// to but in edit mode for the user to place them correctly, then they
+    /// are saved"): the room taken as found; every one of its panels shown
+    /// where it last stood (one with no place yet, before the reader); all
+    /// of them in Edit & Move.
+    func refresh(_ room: UUID) {
+        guard rooms.contains(where: { $0.id == room }) else { return }
+        RoomLog.write("refresh \(name(room)): every panel where it last stood, to be placed by hand")
+        endLineUp()
+        if settledRoom != room { settle(room, why: "refreshed by hand") }
+        let frames = RoomFrames.shared
+        var homeless: Set<String> = []
+        for id in frames.frameIDsHere where placements[id]?[room] != nil {
+            if let frame = frames.frame(id), frame.transform.count == 16 {
+                revealed.insert(id)
+                noteRevealed(id, at: RoomFrames.matrix(frame.transform))
+                frames.reshow(id)
+            } else {
+                homeless.insert(id)
+            }
+        }
+        if !homeless.isEmpty {
+            revealed.formUnion(homeless)
+            frames.standBeforeReader(homeless)
+        }
+        refreshing = true
+        scanning = true
+        if !frames.isEditingAll { frames.toggleEditAll() }
+    }
+
+    /// Done: every panel anchored afresh where it now stands, and the room's
+    /// places and walls learnt again from them.
+    func finishRefresh() {
+        guard refreshing, let room = settledRoom else { return }
+        refreshing = false
+        let frames = RoomFrames.shared
+        if frames.isEditingAll { frames.toggleEditAll() }
+        // The old arrangement's records go: the new anchors make them anew.
+        if let index = rooms.firstIndex(where: { $0.id == room }) {
+            rooms[index].relative = nil
+            rooms[index].walls = nil
+            rooms[index].originAboveFloor = nil
+        }
+        origin = nil
+        originRoom = nil
+        originSource = nil
+        var count = 0
+        for id in frames.frameIDsHere {
+            guard let frame = frames.frame(id), frame.transform.count == 16, frame.deleted != true else { continue }
+            record(frame, force: true)
+            count += 1
+        }
+        save()
+        RoomLog.write("refresh of \(name(room)) done: \(count) panels anchored afresh")
+        stopScanning()
+    }
+
+    /// Cancel (30 Nov 2026, Frode): lining up given up — the panels placed
+    /// by hand put away again, and the room looked for as before.
+    func cancelLineUp() {
+        guard liningUp else { return }
+        endLineUp()
+        if originSource == .hand {
+            origin = nil
+            originRoom = nil
+            originSource = nil
+            RoomFrames.shared.roomChanged()
+        }
+        RoomLog.write("lining up cancelled")
+        scanning = true
+        countFound()
+    }
 
     /// Lining up given up: the handle put away.
     private func endLineUp() {
@@ -4092,6 +4185,7 @@ struct RoomQuestionView: View {
                         .font(.system(size: 30, weight: .semibold))
                     ForEach(rooms.recentRooms) { room in
                         let likely = room.id == rooms.likelyRoom
+                        HStack(spacing: 10) {
                         Button {
                             rooms.choose(room.id)
                         } label: {
@@ -4110,6 +4204,13 @@ struct RoomQuestionView: View {
                                 .strokeBorder(.white.opacity(likely ? 0.8 : 0), lineWidth: 2))
                         }
                         .buttonStyle(.plain)
+                        // Refresh (30 Nov 2026, Frode): this room's panels
+                        // where they last stood, in Edit & Move, to be put
+                        // right by hand and anchored afresh.
+                        Button("Refresh") { rooms.refresh(room.id) }
+                            .font(.system(size: 20, weight: .semibold))
+                            .help("Show \(room.name)'s panels where they last stood, to place them by hand")
+                        }
                     }
                     Divider().padding(.vertical, 4)
                     Text("Or a new room, starting here")
@@ -4124,7 +4225,25 @@ struct RoomQuestionView: View {
                     Button("Start Here", action: startHere)
                         .font(.system(size: 22, weight: .semibold))
                 }
-            case .looking, .settled where rooms.liningUp:
+            // (Only while lining up — 30 Nov 2026: `case .looking, .settled
+            // where …` tested the condition on .settled alone, so every
+            // room chosen showed this page instead of its scan, and its
+            // Done did nothing.)
+            case _ where rooms.refreshing:
+                // Refresh (30 Nov 2026, Frode): the panels placed by hand.
+                Label("Place \(rooms.currentName ?? "the room")'s panels", systemImage: "hand.point.up.left")
+                    .font(.system(size: 30, weight: .semibold))
+                Text("Each panel stands where it last stood, ready to move. Carry each one to its place — then Done anchors them all there, and the room is saved anew.")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Another Room") { rooms.askAgain() }
+                    Spacer()
+                    Button("Done — Save the Room") { rooms.finishRefresh() }
+                }
+                .font(.system(size: 22, weight: .semibold))
+            case _ where rooms.liningUp:
                 // Lined up by hand (30 Nov 2026, Frode).
                 Label("Line up \(rooms.currentName ?? "the room")", systemImage: "hand.point.up.left")
                     .font(.system(size: 30, weight: .semibold))
@@ -4140,6 +4259,7 @@ struct RoomQuestionView: View {
                 }
                 .font(.system(size: 20, weight: .medium))
                 HStack {
+                    Button("Cancel") { rooms.cancelLineUp() }
                     Button("Another Room") { rooms.askAgain() }
                     Spacer()
                     Button("Done — Anchor Here") { rooms.confirmPlacement() }

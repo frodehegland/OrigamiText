@@ -1680,6 +1680,10 @@ struct EPUBMapView: View {
         // A Focus whose concept card no longer stands (hidden, filtered,
         // cut by the pool cap, or the concept row toggled away) would
         // trap the room — nothing left to tap to lift it. Self-heal.
+        // Floating (30 Nov 2026): its concepts stand, and every article and
+        // concept takes its place round the room or at its centre.
+        if isFloating { applyFloating(selected: selected) }
+        updateFloatingChips()
         if let focused = focusedConceptID,
            !items.contains(where: { $0.id == focused }) {
             focusedConceptID = nil
@@ -2272,9 +2276,47 @@ struct EPUBMapView: View {
         // The one chit worn while the others rest (9 Nov 2026): Hide
         // Toolbar / Show Toolbar, on the left forearm (Swap Arms moves it).
         + [ArmMenu.Chip(id: EPUBMapView.toolbarChipID, title: "Hide Toolbar", side: .left,
-                        underside: EPUBMapView.toolbarChipUnderside)],
+                        underside: EPUBMapView.toolbarChipUnderside)]
+        // Floating's own (30 Nov 2026), standing only while it does.
+        + EPUBMapView.floatingChips,
        tracksPlanes: true,   // the flat pose finds the actual desk
        inverted: UserDefaults.standard.bool(forKey: "armMenuInverted"))
+
+    /// Floating's own state (30 Nov 2026): kinds round or in the centre,
+    /// shapes, its places — apart from the room's saved places.
+    @State private var floating = FloatingState()
+
+    /// Whether the room stands as Floating: a series, its Floating style.
+    private var isFloating: Bool {
+        model.openSeriesID != nil && model.hallwayStyle == .floating
+    }
+
+    /// Floating's chits (30 Nov 2026, Frode): the articles' on the left
+    /// arm, the concepts' on the right; each kind round the room or in its
+    /// centre, and the shape the centre takes. Worn only in Floating.
+    static let floatArticlesPlaceChipID = "float.articles.place"
+    static let floatArticlesShapesChipID = "float.articles.shapes"
+    static let floatConceptsPlaceChipID = "float.concepts.place"
+    static let floatConceptsShapesChipID = "float.concepts.shapes"
+    static let floatMoreConceptsChipID = "float.concepts.more"
+    static func floatShapeChipID(_ kind: String, _ shape: FloatingShape) -> String {
+        "float.\(kind).shape.\(shape.rawValue)"
+    }
+    static var floatingChips: [ArmMenu.Chip] {
+        [ArmMenu.Chip(id: floatArticlesPlaceChipID, title: "Articles: Around", side: .left),
+         ArmMenu.Chip(id: floatArticlesShapesChipID, title: "Article Shapes", side: .left)]
+        + FloatingShape.allCases.map {
+            ArmMenu.Chip(id: floatShapeChipID("articles", $0), title: $0.title, side: .left,
+                         group: floatArticlesShapesChipID)
+        }
+        + [ArmMenu.Chip(id: floatConceptsPlaceChipID, title: "Concepts: In Centre", side: .right),
+           ArmMenu.Chip(id: floatMoreConceptsChipID, title: "More Concepts", side: .right),
+           ArmMenu.Chip(id: floatConceptsShapesChipID, title: "Concept Shapes", side: .right)]
+        + FloatingShape.allCases.map {
+            ArmMenu.Chip(id: floatShapeChipID("concepts", $0), title: $0.title, side: .right,
+                         group: floatConceptsShapesChipID)
+        }
+    }
 
     /// Whether the forearms wear their chips. Off for now at Frode's
     /// asking (1 Nov 2026) — the room is worked from its toolbar and
@@ -3315,6 +3357,19 @@ struct EPUBMapView: View {
                 if Self.isConceptPill(item) {
                     guard item.isSelected, !item.isGhost else { return AnyView(EmptyView()) }
                     let gathered = keywordModes[item.id] == .gather
+                    // In Floating (30 Nov 2026, Frode): the silver sphere
+                    // under the chosen concept, its choices unfolding above.
+                    if isFloating {
+                        let focusing = focusedConceptID == item.id
+                        return AnyView(
+                            ReadingSphereMenu {
+                                Button(gathered ? "Send Back" : "Gather") { setKeywordMode(.gather, on: item) }
+                                Button("Hide This") { hideConcept(item.id) }
+                                Button(focusing ? "Show All" : "Focus") { floatingFocus(item) }
+                                Button("Select Connected") { floatingSelectConnected(item) }
+                            }
+                            .scaleEffect(0.5, anchor: .top))
+                    }
                     return AnyView(
                         Button(gathered ? "Gathered" : "Gather") { setKeywordMode(.gather, on: item) }
                             .buttonStyle(.bordered)
@@ -10465,6 +10520,218 @@ struct EPUBMapView: View {
 
     /// Hide, on a selected concept's card: the card leaves the Map —
     /// back via the Concepts chip's long-pinch, Reveal All Concepts.
+    // MARK: - Floating (30 Nov 2026, Frode)
+
+    /// Floating's room: the concepts the articles name most (up to the
+    /// limit) stand with the articles; each kind on a cylinder round the
+    /// reader or at the room's centre in its shape. Worked out afresh only
+    /// when what it is laid for changes; the hand's places kept meanwhile.
+    private func applyFloating(selected: Set<String>) {
+        let articles = items.filter { $0.kind == .article && !$0.isGhost && !$0.isAside }
+        // The mentions graph: each concept and the articles naming it.
+        var conceptArticles: [String: Set<String>] = [:]
+        var terms: [String: VisionModel.LibraryTerm] = [:]
+        for article in articles {
+            for term in model.concepts(mentionedIn: article.id) {
+                let id = Self.keywordItemPrefix + term.term.lowercased()
+                conceptArticles[id, default: []].insert(article.id)
+                if terms[id] == nil { terms[id] = term }
+            }
+        }
+        let chosen = conceptArticles.keys
+            .filter { !hiddenConceptIDs.contains($0) }
+            .sorted { (conceptArticles[$0]?.count ?? 0, $1) > (conceptArticles[$1]?.count ?? 0, $0) }
+            .prefix(floating.conceptLimit)
+        floating.conceptArticles = conceptArticles.filter { chosen.contains($0.key) }
+        let standing = Set(items.map(\.id))
+        for id in chosen where !standing.contains(id) {
+            guard let term = terms[id] else { continue }
+            let count = conceptArticles[id]?.count ?? 0
+            var item = EPUBMapItem(id: id, title: term.term,
+                                   author: "\(count) article\(count == 1 ? "" : "s")",
+                                   kind: .concept, position: nil)
+            item.isSelected = selected.contains(id)
+            items.append(item)
+        }
+
+        // Laid afresh when the room's members or the arrangement change.
+        let key = [articles.map(\.id).joined(separator: ","), chosen.joined(separator: ","),
+                   "\(floating.articlesCentre)\(floating.conceptsCentre)",
+                   floating.articleShape.rawValue, floating.conceptShape.rawValue].joined(separator: "|")
+        if key != floating.laidKey {
+            floating.laidKey = key
+            floating.placed = [:]
+            floating.targets = floatingTargets(articles: articles, concepts: Array(chosen))
+            NodeGlide.open()
+        }
+        for index in items.indices {
+            let id = items[index].id
+            if let place = floating.placed[id] ?? floating.targets[id] { items[index].position = place }
+        }
+    }
+
+    /// Where Floating stands everything: the centre's kinds in their shapes
+    /// before the reader, the others on a cylinder round them.
+    private func floatingTargets(articles: [EPUBMapItem], concepts: [String]) -> [String: SIMD3<Float>] {
+        let head = faceTurner.headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
+        var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        let up = SIMD3<Float>(0, 1, 0)
+        let right = simd_normalize(simd_cross(forward, up))
+        let ground = SIMD3<Float>(head.position.x, 0, head.position.z)
+
+        // The two graphs. Articles: their volume, their year; linked when
+        // they share two concepts or one cites the other. Concepts: their
+        // kind, how many name them; linked when the same articles name both.
+        let articleIndex = Dictionary(uniqueKeysWithValues: articles.enumerated().map { ($1.id, $0) })
+        let articleNodes = articles.map { article -> FloatingLayout.Node in
+            let volume = BoundVolume.split(articleDocID: article.id)?.volume ?? ""
+            let year = model.record(forDocID: article.id)?.dateISO.flatMap { Int($0.prefix(4)) } ?? 0
+            return .init(id: article.id, group: volume, order: Double(year))
+        }
+        var shared: [Int: [Int: Int]] = [:]
+        var conceptsOf: [String: [String]] = [:]
+        for (concept, members) in floating.conceptArticles {
+            for member in members { conceptsOf[member, default: []].append(concept) }
+        }
+        let byConcept = floating.conceptArticles.mapValues { Array($0).compactMap { articleIndex[$0] } }
+        for members in byConcept.values where members.count > 1 && members.count < 40 {
+            for a in members { for b in members where a != b { shared[a, default: [:]][b, default: 0] += 1 } }
+        }
+        var articleWeights = shared.mapValues { $0.filter { $0.value >= 2 } }
+        for (i, article) in articles.enumerated() {
+            for cited in article.citedIDs { if let j = articleIndex[cited], j != i { articleWeights[i, default: [:]][j, default: 0] += 3 } }
+        }
+        let articleEdges = FloatingLayout.strongest(articleWeights, keep: 4)
+
+        let conceptIndex = Dictionary(uniqueKeysWithValues: concepts.enumerated().map { ($1, $0) })
+        let conceptNodes = concepts.map { id -> FloatingLayout.Node in
+            let title = items.first { $0.id == id }?.title ?? id
+            let kind = model.conceptKind(of: title).map { "\($0)" } ?? "concept"
+            return .init(id: id, group: kind, order: Double(floating.conceptArticles[id]?.count ?? 0))
+        }
+        var conceptWeights: [Int: [Int: Int]] = [:]
+        for list in conceptsOf.values {
+            let indices = list.compactMap { conceptIndex[$0] }
+            for a in indices { for b in indices where a != b { conceptWeights[a, default: [:]][b, default: 0] += 1 } }
+        }
+        let conceptEdges = FloatingLayout.strongest(conceptWeights, keep: 4)
+
+        var out: [String: SIMD3<Float>] = [:]
+        /// A kind at the centre: its shape fitted to a plane before the reader.
+        func centre(_ nodes: [FloatingLayout.Node], edges: [(Int, Int)], shape: FloatingShape,
+                    distance: Float, width: Float, height: Float, middle: Float) {
+            let points = FloatingLayout.fitted(FloatingLayout.points(shape, nodes: nodes, edges: edges),
+                                               width: width, height: height)
+            let origin = ground + forward * distance + up * middle
+            for (node, point) in zip(nodes, points) {
+                out[node.id] = origin + right * point.x + up * point.y
+            }
+        }
+        let both = floating.articlesCentre && floating.conceptsCentre
+        if floating.articlesCentre {
+            centre(articleNodes, edges: articleEdges, shape: floating.articleShape,
+                   distance: both ? 2.1 : 1.8, width: 2.6, height: 1.3, middle: 1.35)
+        } else {
+            // Round the room at reading height, the concepts' band above.
+            let places = FloatingLayout.cylinder(count: articles.count, around: ground, facing: forward,
+                                                 radius: 2.8, top: 1.6, pitch: 0.36, rowGap: 0.3)
+            let ordered = articleNodes.indices.sorted {
+                (articleNodes[$0].group, articleNodes[$0].order) < (articleNodes[$1].group, articleNodes[$1].order)
+            }
+            for (place, i) in zip(places, ordered) { out[articleNodes[i].id] = place }
+        }
+        if floating.conceptsCentre {
+            centre(conceptNodes, edges: conceptEdges, shape: floating.conceptShape,
+                   distance: both ? 1.5 : 1.8, width: 2.0, height: 1.1, middle: 1.45)
+        } else {
+            let places = FloatingLayout.cylinder(count: conceptNodes.count, around: ground, facing: forward,
+                                                 radius: 2.6, top: floating.articlesCentre ? 1.9 : 2.25,
+                                                 pitch: 0.28, rowGap: 0.16)
+            let ordered = conceptNodes.indices.sorted { conceptNodes[$0].order > conceptNodes[$1].order }
+            for (place, i) in zip(places, ordered) { out[conceptNodes[i].id] = place }
+        }
+        return out
+    }
+
+    /// Floating's chits worn only while it stands, each showing its state.
+    private func updateFloatingChips() {
+        let on = isFloating
+        armMenu.setChipVisible(Self.floatArticlesPlaceChipID, on)
+        armMenu.setChipVisible(Self.floatArticlesShapesChipID, on)
+        armMenu.setChipVisible(Self.floatConceptsPlaceChipID, on)
+        armMenu.setChipVisible(Self.floatConceptsShapesChipID, on)
+        armMenu.setChipVisible(Self.floatMoreConceptsChipID, on)
+        for shape in FloatingShape.allCases {
+            let articleID = Self.floatShapeChipID("articles", shape)
+            let conceptID = Self.floatShapeChipID("concepts", shape)
+            armMenu.setChipVisible(articleID, on && floating.shapesOpen == "articles")
+            armMenu.setChipVisible(conceptID, on && floating.shapesOpen == "concepts")
+            armMenu.setChipActive(articleID, floating.articlesCentre && floating.articleShape == shape)
+            armMenu.setChipActive(conceptID, floating.conceptsCentre && floating.conceptShape == shape)
+        }
+        guard on else { return }
+        armMenu.setChipTitle(Self.floatArticlesPlaceChipID,
+                             floating.articlesCentre ? "Articles: In Centre" : "Articles: Around")
+        armMenu.setChipTitle(Self.floatConceptsPlaceChipID,
+                             floating.conceptsCentre ? "Concepts: In Centre" : "Concepts: Around")
+        armMenu.setChipActive(Self.floatArticlesShapesChipID, floating.shapesOpen == "articles")
+        armMenu.setChipActive(Self.floatConceptsShapesChipID, floating.shapesOpen == "concepts")
+    }
+
+    /// A Floating chit pinched; false when the chit is not Floating's.
+    private func handleFloatingChip(_ id: String) -> Bool {
+        guard id.hasPrefix("float.") else { return false }
+        switch id {
+        case Self.floatArticlesPlaceChipID: floating.articlesCentre.toggle()
+        case Self.floatConceptsPlaceChipID: floating.conceptsCentre.toggle()
+        case Self.floatMoreConceptsChipID: floating.conceptLimit += 150
+        case Self.floatArticlesShapesChipID:
+            floating.shapesOpen = floating.shapesOpen == "articles" ? nil : "articles"
+        case Self.floatConceptsShapesChipID:
+            floating.shapesOpen = floating.shapesOpen == "concepts" ? nil : "concepts"
+        default:
+            // A shape: that kind to the centre, in it.
+            for shape in FloatingShape.allCases {
+                if id == Self.floatShapeChipID("articles", shape) {
+                    floating.articleShape = shape
+                    floating.articlesCentre = true
+                } else if id == Self.floatShapeChipID("concepts", shape) {
+                    floating.conceptShape = shape
+                    floating.conceptsCentre = true
+                }
+            }
+        }
+        reload()
+        return true
+    }
+
+    /// Focus on a Floating concept: only it, the articles naming it and the
+    /// concepts they name besides; pinched again, everything back.
+    private func floatingFocus(_ item: EPUBMapItem) {
+        if focusedConceptID == item.id {
+            focusedConceptID = nil
+            focusedConceptArticleIDs = []
+        } else {
+            let articles = floating.conceptArticles[item.id] ?? []
+            let neighbours = floating.conceptArticles.filter { !$0.value.isDisjoint(with: articles) }.keys
+            focusedConceptID = item.id
+            focusedConceptArticleIDs = articles.union(neighbours)
+        }
+        reload()
+    }
+
+    /// Select Connected: the concept's articles and the concepts they share
+    /// chosen with it, so the hand carries them together.
+    private func floatingSelectConnected(_ item: EPUBMapItem) {
+        let articles = floating.conceptArticles[item.id] ?? []
+        let neighbours = Set(floating.conceptArticles.filter { !$0.value.isDisjoint(with: articles) }.keys)
+        for index in items.indices where articles.contains(items[index].id) || neighbours.contains(items[index].id) {
+            items[index].isSelected = true
+        }
+        reload()
+    }
+
     private func hideConcept(_ id: String) {
         hiddenConceptIDs.insert(id)
         if let index = items.firstIndex(where: { $0.id == id }) {
@@ -10644,6 +10911,13 @@ struct EPUBMapView: View {
             if let index = items.firstIndex(where: { $0.id == item.id }) {
                 items[index].position = position
             }
+            // Floating keeps its own places (30 Nov 2026): the room's saved
+            // ones stay as the other hallways left them.
+            if isFloating, let position,
+               item.kind == .article || floating.conceptArticles[item.id] != nil {
+                floating.placed[item.id] = position
+                continue
+            }
             // The Gather's own card carried by hand: it stays still where
             // it is set down, and its star follows it there.
             if let position, relationShown?.gathered == true, relationShown?.from == item.id {
@@ -10799,6 +11073,12 @@ struct EPUBMapView: View {
             // Consistently (9 Nov 2026): judged by the card as it stood
             // before the pair's first tap — which has already chosen or let
             // it go — a closed card opens, an open one folds, chosen either way.
+            // In Floating there is no half-open card (30 Nov 2026, Frode):
+            // two taps open the article fully, which is Focus.
+            if isFloating, item.kind == .article {
+                readCard(item)
+                return
+            }
             if item.kind == .article || item.kind == .cited || item.kind == .citedDeep {
                 // No single tap comes first any more (15 Nov 2026: the
                 // double is asked before the single), so the card as it
@@ -10957,6 +11237,8 @@ struct EPUBMapView: View {
     }
 
     private func handleArmTap(on entity: Entity) -> Bool {
+        // Floating's chits (30 Nov 2026).
+        if let id = armMenu.chipID(for: entity), handleFloatingChip(id) { return true }
         // A relation's panel: a pinch puts it and its line away.
         if relateLines.owns(entity) {
             relateLines.clear()
@@ -11290,6 +11572,10 @@ struct EPUBMapView: View {
             below: AnyView(VisionConceptShelf(docID: docID).environment(model)),
             onClose: { closeReader(docID) })
         model.openDocIDs.insert(docID)
+        // Fully open is Focus (30 Nov 2026, Frode): the rest of the room
+        // goes; what the reading makes — its Expand, its gathered shelves,
+        // lifted words, definitions set aside — stands with it.
+        model.readingDeskDocID = docID
     }
 
     // MARK: Transpoint
@@ -11661,11 +11947,9 @@ struct EPUBMapView: View {
             case .outline:
                 readerModeRaw = "outline"
             }
-            if view.focus {
-                model.readingDeskDocID = docID
-            } else if model.readingDeskDocID == docID {
-                model.readingDeskDocID = nil
-            }
+            // (A reading opens in Focus now, 30 Nov 2026; a link only ever
+            // adds it.)
+            if view.focus { model.readingDeskDocID = docID }
             if view.expand {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(1200))
@@ -13921,6 +14205,9 @@ struct ReaderPadGrabRow: View {
     private func grabBar(_ group: HoverEffectGroup) -> some View {
         Capsule()
             .strokeBorder(.white, lineWidth: 2)
+            // A 1% fill (30 Nov 2026, Frode): something under the eye and
+            // the pinch across the whole bar, not only its outline.
+            .background(Capsule().fill(.white.opacity(0.01)))
             .hoverEffect(in: group) { effect, isActive, _ in
                 effect.animation(.easeOut(duration: 0.15)) {
                     $0.opacity(isActive ? 0.9 : 0.35).scaleEffect(x: 1, y: isActive ? 1.2 : 1)
@@ -14558,7 +14845,9 @@ final class ReaderPanels {
         if let view = padGrabRow(docID, CGFloat(Self.grabWidth) * 1360, closeNow, carryNow) {
             bar.components.set(ViewAttachmentComponent(rootView: view))
         }
-        bar.position = SIMD3<Float>(0, Self.padBarY - Self.padBarHeight / 2 - Self.grabGap, 0.002)
+        // A breath nearer the reader than the bar, so the look and the
+        // pinch find it first.
+        bar.position = SIMD3<Float>(0, Self.padBarY - Self.padBarHeight / 2 - Self.grabGap, 0.004)
         root.addChild(bar)
         // Scale on (Author's resize): a white handle at each of the page's
         // corners — dragged away from the page's middle the reading grows,
@@ -15174,14 +15463,19 @@ final class ReaderPanels {
     static let scaleX: Float = focusX + buttonWidth + rowGap
     /// Author's pad controls (29 Nov 2026), in metres at 1360 points to
     /// the metre: the 56-point bar, 4 mm under the page; the 48-point
-    /// circles; the grab bar 12 mm tall, 2.2 cm under the bar's middle line;
+    /// circles; the grab row clear under the bar (grabGap);
     /// A− A+ 38 points tall.
     static let padBarHeight: Float = 56.0 / 1360
     static let padBarGap: Float = 0.004
     static let padBarY: Float = -0.32
     static let padCircleRadius: Float = 24.0 / 1360
     static let grabHeight: Float = 0.012
-    static let grabGap: Float = 0.022
+    /// The grab row's middle under the bar's: the bar's half, 4 mm clear,
+    /// and the row's own half (its 60-point grip) — so the two never
+    /// overlap (30 Nov 2026, Frode: the bar could not be grabbed reliably;
+    /// at 2.2 cm the row's grip lay under the bar's foot, two targets at
+    /// one depth).
+    static let grabGap: Float = 0.004 + 30.0 / 1360
     static let typeRowHeight: Float = 38.0 / 1360
     /// An open reading's size when the reader has given it none.
     private static let defaultScale: Float = 0.6

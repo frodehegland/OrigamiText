@@ -2546,7 +2546,9 @@ final class VisionModel {
     /// 30 cm; the first wears Fast plates, whatever Shapes says, so the
     /// whole series stays quick in the hand, the second the chosen Shapes.
     enum HallwayStyle: String {
-        case standard, fot26, fot26Cards
+        /// Floating (30 Nov 2026, Frode): every volume's articles and the
+        /// concepts they name, some round the room, some at its centre.
+        case standard, fot26, fot26Cards, floating
     }
     var hallwayStyle = HallwayStyle(rawValue: UserDefaults.standard.string(forKey: "visionHallwayStyle") ?? "") ?? .standard {
         didSet { UserDefaults.standard.set(hallwayStyle.rawValue, forKey: "visionHallwayStyle") }
@@ -5419,7 +5421,10 @@ struct VisionVolumeToolbar: View {
                 // nearer and closer together, Fast plates or the chosen Shapes.
                 ForEach([(VisionModel.HallwayStyle.standard, "All"),
                          (.fot26, "All, FOT '26"),
-                         (.fot26Cards, "All, FOT '26 Cards")], id: \.0) { style, title in
+                         (.fot26Cards, "All, FOT '26 Cards"),
+                         // Floating (30 Nov 2026, Frode): experimental — the
+                         // articles and concepts round and in the room.
+                         (.floating, "All, Floating")], id: \.0) { style, title in
                     Button {
                         if let seriesID { model.openSeries(seriesID, style: style) }
                     } label: {

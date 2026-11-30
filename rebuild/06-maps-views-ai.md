@@ -1136,6 +1136,44 @@ The reader pulls 3D figures off the page: drag 40 pt (`pullThreshold`), or doubl
   - **An author home on their paper:** an `isPersonConcept` card let go over one of that person's own papers (`ownPaper(under:)`) goes back in. The test is against the paper's face, forward by `openLift` when it is open: within 10 cm in depth and inside its shown size. A card pulled from a frame goes back into it (`frameID(pulling:)` then `putBack`); one standing in a frame returns to its slot; a keyword pulled off a card is removed; a bar Authors card returns to its row. Each logs `AuthorHome:`.
   - **A person stays a person:** `isPersonConcept` also counts `RoomFrames.isPersonMember`, meaning a card standing in an Authors or People frame or pulled out of one (`kind(ofMember:)`, `kind(ofPulled:)`). So a card lifted out of either frame keeps the person's card, with its face, lines and gathering, even when nothing else marks the name as a person. `frameKind` gives such a card back the kind of the frame it came from, so it goes home to that frame.
   - **Not ported:** Knowledge Space's world anchors and main wall, so frames are kept in the room's own coordinates, as the cards are. Also left out: saved rooms, timelines, and the Mac's floor plan of frames. (Superseded by the physical rooms below.)
+- **Floating** (experimental; 30 November 2026, Frode). It is the series' Volumes menu item **All, Floating**: `HallwayStyle.floating`. The maths is in `Origami Text Vision/FloatingLayout.swift`; the room side is `applyFloating` and its helpers in `EPUBMapView.swift`.
+  - **Items:** every volume's articles, plus the concepts they name.
+    - Concepts are drawn from `concepts(mentionedIn:)`, keep the most-named `conceptLimit` (default 150; **More Concepts** adds 150) and leave out `hiddenConceptIDs`.
+    - Each concept becomes a `keyword:` concept item ("n articles"), so Gather and Hide work on it as on any label.
+  - **Graphs:**
+    - A concept connects to the articles naming it.
+    - Two articles connect when they share two concepts, or (weighted 3) when one cites the other.
+    - Two concepts connect when the same articles name both.
+    - Each node keeps only its four strongest links (`FloatingLayout.strongest`).
+  - **Placement:**
+    - Each kind is either **Around** or **In Centre** (default: articles around, concepts in the centre).
+    - **Around** is a cylinder round the reader's spot (`FloatingLayout.cylinder`), starting straight ahead:
+      - articles: radius 2.8 m, from 1.6 m down in rows 0.3 m apart, pitch 0.36 m, ordered by volume then year;
+      - concepts: radius 2.6 m, from 2.25 m (1.9 m when the articles are in the centre), pitch 0.28 m, most-named first.
+    - **In Centre** is the kind's shape fitted to a plane before the reader:
+      - articles: 2.6 × 1.3 m, middle at 1.35 m;
+      - concepts: 2.0 × 1.1 m, middle at 1.45 m;
+      - 1.8 m away; when both kinds are in the centre, articles stand at 2.1 m and concepts at 1.5 m.
+  - **The shapes** are Author's Animate shapes over this graph (`FloatingShape`):
+    - **Your Map:** a golden-angle sunflower.
+    - **Clusters:** a force layout.
+    - **Magnetic Center:** rings by degree.
+    - **Islands:** components, each a small magnetic layout, on a grid, with lone nodes in a band below.
+    - **Spine:** columns of 14 in order.
+    - **Orbits:** hubs (top eighth by degree, at least 2, at most 12) with their satellites ringed round them, and free nodes below.
+    - **Timeline:** a column per year, or per count.
+    - **Neighborhoods:** a block per volume or concept kind.
+  - **When it is re-laid:** the arrangement is computed again only when its key changes (members, sides, shapes). Hand moves go to `FloatingState.placed` (through `keepPlacements`), never into the room's saved places.
+  - **Chits:** worn only in Floating, alongside the toolbar chit (`updateFloatingChips`, `handleFloatingChip`).
+    - **Left arm:** Articles: Around / In Centre, and Article Shapes, which unfolds the eight.
+    - **Right arm:** Concepts: Around / In Centre, More Concepts, and Concept Shapes.
+    - Choosing a shape brings that kind into the centre in it.
+  - **A chosen concept** wears `ReadingSphereMenu` (the silver sphere), unfolding:
+    - **Gather / Send Back:** `setKeywordMode(.gather)`.
+    - **Hide This**.
+    - **Focus / Show All:** `floatingFocus`; the concept, its articles, and the concepts sharing them.
+    - **Select Connected:** those articles and concepts chosen, so they move together.
+  - **Opening:** two taps on an article open it fully (`readCard`), which is Focus. There is no half-open card in Floating.
 - **Physical rooms: finding the room again** (`PhysicalRooms` in `RoomFrames.swift`; anchors per frame 19 November, recognition reworked 30 November 2026). Each frame has its own `WorldAnchor` in each room it has stood in. `origami-physical-rooms.json` (Application Support) keeps the rooms, frame → room → `Placement(anchor, width, height)`, and per room:
   - `relative`: anchor id → its matrix relative to the room's **origin**, an upright frame fixed in the room;
   - `walls`: `[WallPrint]` in the origin's frame;
