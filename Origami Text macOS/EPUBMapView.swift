@@ -724,9 +724,10 @@ struct EPUBMapView: View {
         // said where it stands; until then, away as before. They are the
         // toolbar's: hidden from the arm, it takes them with it (30 Nov
         // 2026, Frode: a set-aside paper was left standing in its place).
-        let asides: [EPUBRecord] = documentsShown && model.toolbarAnchor != nil && !model.toolbarHidden
-            ? shown.filter { model.setAsideIDs.contains($0.id) && zone($0) == .articles }
-            : []
+        // No longer drawn at all (1 Dec 2026, Frode: "it should not appear
+        // and nothing should be in this style"): a set-aside paper is away
+        // from the room, back from the toolbar's Objects ▸ Set Aside.
+        let asides: [EPUBRecord] = []
         // The papers a card's length is measured against: the wall's own,
         // open readings INCLUDED. Measured over the standing cards alone,
         // opening the shortest or longest paper rescaled every other
@@ -2324,6 +2325,10 @@ struct EPUBMapView: View {
     /// Floating as hyperbolic space (30 Nov 2026): the toolbar's toggle.
     private var isHyperbolic: Bool { isFloating && model.hyperbolicRoom }
 
+    /// Floating as Traversal (1 Dec 2026, Frode): the toolbar's toggle
+    /// after Hyperbolic — the concept wall, then one concept at a time.
+    private var isTraversal: Bool { isFloating && model.traversalRoom }
+
     /// Whether the toolbar was hidden before the first reading opened.
     @State private var toolbarBeforeReading: Bool?
 
@@ -2376,6 +2381,7 @@ struct EPUBMapView: View {
         floating.cynapse = false
         floating.hyperbolicBase = [:]
         floating.hyperbolicKey = ""
+        endTraversal()
         for index in items.indices {
             if items[index].look == .cynapse {
                 items[index].look = items[index].kind == .article ? model.roomCardLook : .cards
@@ -2401,7 +2407,7 @@ struct EPUBMapView: View {
     /// Floating drawn as Cynapse dots: by its chit, and always hyperbolic.
     /// The dots' look belongs to Hyperbolic alone since the Cynapse chit
     /// went (1 Dec 2026): Floating outside it wears the room's own look.
-    private var floatingDots: Bool { isHyperbolic }
+    private var floatingDots: Bool { isHyperbolic || isTraversal }
 
     /// Floating's chits (30 Nov 2026, Frode): the articles' on the left
     /// arm, the concepts' on the right; each kind round the room or in its
@@ -2412,6 +2418,9 @@ struct EPUBMapView: View {
     static let floatConceptsShapesChipID = "float.concepts.shapes"
     static let floatMoreConceptsChipID = "float.concepts.more"
     static let floatLeaveHyperbolicChipID = "float.hyperbolic.leave"
+    /// Traversal's way out, and back to the wall of every concept.
+    static let floatLeaveTraversalChipID = "float.traversal.leave"
+    static let floatConceptWallChipID = "float.traversal.wall"
     /// Lines or Part Focus (30 Nov 2026, Frode): how what is chosen shows
     /// what it is joined to — threads, or the rest faded.
     static let floatPartFocusChipID = "float.partfocus"
@@ -2420,6 +2429,8 @@ struct EPUBMapView: View {
     }
     static var floatingChips: [ArmMenu.Chip] {
         [ArmMenu.Chip(id: floatLeaveHyperbolicChipID, title: "Leave Hyperbolic", side: .left),
+         ArmMenu.Chip(id: floatLeaveTraversalChipID, title: "Exit Traversal", side: .left),
+         ArmMenu.Chip(id: floatConceptWallChipID, title: "Concept Wall", side: .left),
          ArmMenu.Chip(id: floatArticlesPlaceChipID, title: "Articles: Around", side: .left),
          ArmMenu.Chip(id: floatArticlesShapesChipID, title: "Article Shapes", side: .left)]
         + FloatingShape.allCases.map {
@@ -3103,12 +3114,15 @@ struct EPUBMapView: View {
             // A piece corrected, or a zone shown or put away: the room
             // stands its cards again.
             .onChange(of: model.volumeStamp) { reload() }
-            .onChange(of: model.hyperbolicRoom) {
+            // Hyperbolic and Traversal (1 Dec 2026) answered together: one
+            // gives way to the other without the room coming back between.
+            .onChange(of: [model.hyperbolicRoom, model.traversalRoom]) { old, new in
                 // Loading (30 Nov 2026, Frode): the bar's Hyperbolic icon
                 // turns while the room is laid — the bar standing meanwhile,
                 // and stepping aside only once Hyperbolic stands.
-                let on = model.hyperbolicRoom
-                model.hyperbolicLoading = true
+                let on = model.hyperbolicRoom || model.traversalRoom
+                if old[0] != new[0] { model.hyperbolicLoading = true }
+                if old[1] != new[1] { model.traversalLoading = true }
                 hyperbolicClearsRoom(on)
                 Task { @MainActor in
                     // A frame for the icon to start turning, then the lay-out.
@@ -3116,15 +3130,30 @@ struct EPUBMapView: View {
                     floating.hyperbolicCentre = .zero
                     floating.ball = nil
                     floating.gatheredPlaces = [:]
+                    // Each lays the ball its own way: laid afresh.
+                    floating.hyperbolicBase = [:]
+                    floating.hyperbolicKey = ""
+                    if !model.traversalRoom { endTraversal() }
                     if !on { leaveHyperbolicLook() }
                     NodeGlide.open()
                     reload()
                     // Resumed only once the main thread is free: the room laid.
                     try? await Task.sleep(for: .milliseconds(500))
                     model.hyperbolicLoading = false
-                    if on, model.hyperbolicRoom { hyperbolicHidesToolbar() }
+                    model.traversalLoading = false
+                    if on, model.hyperbolicRoom || model.traversalRoom { hyperbolicHidesToolbar() }
                 }
             }
+            // A picture pinched twice on a reading: its card beside the page.
+            .onChange(of: model.pictureCardRequest) {
+                guard let target = model.pictureCardRequest else { return }
+                model.pictureCardRequest = nil
+                readerPanels.standPicture(docID: target.docID, assetID: target.assetID)
+            }
+            // Traverse asked while Traversal already stands.
+            .onChange(of: model.traversalRequest) { takeTraversalRequest() }
+            // …or once Traversal has finished standing (another series).
+            .onChange(of: model.traversalLoading) { takeTraversalRequest() }
             .onChange(of: model.shownZones) { reload() }
             .onChange(of: armMenuInverted) {
                 armMenu.setInverted(armMenuInverted)
@@ -3547,6 +3576,11 @@ struct EPUBMapView: View {
                                 Button("Hide This") { hideConcept(item.id) }
                                 Button(focusing ? "Show All" : "Focus") { floatingFocus(item) }
                                 Button("Select Connected") { floatingSelectConnected(item) }
+                                // Traverse (1 Dec 2026, Frode): this concept
+                                // alone at Traversal's centre.
+                                if !isTraversal {
+                                    Button("Traverse") { model.traverse(item.title, fromDocID: nil) }
+                                }
                             }
                             .scaleEffect(0.5, anchor: .top))
                     }
@@ -3559,6 +3593,11 @@ struct EPUBMapView: View {
                             if let home {
                                 Button("Put Back") { RoomFrames.shared.bringBack(item.id, to: home) }
                                     .help("Put this concept back in its place in the frame it came from")
+                            }
+                            // Traverse (1 Dec 2026, Frode): from any room.
+                            if model.traversalSeriesID(forDocID: nil) != nil {
+                                Button("Traverse") { model.traverse(item.title, fromDocID: nil) }
+                                    .help("Traversal, with this concept alone at its centre")
                             }
                         }
                         .buttonStyle(.bordered)
@@ -4297,17 +4336,23 @@ struct EPUBMapView: View {
             }
             // Expand's cards (30 Nov 2026): the pictures above, the
             // endnotes and references below.
-            readerPanels.expandCards = { [model] docID in
-                let pictures = model.expandPictures(of: docID).map { asset in
-                    let width = min(max(ExpandPictureCard.height * model.pictureAspect(asset), 120), 520) + 20
-                    return ReaderPanels.ExpandCard(id: "picture:" + asset.id,
-                                                   size: CGSize(width: width, height: ExpandPictureCard.height + 88)) { actions in
-                        AnyView(ExpandPictureCard(docID: docID, asset: asset, onDrag: actions.drag,
-                                                  onScale: actions.scale, onSnap: actions.snap,
-                                                  onResize: actions.resize,
-                                                  onClose: actions.close).environment(model))
-                    }
+            // A picture's card: Pictures' and a double pinch's alike.
+            let pictureCard = { [model] (docID: String, asset: LiquidDoc.Asset) -> ReaderPanels.ExpandCard in
+                let width = min(max(ExpandPictureCard.height * model.pictureAspect(asset), 120), 520) + 20
+                return ReaderPanels.ExpandCard(id: "picture:" + asset.id,
+                                               size: CGSize(width: width, height: ExpandPictureCard.height + 88)) { actions in
+                    AnyView(ExpandPictureCard(docID: docID, asset: asset, onDrag: actions.drag,
+                                              onScale: actions.scale, onSnap: actions.snap,
+                                              onResize: actions.resize,
+                                              onClose: actions.close).environment(model))
                 }
+            }
+            readerPanels.pictureCard = { [model] docID, assetID in
+                guard let asset = model.document(docID)?.assets.first(where: { $0.id == assetID }) else { return nil }
+                return pictureCard(docID, asset)
+            }
+            readerPanels.expandCards = { [model] docID in
+                let pictures = model.expandPictures(of: docID).map { pictureCard(docID, $0) }
                 let texts = (model.expandNotes(of: docID) + model.expandReferences(of: docID)).map { item in
                     ReaderPanels.ExpandCard(id: item.id, size: ExpandTextCard.size) { actions in
                         AnyView(ExpandTextCard(item: item, onDrag: actions.drag))
@@ -5195,7 +5240,9 @@ struct EPUBMapView: View {
     /// its picked dot.
     @ViewBuilder private func cynapseDot(for item: EPUBMapItem) -> some View {
         let s = Self.crisp
-        let colour = item.kind == .article ? Self.cynapseArticle : Self.cynapseConcept
+        // Traversal's suggestions in the AI's violet (1 Dec 2026).
+        let colour = item.id.hasPrefix("traversal.suggest") ? Self.cynapseSuggestion
+            : item.kind == .article ? Self.cynapseArticle : Self.cynapseConcept
         let row = 11 * s
         // Far from the reader in Hyperbolic, the dot alone (30 Nov 2026).
         let named = !item.hidesTitle || item.isSelected
@@ -5233,20 +5280,82 @@ struct EPUBMapView: View {
     /// circles — the colour, a white core — as flat unlit discs, at the
     /// face's own scale (`perPoint` metres to a face point). One mesh for
     /// every dot, each disc scaled to its diameter.
-    private func cynapsePlates(for item: EPUBMapItem, perPoint: Float) -> Entity {
+    private func cynapsePlates(for item: EPUBMapItem, perPoint: Float, named: Bool = false) -> Entity {
         let s = Float(Self.crisp)
+        // An article in Hyperbolic: its title, not a dot (1 Dec 2026, Frode).
+        if isHyperbolic, item.kind == .article { return titlePlate(for: item, perPoint: perPoint) }
         let dot = Entity()
         guard let disc = Self.cynapseDisc else { return dot }
-        let ring = ModelEntity(mesh: disc, materials: [item.kind == .article
-                                                       ? Self.cynapseArticleDisc : Self.cynapseConceptDisc])
-        ring.scale = SIMD3<Float>(repeating: 9 * s * perPoint)
+        let colour = item.id.hasPrefix("traversal.suggest") ? Self.cynapseSuggestionDisc
+            : item.kind == .article ? Self.cynapseArticleDisc : Self.cynapseConceptDisc
+        // Chosen: the colour wider, as far out as `cynapseDot`'s ring (no
+        // dark gap: a dark disc reads as a black patch on the headset).
+        let ring = ModelEntity(mesh: disc, materials: [colour])
+        ring.scale = SIMD3<Float>(repeating: (item.isSelected ? 11 : 9) * s * perPoint)
         let core = ModelEntity(mesh: disc, materials: [Self.cynapseCoreDisc])
         core.scale = SIMD3<Float>(repeating: 4 * s * perPoint)
         core.position = SIMD3<Float>(0, 0, 0.0005)
         dot.addChild(ring)
         dot.addChild(core)
+        // Its name beneath, as `cynapseDot` sets it: small monospace, two
+        // lines at most, brighter and whole while chosen.
+        if named {
+            let width = 64 * s * perPoint
+            let height = 11 * s * perPoint
+            let text = item.isSelected ? item.title : shortTitle(item.title)
+            let mesh = MeshResource.generateText(
+                text, extrusionDepth: 0,
+                font: .monospacedSystemFont(ofSize: CGFloat(4.2 * s * perPoint), weight: .regular),
+                containerFrame: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)),
+                alignment: .center, lineBreakMode: .byTruncatingTail)
+            let name = ModelEntity(mesh: mesh, materials: [item.isSelected ? Self.cynapseNameChosen
+                                                                           : Self.cynapseName])
+            let bounds = mesh.bounds
+            // Centred under the dot, its top where the face's name row
+            // begins (half the dot's frame and the stack's spacing).
+            name.position = SIMD3<Float>(-bounds.center.x, -14 * s * perPoint - bounds.max.y, 0.0005)
+            dot.addChild(name)
+        }
         return dot
     }
+
+    /// Hyperbolic's article (1 Dec 2026, Frode): its title in light grey
+    /// on a mid-dark grey plate, bordered in the title's own colour —
+    /// chosen, the whole title, white, bordered white. Drawn by RealityKit,
+    /// centred where the dot stood so the threads still meet it.
+    private func titlePlate(for item: EPUBMapItem, perPoint: Float) -> Entity {
+        let s = Float(Self.crisp)
+        let plate = Entity()
+        let chosen = item.isSelected
+        let text = chosen ? item.title : shortTitle(item.title)
+        let width = 80 * s * perPoint
+        let mesh = MeshResource.generateText(
+            text, extrusionDepth: 0,
+            font: .systemFont(ofSize: CGFloat(4.6 * s * perPoint), weight: .medium),
+            containerFrame: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(13 * s * perPoint)),
+            alignment: .center, lineBreakMode: .byTruncatingTail)
+        let bounds = mesh.bounds
+        let title = ModelEntity(mesh: mesh, materials: [chosen ? Self.titlePlateTextChosen : Self.titlePlateText])
+        title.position = SIMD3<Float>(-bounds.center.x, -bounds.center.y, 0.001)
+        let pad = 2.6 * s * perPoint
+        let inner = SIMD2<Float>(bounds.extents.x + 2 * pad, bounds.extents.y + 2 * pad)
+        let line = 0.5 * s * perPoint
+        let corner = 2 * s * perPoint
+        let border = ModelEntity(
+            mesh: .generatePlane(width: inner.x + 2 * line, height: inner.y + 2 * line, cornerRadius: corner + line),
+            materials: [chosen ? Self.titlePlateTextChosen : Self.titlePlateText])
+        let ground = ModelEntity(mesh: .generatePlane(width: inner.x, height: inner.y, cornerRadius: corner),
+                                 materials: [Self.titlePlateGround])
+        ground.position = SIMD3<Float>(0, 0, 0.0005)
+        plate.addChild(border)
+        plate.addChild(ground)
+        plate.addChild(title)
+        return plate
+    }
+
+    @MainActor static let titlePlateGround = UnlitMaterial(color: UIColor(white: 0.3, alpha: 1))
+    @MainActor static let titlePlateText = UnlitMaterial(color: UIColor(white: 0.85, alpha: 1))
+    @MainActor static let titlePlateTextChosen = UnlitMaterial(color: .white)
 
     /// A circle a metre across, shared by every plated dot.
     @MainActor static let cynapseDisc = try? MeshResource.generatePlane(width: 1, height: 1, cornerRadius: 0.5)
@@ -5254,10 +5363,15 @@ struct EPUBMapView: View {
     @MainActor static let cynapseArticleDisc = UnlitMaterial(color: UIColor(red: 1.0, green: 0.775, blue: 0.4375, alpha: 1))
     @MainActor static let cynapseConceptDisc = UnlitMaterial(color: UIColor(red: 0.52, green: 0.64, blue: 1.0, alpha: 1))
     @MainActor static let cynapseCoreDisc = UnlitMaterial(color: .white)
+    @MainActor static let cynapseSuggestionDisc = UnlitMaterial(color: UIColor(red: 0.79, green: 0.59, blue: 1.0, alpha: 1))
+    /// The name's two greys.
+    @MainActor static let cynapseName = UnlitMaterial(color: UIColor(white: 0.72, alpha: 1))
+    @MainActor static let cynapseNameChosen = UnlitMaterial(color: UIColor(white: 0.97, alpha: 1))
 
     /// Cynapse's two colours: its answers' amber and its questions' blue.
     static let cynapseArticle = Color(red: 1.0, green: 0.7, blue: 0.25)
     static let cynapseConcept = Color(red: 0.36, green: 0.52, blue: 1.0)
+    static let cynapseSuggestion = Color(red: 0.72, green: 0.45, blue: 1.0)
 
     /// The authors beneath a sphere or a coloured title, in light grey:
     /// the first (and "…" for more) while closed, every one when chosen.
@@ -5737,9 +5851,16 @@ struct EPUBMapView: View {
             // ball's hundreds of dots are, and each had been a live SwiftUI
             // face. A dot coming near enough for its name is rebuilt
             // (hidesTitle is visual) with the live face.
-            let frontFace = item.hidesTitle && !item.isSelected
-                ? cynapsePlates(for: item, perPoint: extents.x * grown / max(Float(facePoints.width), 1))
-                : face(back: false)
+            // Named ones too, in Hyperbolic and Traversal (1 Dec 2026, Frode:
+            // a pinch very slow, the fist fine): their names as RealityKit
+            // text, so a recentring that names dozens of dots — the rings
+            // round the chosen one, those coming within reach — builds no
+            // SwiftUI face at all.
+            let perPoint = extents.x * grown / max(Float(facePoints.width), 1)
+            let named = !item.hidesTitle || item.isSelected
+            let frontFace = floatingDots
+                ? cynapsePlates(for: item, perPoint: perPoint, named: named)
+                : named ? face(back: false) : cynapsePlates(for: item, perPoint: perPoint)
             frontFace.components.set(BillboardComponent())
             body.addChild(frontFace)
         }
@@ -5853,7 +5974,10 @@ struct EPUBMapView: View {
         // is tall, its ends domed, clear and a little milky, the room's
         // light on its curves, a breath of its kind's colour — the words on
         // its face.
-        if Self.isConceptPill(item), item.isSelected, !isPersonConcept(item) {
+        // Not round Traversal's dots (1 Dec 2026, Frode): the dot and its
+        // name alone, chosen or not.
+        if Self.isConceptPill(item), item.isSelected, !isPersonConcept(item),
+           !floatingDots {
             body.addChild(Self.conceptGlass(width: extents.x * grown, height: extents.y * grown,
                                             tint: model.conceptKindColour(item.title)))
         }
@@ -10941,11 +11065,33 @@ struct EPUBMapView: View {
                 if terms[id] == nil { terms[id] = term }
             }
         }
-        let chosen = conceptArticles.keys
-            .filter { !isHiddenNow($0) }
-            .sorted { (conceptArticles[$0]?.count ?? 0, $1) > (conceptArticles[$1]?.count ?? 0, $0) }
-            .prefix(floating.conceptLimit)
-        floating.conceptArticles = conceptArticles.filter { chosen.contains($0.key) }
+        // Traversal (1 Dec 2026, Frode): every defined concept, whether or
+        // not an article names it — alphabetically, no limit.
+        if isTraversal {
+            for term in model.roomTerms {
+                let id = Self.keywordItemPrefix + term.term.lowercased()
+                if terms[id] == nil { terms[id] = term }
+            }
+            // Traversed from outside the room's concepts: it stands too,
+            // joined to the articles carrying its words.
+            if let extra = floating.traversalExtra {
+                let id = Self.keywordItemPrefix + extra.name.lowercased()
+                if terms[id] == nil {
+                    terms[id] = VisionModel.LibraryTerm(id: "traverse:" + extra.name, term: extra.name, definition: "")
+                }
+                let standing = Set(articles.map(\.id))
+                conceptArticles[id, default: []].formUnion(extra.articles.intersection(standing))
+            }
+        }
+        let chosen: [String] = isTraversal
+            ? terms.keys.filter { !isHiddenNow($0) }.sorted {
+                (terms[$0]?.term ?? $0).localizedCaseInsensitiveCompare(terms[$1]?.term ?? $1) == .orderedAscending }
+            : Array(conceptArticles.keys
+                .filter { !isHiddenNow($0) }
+                .sorted { (conceptArticles[$0]?.count ?? 0, $1) > (conceptArticles[$1]?.count ?? 0, $0) }
+                .prefix(floating.conceptLimit))
+        let chosenSet = Set(chosen)
+        floating.conceptArticles = conceptArticles.filter { chosenSet.contains($0.key) }
         let standing = Set(items.map(\.id))
         for id in chosen where !standing.contains(id) {
             guard let term = terms[id] else { continue }
@@ -10959,6 +11105,10 @@ struct EPUBMapView: View {
 
         if isHyperbolic {
             applyHyperbolic(articles: articles, concepts: Array(chosen))
+            return
+        }
+        if isTraversal {
+            applyTraversal(concepts: chosen)
             return
         }
         floating.ball = nil
@@ -11013,6 +11163,12 @@ struct EPUBMapView: View {
             }
             NodeGlide.open()
         }
+        raiseBall()
+        placeHyperbolic()
+    }
+
+    /// The ball stood before the reader, once — where it stays.
+    private func raiseBall() {
         if floating.ball == nil {
             let head = faceTurner.headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
             var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
@@ -11030,14 +11186,351 @@ struct EPUBMapView: View {
                 - SIMD3<Float>(0, HyperbolicSpace.ballDrop, 0)
             floating.ball = (centre, right, forward)
         }
-        placeHyperbolic()
+    }
+
+    // MARK: - Traversal (1 Dec 2026, Frode)
+
+    /// Within this of the reader's head a Traversal dot shows its name —
+    /// further than Hyperbolic's, so the next step can be read.
+    static let traversalTitleReach: Float = 1.6
+    /// The wall's pitch: a named dot's width and a row's height, and the
+    /// arc it stands on round the reader (metres).
+    static let traversalWallPitch = SIMD2<Float>(0.11, 0.075)
+    static let traversalWallRadius: Float = 1.8
+    /// A suggestion's id: the prefix and its name; the one standing for the
+    /// model at work, or for why there are none.
+    static let traversalSuggestPrefix = "traversal.suggest:"
+    static let traversalSuggestStatusID = "traversal.suggest.status"
+
+    /// Traversal's room: with no concept chosen, every defined concept on
+    /// a wall before the reader, alphabetically, nothing else standing.
+    /// One chosen, the rest go: it stands alone at the centre of the ball,
+    /// the documents using it round it and, beyond each, the concepts
+    /// those documents name — the tree laid in hyperbolic space as
+    /// Hyperbolic lays the series (`HyperbolicSpace`).
+    private func applyTraversal(concepts: [String]) {
+        if let centre = floating.traversalCentre, !concepts.contains(centre) {
+            floating.traversalCentre = nil
+        }
+        let shown: Set<String>
+        if let centre = floating.traversalCentre {
+            let documents = floating.conceptArticles[centre] ?? []
+            // Each concept sharing a document with the centre, and which.
+            var connected: [String: Set<String>] = [:]
+            for (concept, articles) in floating.conceptArticles where concept != centre {
+                let shared = articles.intersection(documents)
+                if !shared.isEmpty { connected[concept] = shared }
+            }
+            let order = connected.keys.sorted {
+                (connected[$0]?.count ?? 0, $1) > (connected[$1]?.count ?? 0, $0)
+            }
+            let key = centre + "|" + documents.sorted().joined(separator: ",") + "|" + order.joined(separator: ",")
+            if key != floating.hyperbolicKey {
+                floating.hyperbolicKey = key
+                let titles = Dictionary(items.lazy.filter { documents.contains($0.id) }.map { ($0.id, $0.title) },
+                                        uniquingKeysWith: { first, _ in first })
+                let homes = HyperbolicSpace.conceptsUnder(connected, order: order)
+                let root = HyperbolicSpace.Node(centre)
+                root.children = documents
+                    .sorted { (titles[$0] ?? $0).localizedCaseInsensitiveCompare(titles[$1] ?? $1) == .orderedAscending }
+                    .map { article in
+                        let node = HyperbolicSpace.Node(article)
+                        node.children = (homes[article] ?? []).map { HyperbolicSpace.Node($0) }
+                        return node
+                    }
+                floating.hyperbolicBase = HyperbolicSpace.layout(root)
+                floating.hyperbolicCentre = .zero
+                NodeGlide.open()
+            }
+            shown = Set(floating.hyperbolicBase.keys)
+        } else {
+            floating.hyperbolicBase = [:]
+            floating.hyperbolicKey = ""
+            let key = concepts.joined(separator: ",")
+            if key != floating.traversalWallKey || floating.traversalWall.isEmpty {
+                floating.traversalWallKey = key
+                floating.traversalWall = traversalWallPlaces(concepts)
+                NodeGlide.open()
+            }
+            shown = Set(concepts)
+        }
+        // Whatever does not stand leaves the room: on the wall every
+        // document, in the ball all but the centre's own.
+        items.removeAll { item in
+            guard item.kind != .concept || item.id.hasPrefix(Self.keywordItemPrefix) else { return false }
+            return !shown.contains(item.id)
+        }
+        for index in items.indices where shown.contains(items[index].id) {
+            items[index].look = .cynapse
+            if items[index].kind == .concept {
+                // Only the centre stands chosen: its name whole, its threads
+                // out to the documents using it.
+                items[index].isSelected = items[index].id == floating.traversalCentre
+            }
+            if floating.traversalCentre == nil, let place = floating.traversalWall[items[index].id] {
+                items[index].position = place
+                items[index].sizeScale = 1
+                items[index].hidesTitle = false
+            }
+        }
+        if floating.traversalCentre != nil {
+            raiseBall()
+            placeHyperbolic()
+        }
+        appendSuggestions()
+    }
+
+    /// The wall of every concept: rows on an arc before the reader, read
+    /// left to right and down, about twice as wide as it is tall and never
+    /// wider than 150° of the arc.
+    private func traversalWallPlaces(_ ids: [String]) -> [String: SIMD3<Float>] {
+        guard !ids.isEmpty else { return [:] }
+        let head = faceTurner.headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
+        var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        let pitch = Self.traversalWallPitch
+        let radius = Self.traversalWallRadius
+        let count = ids.count
+        let maxColumns = max(1, Int(radius * 2.6 / pitch.x))
+        let rowsWanted = max(1, Int((Float(count) * pitch.x / (2 * pitch.y)).squareRoot().rounded(.up)))
+        let columns = min(maxColumns, max(1, (count + rowsWanted - 1) / rowsWanted))
+        let rows = (count + columns - 1) / columns
+        let start = atan2(forward.z, forward.x)
+        let step = pitch.x / radius
+        let middle = Float(columns - 1) / 2
+        let top = head.position.y - 0.1 + Float(rows - 1) * pitch.y / 2
+        var out: [String: SIMD3<Float>] = [:]
+        for (n, id) in ids.enumerated() {
+            let a = start + (Float(n % columns) - middle) * step
+            out[id] = SIMD3<Float>(head.position.x + radius * cos(a),
+                                   top - Float(n / columns) * pitch.y,
+                                   head.position.z + radius * sin(a))
+        }
+        return out
+    }
+
+    /// A concept to the centre, or (nil) back to the wall — each standing
+    /// afresh before the reader as it is now.
+    private func traversalCentre(_ id: String?) {
+        if floating.traversalCentre == nil || id == nil { floating.ball = nil }
+        // The wall is the defined concepts': a name brought from outside
+        // goes with the walk back to it.
+        if id == nil { floating.traversalWall = [:]; floating.traversalExtra = nil }
+        floating.traversalCentre = id
+        clearSuggestions()
+        NodeGlide.open()
+        reload()
+        updateStandingChips()
+    }
+
+    /// Traverse asked from elsewhere — a reading's selection sphere, a
+    /// concept's sphere (1 Dec 2026, Frode): the readings fold, and the
+    /// name stands alone at the centre, everything else hidden. A name the
+    /// room's concepts lack stands as one of them, joined to the articles
+    /// whose words carry it. Answered only once Traversal stands.
+    private func takeTraversalRequest() {
+        guard isTraversal, !model.traversalLoading, let name = model.traversalRequest else { return }
+        model.traversalRequest = nil
+        for docID in model.openDocIDs { closeReader(docID) }
+        let key = ConceptTerm.normalise(name)
+        if let known = model.roomTerms.first(where: { ConceptTerm.normalise($0.term) == key }) {
+            floating.traversalExtra = nil
+            floating.ball = nil
+            floating.traversalCentre = Self.keywordItemPrefix + known.term.lowercased()
+        } else {
+            let needle = name.lowercased()
+            var carrying = Set<String>()
+            // Every article of the series — the wall has sent their cards
+            // away — and any standing besides.
+            let ids = Set(model.roomPieceIndex().keys)
+                .union(items.lazy.filter { $0.kind == .article && !$0.isGhost }.map(\.id))
+            for id in ids {
+                if (model.record(forDocID: id)?.title ?? "").lowercased().contains(needle) {
+                    carrying.insert(id)
+                    continue
+                }
+                if let doc = model.document(id),
+                   (doc.body ?? []).contains(where: { $0.text.lowercased().contains(needle) }) {
+                    carrying.insert(id)
+                }
+            }
+            floating.traversalExtra = (name, carrying)
+            floating.ball = nil
+            floating.traversalCentre = Self.keywordItemPrefix + needle
+        }
+        clearSuggestions()
+        NodeGlide.open()
+        reload()
+        updateStandingChips()
+    }
+
+    /// Traversal left: the wall, the centre and any suggestions gone.
+    private func endTraversal() {
+        floating.traversalExtra = nil
+        floating.traversalCentre = nil
+        floating.traversalWall = [:]
+        floating.traversalWallKey = ""
+        clearSuggestions()
+    }
+
+    /// A pinch in Traversal, answered here when it is Traversal's: a
+    /// concept to the centre (the centre itself back to the wall); a
+    /// suggestion into the concept editor, to be defined.
+    private func traversalPinch(_ item: EPUBMapItem) -> Bool {
+        if item.id == Self.traversalSuggestStatusID { return true }
+        if item.id.hasPrefix(Self.traversalSuggestPrefix) {
+            // Author's Pin, here: the suggestion kept by defining it.
+            model.conceptDraft = (item.title, "")
+            openWindow(id: "new-concept")
+            return true
+        }
+        guard item.kind == .concept, item.id.hasPrefix(Self.keywordItemPrefix) else { return false }
+        traversalCentre(floating.traversalCentre == item.id ? nil : item.id)
+        return true
+    }
+
+    private func clearSuggestions() {
+        floating.suggestionsWork?.cancel()
+        floating.suggestionsWork = nil
+        floating.suggestionsFor = nil
+        floating.suggestions = []
+        floating.suggestionsNote = nil
+    }
+
+    /// Two pinches on a concept (1 Dec 2026, Frode): Author's Suggest
+    /// Related — four to six new concepts worth defining, from the reader's
+    /// model, round the concept in the AI's violet; two pinches again put
+    /// them away. Told what the concept is linked to (the concepts sharing
+    /// its documents) and where it is used, so it fills gaps rather than
+    /// suggesting what the room already holds.
+    private func suggestRelated(_ item: EPUBMapItem) {
+        if floating.suggestionsFor == item.id {
+            clearSuggestions()
+            reload()
+            return
+        }
+        clearSuggestions()
+        floating.suggestionsFor = item.id
+        guard OrigamiLLM.shared.canRespond else {
+            floating.suggestionsNote = "No model to suggest with"
+            reload()
+            return
+        }
+        let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = ConceptTerm.normalise(name)
+        let term = model.roomTerms.first { ConceptTerm.normalise($0.term) == key }
+        let termOf = Dictionary(model.roomTerms.map { (Self.keywordItemPrefix + $0.term.lowercased(), $0.term) },
+                                uniquingKeysWith: { first, _ in first })
+        let documents = floating.conceptArticles[item.id] ?? []
+        let linked = floating.conceptArticles
+            .filter { $0.key != item.id }
+            .map { (id: $0.key, shared: $0.value.intersection(documents).count) }
+            .filter { $0.shared > 0 }
+            .sorted { ($0.shared, $1.id) > ($1.shared, $0.id) }
+            .prefix(12)
+            .compactMap { termOf[$0.id] }
+        let linkedSet = Set(linked)
+        let others = model.roomTerms.map(\.term)
+            .filter { $0 != name && !linkedSet.contains($0) && $0.count <= 40 }
+            .shuffled().prefix(30)
+        let usedIn = documents.sorted().prefix(8).compactMap { model.record(forDocID: $0)?.title }
+        let existing = Set(model.roomTerms.map { ConceptTerm.normalise($0.term) })
+        let category: String? = switch term?.kind?.lowercased() {
+        case "person": "Person"
+        case "location": "Location"
+        case "institution": "Institution"
+        case "event": "Event"
+        case "artifact", "product": "Artifact"
+        case "concept", nil: "Idea"
+        case let other?: other.capitalized
+        }
+        let instructions = """
+            You help a reader see what else belongs near one concept in their knowledge map. Given \
+            the concept, what it is linked to and the documents using it, suggest 4 to 6 NEW \
+            concepts worth defining — closely related to it and to what the documents discuss, \
+            none already in the map. The CATEGORY says what kind of thing the concept is — a \
+            person, a location, an institution, an event, an artifact or an idea — so read the name \
+            as that: for a person, the people, work, ideas and places of their life; for a location, \
+            the place itself, its history, people and what happened there; for an institution, its \
+            people, work and field; for an event, its causes, people, place and consequences. \
+            Reply with one per line, just the concept, one to four words. \
+            No numbering, no other text.
+            """
+        let definition = (term?.definition ?? "").split(separator: " ").prefix(40).joined(separator: " ")
+        var prompt = "CONCEPT: \(name)" + (definition.isEmpty ? "" : " — \(definition)")
+        if let category { prompt += "\nCATEGORY: \(category)" }
+        if !linked.isEmpty { prompt += "\nLINKED TO: " + linked.joined(separator: "; ") }
+        if !others.isEmpty { prompt += "\nALSO IN THE MAP: " + others.joined(separator: "; ") }
+        if !usedIn.isEmpty { prompt += "\nUSED IN: " + usedIn.joined(separator: "; ") }
+        let id = item.id
+        floating.suggestionsWork = Task { @MainActor in
+            do {
+                let result = try await OrigamiLLM.shared.respond(
+                    instructions: instructions, to: prompt, transformingContent: true)
+                guard !Task.isCancelled, floating.suggestionsFor == id else { return }
+                var names: [String] = []
+                for line in result.text.split(whereSeparator: \.isNewline) {
+                    let suggestion = line.split(separator: "|").first.map(String.init) ?? ""
+                    let clean = suggestion.trimmingCharacters(
+                        in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-•*0123456789.)\"")))
+                    guard !clean.isEmpty, clean.count <= 40, !existing.contains(ConceptTerm.normalise(clean)),
+                          !names.contains(where: { $0.lowercased() == clean.lowercased() }) else { continue }
+                    names.append(clean)
+                    if names.count == 6 { break }
+                }
+                floating.suggestions = names
+                floating.suggestionsNote = names.isEmpty ? "Nothing new to suggest" : nil
+            } catch {
+                guard !Task.isCancelled, floating.suggestionsFor == id else { return }
+                NSLog("Traversal suggestions: none — %@", String(describing: error))
+                floating.suggestionsNote = "No suggestions: " + error.localizedDescription
+            }
+            floating.suggestionsWork = nil
+            reload()
+        }
+        reload()
+    }
+
+    /// The suggestions round their concept wherever it stands, on the
+    /// plane facing the reader, a little nearer than it: while the model
+    /// works, one dot saying so; with none, one saying why.
+    private func appendSuggestions() {
+        guard let source = floating.suggestionsFor,
+              let anchor = items.first(where: { $0.id == source })?.position else { return }
+        var entries: [(id: String, title: String)] = floating.suggestions.map {
+            (Self.traversalSuggestPrefix + $0.lowercased(), $0)
+        }
+        if entries.isEmpty {
+            let status = floating.suggestionsNote ?? (floating.suggestionsWork != nil ? "Suggesting…" : nil)
+            guard let status else { return }
+            entries = [(Self.traversalSuggestStatusID, status)]
+        }
+        let head = faceTurner.headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
+        var toward = head.position - anchor
+        toward.y = 0
+        toward = simd_length(toward) > 1e-4 ? simd_normalize(toward) : SIMD3<Float>(0, 0, 1)
+        let up = SIMD3<Float>(0, 1, 0)
+        let right = simd_normalize(simd_cross(up, toward))
+        let radius: Float = 0.16
+        for (n, entry) in entries.enumerated() {
+            // From the top, round; a lone status dot just beneath.
+            let angle = entries.count == 1
+                ? -Float.pi / 2
+                : Float.pi / 2 - 2 * Float.pi * Float(n) / Float(entries.count)
+            var item = EPUBMapItem(id: entry.id, title: entry.title, author: "Suggested", kind: .concept,
+                                   position: anchor + right * cos(angle) * radius + up * sin(angle) * radius
+                                       + toward * 0.05)
+            item.look = .cynapse
+            item.sizeScale = 0.85
+            items.append(item)
+        }
     }
 
     /// Part Focus's standing set: what is chosen and what it is joined to —
     /// a chosen concept's articles, the concepts naming a chosen article.
     /// Nil when Part Focus is off or nothing is chosen.
     private func partFocusJoined() -> Set<String>? {
-        guard floatingDots, floating.partFocus else { return nil }
+        guard floatingDots, floating.partFocus, !isTraversal else { return nil }
         let chosen = Set(items.lazy.filter(\.isSelected).map(\.id))
         guard !chosen.isEmpty else { return nil }
         var joined = chosen
@@ -11071,7 +11564,9 @@ struct EPUBMapView: View {
         // Part Focus (30 Nov 2026, Frode): what stands is a little larger.
         let standing = partFocusJoined()
         // What the centred dot is joined to, round it and named.
-        let cluster = hyperbolicCluster(ball: ball)
+        // Traversal's tree is already round its concept: no rings.
+        let cluster = isTraversal ? [:] : hyperbolicCluster(ball: ball)
+        let reach = isTraversal ? Self.traversalTitleReach : Self.titleReach
         for index in items.indices {
             guard let base = floating.hyperbolicBase[items[index].id] else { continue }
             let p = HyperbolicSpace.seen(base, centre: floating.hyperbolicCentre)
@@ -11100,10 +11595,17 @@ struct EPUBMapView: View {
                 items[index].sizeScale = max(items[index].sizeScale, 0.6)
             }
             items[index].position = place
-            items[index].look = .cynapse
+            // A chosen concept in Hyperbolic stands as it does in the panels
+            // (1 Dec 2026, Frode): its pill, no glass — every other concept
+            // a dot.
+            let pill = isHyperbolic && items[index].isSelected && items[index].kind == .concept
+            items[index].look = pill ? .cards : .cynapse
             // Its name only near the reader (30 Nov 2026, Frode) — or drawn
             // round the chosen dot, wherever that stands (1 Dec 2026).
-            let far = clustered == nil && (eye.map { simd_distance($0, place) > Self.titleReach } ?? false)
+            // Articles are titles in Hyperbolic (1 Dec 2026, Frode), always
+            // named — so a recentring never rebuilds them.
+            let far = clustered == nil && !(isHyperbolic && items[index].kind == .article)
+                && (eye.map { simd_distance($0, place) > reach } ?? false)
             if items[index].hidesTitle != far { items[index].hidesTitle = far }
         }
     }
@@ -11267,25 +11769,30 @@ struct EPUBMapView: View {
         let on = isFloating
         // Around / In Centre mean nothing in Hyperbolic — the ball lays
         // both kinds (1 Dec 2026, Frode: "nothing seems to change").
-        armMenu.setChipVisible(Self.floatArticlesPlaceChipID, on && !isHyperbolic)
-        armMenu.setChipVisible(Self.floatArticlesShapesChipID, on && !isHyperbolic)
-        armMenu.setChipVisible(Self.floatConceptsPlaceChipID, on && !isHyperbolic)
+        // Traversal (1 Dec 2026) lays both kinds itself, as the ball does.
+        let laidItself = isHyperbolic || isTraversal
+        armMenu.setChipVisible(Self.floatArticlesPlaceChipID, on && !laidItself)
+        armMenu.setChipVisible(Self.floatArticlesShapesChipID, on && !laidItself)
+        armMenu.setChipVisible(Self.floatConceptsPlaceChipID, on && !laidItself)
         // No Concept Shapes in Hyperbolic (30 Nov 2026, Frode): the ball
         // lays the concepts itself.
-        let shapesOffered = on && !isHyperbolic
+        let shapesOffered = on && !laidItself
         armMenu.setChipVisible(Self.floatConceptsShapesChipID, shapesOffered)
-        armMenu.setChipVisible(Self.floatMoreConceptsChipID, on)
+        // Traversal's wall holds every concept already.
+        armMenu.setChipVisible(Self.floatMoreConceptsChipID, on && !isTraversal)
         // No Cynapse chit (1 Dec 2026, Frode): Hyperbolic is always dots,
         // so it changed nothing there. Nor Show Toolbar in Hyperbolic —
         // Leave Hyperbolic brings the bar back.
-        armMenu.setChipVisible(Self.toolbarChipID, !isHyperbolic)
+        armMenu.setChipVisible(Self.toolbarChipID, !laidItself)
         armMenu.setChipVisible(Self.floatLeaveHyperbolicChipID, on && model.hyperbolicRoom)
-        armMenu.setChipVisible(Self.floatPartFocusChipID, on)
+        armMenu.setChipVisible(Self.floatLeaveTraversalChipID, on && model.traversalRoom)
+        armMenu.setChipVisible(Self.floatConceptWallChipID, isTraversal && floating.traversalCentre != nil)
+        armMenu.setChipVisible(Self.floatPartFocusChipID, on && !isTraversal)
         armMenu.setChipTitle(Self.floatPartFocusChipID, floating.partFocus ? "Part Focus" : "Lines")
         for shape in FloatingShape.allCases {
             let articleID = Self.floatShapeChipID("articles", shape)
             let conceptID = Self.floatShapeChipID("concepts", shape)
-            armMenu.setChipVisible(articleID, on && !isHyperbolic && floating.shapesOpen == "articles")
+            armMenu.setChipVisible(articleID, on && !laidItself && floating.shapesOpen == "articles")
             armMenu.setChipVisible(conceptID, shapesOffered && floating.shapesOpen == "concepts")
             armMenu.setChipActive(articleID, floating.articlesCentre && floating.articleShape == shape)
             armMenu.setChipActive(conceptID, floating.conceptsCentre && floating.conceptShape == shape)
@@ -11310,6 +11817,12 @@ struct EPUBMapView: View {
         case Self.floatLeaveHyperbolicChipID:
             // The way out from the arm, whatever stands before the bar.
             model.setHyperbolic(false, seriesID: model.openSeriesID)
+            return true
+        case Self.floatLeaveTraversalChipID:
+            model.setTraversal(false, seriesID: model.openSeriesID)
+            return true
+        case Self.floatConceptWallChipID:
+            traversalCentre(nil)
             return true
         case Self.floatArticlesShapesChipID:
             floating.shapesOpen = floating.shapesOpen == "articles" ? nil : "articles"
@@ -11604,6 +12117,9 @@ struct EPUBMapView: View {
         guard !item.isFaded else { return }
         switch count {
         case 1:
+            // Traversal (1 Dec 2026, Frode): a concept pinched becomes the
+            // centre; a document is chosen as anywhere else.
+            if isTraversal, traversalPinch(item) { return }
             // A double tap arrives as this single tap first: what the card
             // was before it, so the double can answer that (9 Nov 2026).
             let now = items.first(where: { $0.id == item.id }) ?? item
@@ -11673,6 +12189,10 @@ struct EPUBMapView: View {
                 // Let go, a Gathering concept sends its papers home too.
                 if wasGathering { returnGathered(from: item.id) } else { reload() }
             }
+            // Hyperbolic (1 Dec 2026, Frode: a pinch very slow): the relay
+            // above moves the dots and draws the threads; no citations rise
+            // in the ball, so nothing here may rebuild the room.
+            if isHyperbolic, floating.hyperbolicBase[item.id] != nil { return }
             switch item.kind {
             case .article:
                 // A selected article holds its citations up; several
@@ -11713,6 +12233,16 @@ struct EPUBMapView: View {
             // Consistently (9 Nov 2026): judged by the card as it stood
             // before the pair's first tap — which has already chosen or let
             // it go — a closed card opens, an open one folds, chosen either way.
+            // Traversal (1 Dec 2026, Frode): two pinches on a concept ask
+            // for suggestions, as Author's Map does; on a suggestion, as one.
+            if isTraversal, item.id.hasPrefix(Self.traversalSuggestPrefix) || item.id == Self.traversalSuggestStatusID {
+                _ = traversalPinch(item)
+                return
+            }
+            if isTraversal, item.kind == .concept, item.id.hasPrefix(Self.keywordItemPrefix) {
+                suggestRelated(item)
+                return
+            }
             // In Floating there is no half-open card (30 Nov 2026, Frode):
             // two taps open the article fully, which is Focus.
             if isFloating, item.kind == .article {
@@ -15696,6 +16226,10 @@ final class ReaderPanels {
     private var ringAnchor: [String: (bar: SIMD3<Float>, height: Float, forward: SIMD3<Float>)] = [:]
     /// How far the ring stands from the head.
     static let ringRadius: Float = 1.5
+    /// How far in front of the ring's front page its reading's bar stands,
+    /// and the way back to where the flat reading stood.
+    static let ringBarGap: Float = 0.08
+    private var ringBarReturn: [String: SIMD3<Float>] = [:]
 
     /// Curved on or off for a reading: its pages each a panel of their own,
     /// standing in a circle 1.5 m round the reader's head — a full circle if
@@ -15705,7 +16239,12 @@ final class ReaderPanels {
     func setCurved(docID: String, pageCount: Int) {
         guard let content, let root = roots[docID] else { return }
         if pageCount == 0 {
-            rings.removeValue(forKey: docID)?.removeFromParent()
+            if rings.removeValue(forKey: docID)?.removeFromParent() != nil,
+               let back = ringBarReturn.removeValue(forKey: docID) {
+                // The bar back where the flat reading stood, as far as the
+                // hand has carried it meanwhile.
+                root.position += back
+            }
             ringStart[docID] = nil
             ringTurns[docID] = nil
             ringAnchor[docID] = nil
@@ -15717,6 +16256,14 @@ final class ReaderPanels {
         let head = headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
         var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
         forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        // The reading's bar close under the ring's front page (1 Dec 2026,
+        // Frode: "much closer to the document"), not left at arm's length
+        // where the flat reading stood — just in front of the page, so a
+        // pinch on it never reaches the page instead.
+        let ahead = simd_dot(root.position - head.position, forward)
+        let shift = forward * (Self.ringRadius - Self.ringBarGap - ahead)
+        root.position += shift
+        ringBarReturn[docID] = -shift
         let ring = Entity()
         ring.name = "curved." + docID
         ring.position = head.position - SIMD3<Float>(0, 0.1, 0)
@@ -15802,6 +16349,8 @@ final class ReaderPanels {
         ringStart[docID] = nil
         ringTurns[docID] = nil
         ringAnchor[docID] = nil
+        ringBarReturn[docID] = nil
+        expanded[docID + "|pulled"] = nil
         expanded[docID + "|images"] = nil
         expanded[docID + "|references"] = nil
         strips[docID] = nil
@@ -16172,32 +16721,7 @@ final class ReaderPanels {
                 let middleY = upward ? y + height / 2 : y - height / 2
                 for card in row {
                     let w = Float(card.size.width) / 1360
-                    let entity = Entity()
-                    entity.name = "expand." + card.id
-                    let actions = ExpandActions(
-                        drag: { [weak self, weak entity] travel, ended in
-                            guard let self, let entity else { return }
-                            self.moveExpanded(entity, travel: travel, ended: ended)
-                        },
-                        scale: { [weak entity] factor in
-                            guard let entity else { return }
-                            let next = min(max(entity.scale.x * factor, 0.3), 5)
-                            entity.scale = SIMD3<Float>(repeating: next)
-                        },
-                        snap: { [weak self, weak entity] in
-                            guard let self, let entity else { return }
-                            self.snapExpanded(entity)
-                        },
-                        resize: { [weak self, weak entity] travel, ended in
-                            guard let self, let entity else { return }
-                            self.resizeExpanded(entity, travel: travel, ended: ended)
-                        },
-                        close: { [weak self, weak entity] in
-                            guard let self, let entity else { return }
-                            entity.removeFromParent()
-                            self.expanded[key]?.removeAll { $0 === entity }
-                        })
-                    entity.components.set(ViewAttachmentComponent(rootView: card.view(actions)))
+                    let entity = makeExpandEntity(card, key: key)
                     entity.position = [x + w / 2, middleY, 0.006]
                     root.addChild(entity)
                     made.append(entity)
@@ -16214,6 +16738,65 @@ final class ReaderPanels {
             lay(cards.below, from: bounds.min.y - 0.13, upward: false, limit: max(pageWidth, 2.0))
         }
         expanded[key] = made
+    }
+
+    /// An Expand card's entity, with everything its view may ask of the
+    /// room — carried, scaled, snapped to a wall, resized from its corner,
+    /// closed — filed under `key` among the reading's cards. Pictures'
+    /// cards and those pinched out of the page are made the same way, so
+    /// they answer alike.
+    private func makeExpandEntity(_ card: ExpandCard, key: String) -> Entity {
+        let entity = Entity()
+        entity.name = "expand." + card.id
+        let actions = ExpandActions(
+            drag: { [weak self, weak entity] travel, ended in
+                guard let self, let entity else { return }
+                self.moveExpanded(entity, travel: travel, ended: ended)
+            },
+            scale: { [weak entity] factor in
+                guard let entity else { return }
+                let next = min(max(entity.scale.x * factor, 0.3), 5)
+                entity.scale = SIMD3<Float>(repeating: next)
+            },
+            snap: { [weak self, weak entity] in
+                guard let self, let entity else { return }
+                self.snapExpanded(entity)
+            },
+            resize: { [weak self, weak entity] travel, ended in
+                guard let self, let entity else { return }
+                self.resizeExpanded(entity, travel: travel, ended: ended)
+            },
+            close: { [weak self, weak entity] in
+                guard let self, let entity else { return }
+                entity.removeFromParent()
+                self.expanded[key]?.removeAll { $0 === entity }
+            })
+        entity.components.set(ViewAttachmentComponent(rootView: card.view(actions)))
+        return entity
+    }
+
+    /// A picture's card, by its asset, as Pictures makes it.
+    var pictureCard: (_ docID: String, _ assetID: String) -> ExpandCard? = { _, _ in nil }
+
+    /// A picture pinched twice on the page (1 Dec 2026, Frode): its card
+    /// stands just right of the page, a little toward the reader — each
+    /// further one beneath the last — and from then on is the same as one
+    /// Pictures raised. Already standing, it is left as it is.
+    func standPicture(docID: String, assetID: String) {
+        guard let root = roots[docID], let card = pictureCard(docID, assetID) else { return }
+        let key = docID + "|pulled"
+        let name = "expand." + card.id
+        if expanded[key]?.contains(where: { $0.name == name }) == true { return }
+        let entity = makeExpandEntity(card, key: key)
+        let bounds = pages[docID]?.visualBounds(relativeTo: root)
+        let right = bounds.map { $0.max.x.isFinite ? $0.max.x : 0.3 } ?? 0.3
+        let top = bounds.map { $0.max.y.isFinite ? $0.max.y : 0.25 } ?? 0.25
+        let w = Float(card.size.width) / 1360
+        let h = Float(card.size.height) / 1360
+        let below = Float(expanded[key]?.count ?? 0) * (h + 0.015)
+        entity.position = [right + 0.03 + w / 2, top - h / 2 - below, 0.04]
+        root.addChild(entity)
+        expanded[key, default: []].append(entity)
     }
 
     /// An Expand card carried: the hand's travel, in the reading's own

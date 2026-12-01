@@ -60,6 +60,21 @@ final class FloatingState {
     /// A Gather in Hyperbolic (30 Nov 2026, Frode): the papers drawn in
     /// round the concept stand here, over the ball's places, until it ends.
     var gatheredPlaces: [String: SIMD3<Float>] = [:]
+    /// Traversal (1 Dec 2026, Frode): the concept at the centre — nil while
+    /// the wall of every concept stands — the wall's places and what they
+    /// were laid for, and the suggestions asked of a concept by two
+    /// pinches (nil while none are), with the model's work.
+    var traversalCentre: String?
+    var traversalWall: [String: SIMD3<Float>] = [:]
+    var traversalWallKey = ""
+    /// A name traversed from outside the room's concepts — a library
+    /// concept, a Wikipedia entry — and the articles whose words carry it.
+    var traversalExtra: (name: String, articles: Set<String>)?
+    var suggestionsFor: String?
+    var suggestions: [String] = []
+    var suggestionsWork: Task<Void, Never>?
+    /// Why no suggestions stand: no model, nothing new, a failure.
+    var suggestionsNote: String?
     /// Which arm's shapes are unfolded: "articles", "concepts" or nil.
     var shapesOpen: String?
     /// The places worked out for the present arrangement, by item id.

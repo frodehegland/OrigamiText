@@ -55,6 +55,10 @@ struct VisionFigureView: View {
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openURL) private var openURL
+    /// In the room, the picture comes out as a card beside the page
+    /// rather than a window (1 Dec 2026, Frode).
+    @Environment(\.visionReadingInRoom) private var inRoom
+    @Environment(VisionModel.self) private var model: VisionModel?
     /// The long press's actions, drawn on the figure itself — no
     /// presented menu can appear on a RealityKit attachment.
     @State private var showsActions = false
@@ -109,12 +113,7 @@ struct VisionFigureView: View {
                 .frame(maxHeight: 440)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .accessibilityLabel(alt.isEmpty ? "Figure" : alt)
-                .onTapGesture(count: 2) {
-                    guard !docID.isEmpty else { return }
-                    openWindow(id: "figure",
-                               value: VisionFigureTarget(docID: docID,
-                                                         assetID: asset.id))
-                }
+                .onTapGesture(count: 2) { showImage(asset) }
                 .help("Double-tap for this figure in a window of its own")
         } else {
             // Said plainly, so a figure that cannot be drawn is a
@@ -137,6 +136,12 @@ struct VisionFigureView: View {
 
     private func showImage(_ asset: LiquidDoc.Asset) {
         guard !docID.isEmpty else { return }
+        // In the room: the picture's card beside the page, the same as
+        // Pictures raises (1 Dec 2026, Frode: the same affordances).
+        if inRoom, let model {
+            model.pictureCardRequest = VisionFigureTarget(docID: docID, assetID: asset.id)
+            return
+        }
         openWindow(id: "figure",
                    value: VisionFigureTarget(docID: docID, assetID: asset.id))
     }
@@ -2583,6 +2588,49 @@ final class VisionModel {
     var hyperbolicRoom = false
     /// Hyperbolic being laid, in or out: the bar's icon turns meanwhile.
     var hyperbolicLoading = false
+    /// Traversal (1 Dec 2026, Frode): Floating as a walk through the
+    /// concepts — every defined concept on a wall, alphabetically; one
+    /// chosen, it alone at the centre of a hyperbolic ball with the
+    /// documents using it and the concepts they share. The bar's toggle
+    /// after Hyperbolic; never on with it.
+    var traversalRoom = false
+    /// Traversal being laid, in or out.
+    var traversalLoading = false
+    /// A name to traverse from (1 Dec 2026, Frode: "easy to get into this
+    /// mode from different places") — the selection sphere's Traverse, a
+    /// concept's own sphere: the room answers it by standing in Traversal
+    /// with that name alone at the centre, whether a defined concept or a
+    /// Wikipedia entry.
+    var traversalRequest: String?
+
+    /// The series Traversal would stand in from a reading: the reading's
+    /// own volume's series, else the room's, else the first on the shelf.
+    func traversalSeriesID(forDocID docID: String?) -> String? {
+        if let docID {
+            let volumeID = BoundVolume.split(articleDocID: docID)?.volume ?? docID
+            if let record = epubRecords.first(where: { $0.id == volumeID }),
+               let series = boundVolume(for: record)?.series?.id,
+               seriesVolumes(series).count >= 2 {
+                return series
+            }
+        }
+        if let open = openSeriesID ?? openVolume.flatMap({ boundVolume(for: $0)?.series?.id }),
+           seriesVolumes(open).count >= 2 {
+            return open
+        }
+        return seriesVenues.first.flatMap { seriesID(forVenue: $0) }
+    }
+
+    /// Traverse from a name: Traversal turned on (if it is not) in the
+    /// series the reading belongs to, the name at its centre.
+    func traverse(_ name: String, fromDocID docID: String?) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let seriesID = traversalSeriesID(forDocID: docID) else { return }
+        traversalRequest = name
+        if !(traversalRoom && openSeriesID == seriesID && hallwayStyle == .floating) {
+            setTraversal(true, seriesID: seriesID)
+        }
+    }
     /// Whether the room (the immersive space) stands (1 Dec 2026, Frode):
     /// leaving the app — for the Mac's virtual display, say — closes it,
     /// and coming back restores only the windows, the toolbar among them.
@@ -2623,11 +2671,13 @@ final class VisionModel {
                 // Already on, no change for the room to answer: nothing
                 // else would put the word away.
                 if hyperbolicRoom { hyperbolicLoading = false }
+                // Traversal gives way, the room it left kept for both.
+                traversalRoom = false
                 hyperbolicRoom = true
             }
         } else {
             hyperbolicRoom = false
-            guard let before = roomBeforeHyperbolic else { return }
+            guard !traversalRoom, let before = roomBeforeHyperbolic else { return }
             roomBeforeHyperbolic = nil
             hallwayStyle = before.style
             if openJournalVenue != before.venue {
@@ -2635,6 +2685,34 @@ final class VisionModel {
             } else {
                 volumeStamp += 1
             }
+        }
+    }
+
+    /// Traversal on: the series as Floating, the room it left kept (the
+    /// same way home as Hyperbolic's — one of the two stands at a time).
+    /// Off: back to that room as it stood.
+    func setTraversal(_ on: Bool, seriesID: String?) {
+        if on {
+            guard let seriesID, !traversalLoading else { return }
+            withAnimation(nil) { traversalLoading = true }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                if !(openSeriesID != nil && hallwayStyle == .floating) {
+                    roomBeforeHyperbolic = (openJournalVenue, hallwayStyle)
+                    openSeries(seriesID, style: .floating)
+                } else if openSeriesID != seriesID {
+                    // Asked from another series' reading: that series,
+                    // still Floating, the way home kept.
+                    openSeries(seriesID, style: .floating)
+                }
+                if traversalRoom { traversalLoading = false }
+                hyperbolicRoom = false
+                traversalRoom = true
+            }
+        } else {
+            traversalRoom = false
+            guard !hyperbolicRoom else { return }
+            setHyperbolic(false, seriesID: seriesID)
         }
     }
     /// Kept across launches — except the experimental Floating (30 Nov
@@ -2775,7 +2853,7 @@ final class VisionModel {
     /// when only the style changed.
     func openSeries(_ seriesID: String, style: HallwayStyle) {
         // Another hallway chosen: Hyperbolic goes off with Floating.
-        if style != .floating { hyperbolicRoom = false; roomBeforeHyperbolic = nil }
+        if style != .floating { hyperbolicRoom = false; traversalRoom = false; roomBeforeHyperbolic = nil }
         let restyled = hallwayStyle != style
         hallwayStyle = style
         if openSeriesID == seriesID {
@@ -3637,8 +3715,9 @@ final class VisionModel {
         guard boundVolume(for: record) != nil else { return }
         let venue = Self.volumeVenuePrefix + record.id
         guard openJournalVenue != venue else { return }
-        // A volume chosen: Hyperbolic goes off with Floating.
+        // A volume chosen: Hyperbolic (and Traversal) go off with Floating.
         hyperbolicRoom = false
+        traversalRoom = false
         roomBeforeHyperbolic = nil
         // Volume to volume keeps the way home to the room before them all.
         if !isVolumeRoom { venueBeforeArticles = openJournalVenue }
@@ -3789,6 +3868,12 @@ final class VisionModel {
         var released = false
     }
     var modelPull: ModelPull?
+
+    /// A picture pinched twice on a reading in the room (1 Dec 2026,
+    /// Frode): the room stands it beside the page as the same card the
+    /// reading's Pictures raises — chosen by a pinch, carried, scaled from
+    /// its corner, snapped to a wall, closed by its ✕. Cleared once it stands.
+    var pictureCardRequest: VisionFigureTarget?
 
     /// The figures whose objects are standing in the room, by paragraph
     /// id. Their pictures go grey while the object is out: the page says
@@ -5539,6 +5624,24 @@ struct VisionVolumeToolbar: View {
                                      set: { _ in model.volumeBarRequest = .init(action: .showHidden) })) {
                     Label("Show Hidden", systemImage: "eye")
                 }
+                // Set Aside (1 Dec 2026, Frode): the papers set aside no
+                // longer peek under the bar — each listed here, chosen to
+                // bring it back. Dimmed, never hidden, while there are none.
+                let asideIDs = model.setAsideIDs.sorted {
+                    (model.record(forDocID: $0)?.title ?? $0)
+                        .localizedCaseInsensitiveCompare(model.record(forDocID: $1)?.title ?? $1) == .orderedAscending
+                }
+                Menu {
+                    ForEach(asideIDs, id: \.self) { id in
+                        Button(model.record(forDocID: id)?.title ?? id) {
+                            model.toggleSetAside(id)
+                            model.volumeStamp += 1
+                        }
+                    }
+                } label: {
+                    Label("Set Aside", systemImage: "tray")
+                }
+                .disabled(asideIDs.isEmpty)
             } label: {
                 Text("Objects")
             }
@@ -5613,6 +5716,9 @@ struct VisionVolumeToolbar: View {
             // Floating in hyperbolic space — a ball before the reader.
             Divider().frame(height: 28)
             HyperbolicToggle(seriesID: seriesID, enabled: volumes.count >= 2 || model.hyperbolicRoom)
+            // Traversal (1 Dec 2026, Frode): beside Hyperbolic, the walk
+            // from concept to concept.
+            TraversalToggle(seriesID: seriesID, enabled: volumes.count >= 2 || model.traversalRoom)
         }
     }
 }
@@ -5674,6 +5780,41 @@ private struct HyperbolicToggle: View {
         // Always able to turn off, wherever the room stands.
         .disabled(!enabled)
         .help("The series' articles and concepts in hyperbolic space: a ball before you, what is near its centre large, the rest drawn in toward its edge. Pinch a dot to bring it to the centre; pinch it again to go home")
+    }
+}
+
+/// The bar's Traversal toggle (1 Dec 2026, Frode), made as Hyperbolic's:
+/// "Forming Traversal" alone while the room is laid, both labels always
+/// laid out so the bar never resizes mid-freeze.
+private struct TraversalToggle: View {
+    @Environment(VisionModel.self) private var model
+    let seriesID: String?
+    let enabled: Bool
+
+    private var isOn: Bool {
+        model.traversalRoom && model.openSeriesID != nil && model.hallwayStyle == .floating
+    }
+
+    var body: some View {
+        let blue = Color(red: 0.45, green: 0.6, blue: 1.0)
+        Toggle(isOn: Binding(get: { isOn }, set: { model.setTraversal($0, seriesID: seriesID) })) {
+            ZStack {
+                Text("Forming Traversal")
+                    .foregroundStyle(blue)
+                    .opacity(model.traversalLoading ? 1 : 0)
+                HStack(spacing: 6) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                    Text("Traversal")
+                }
+                .foregroundStyle(isOn ? blue : Color.primary)
+                .opacity(model.traversalLoading ? 0 : 1)
+            }
+            .transaction { $0.animation = nil }
+        }
+        .toggleStyle(.button)
+        .liveRing(isOn)
+        .disabled(!enabled)
+        .help("Every defined concept on a wall, alphabetically. Pinch one: it stands alone at the centre, with the documents using it and the concepts they share round it. Pinch another to walk on; two pinches open a document, or ask for suggestions on a concept")
     }
 }
 
@@ -8178,11 +8319,23 @@ struct VisionReaderView: View {
             onLift: {
                 model.floatText(on: selection)
                 closeDotMenu()
+            },
+            onTraverse: traverseName.flatMap { name in
+                model.traversalSeriesID(forDocID: docID) == nil ? nil : {
+                    closeDotMenu()
+                    model.traverse(name, fromDocID: docID)
+                }
             })
         .fixedSize()
     }
 
     static let readerSpace = "visionReader"
+
+    /// What Traverse would centre on: the selected words' defined concept,
+    /// else their Wikipedia entry's title; nil for neither.
+    private var traverseName: String? {
+        model.selectedConcepts[docID]?.first?.term ?? dotWiki?.title
+    }
 
     /// The panel leaves the reading for a window the reader can place
     /// anywhere in the room.
@@ -10578,6 +10731,10 @@ private struct VisionSelectionMenu: View {
     var onCopy: () -> Void = {}
     var onCopyWithView: () -> Void = {}
     let onLift: () -> Void
+    /// Traverse (1 Dec 2026, Frode): the words' defined concept or
+    /// Wikipedia entry at the centre of Traversal — nil, and not shown,
+    /// when the words are neither.
+    var onTraverse: (() -> Void)? = nil
     @State private var quickAnswer: String?
     @State private var showsKinds = false
     /// The relations list unfolded: "Connects" or "Show Only".
@@ -10671,6 +10828,10 @@ private struct VisionSelectionMenu: View {
             item("Copy Citation", "quote.opening", action: onCite)
             item("Copy with View", "link", action: onCopyWithView)
             item("Context", "info.circle", action: onContext)
+            if let onTraverse {
+                Divider().padding(.horizontal, 10)
+                item("Traverse", "point.3.connected.trianglepath.dotted", action: onTraverse)
+            }
         }
         .padding(8)
         .frame(minWidth: 220, alignment: .leading)
@@ -10916,47 +11077,54 @@ struct ExpandPictureCard: View {
         // to Wall and the scale arrows under the caption while chosen.
         let image = visionFigureImage(for: asset)
         let width = Self.width(for: image)
-        VStack(alignment: .leading, spacing: 6) {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: width, height: Self.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
-            if let alt = asset.alt, !alt.isEmpty {
-                Text(alt)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: width, alignment: .leading)
-            }
-            if chosen {
-                HStack(spacing: 8) {
-                    closeButton
-                    Spacer(minLength: 4)
-                    Button { onSnap() } label: { VisionReaderView.contrastPill("Snap to Wall") }
-                        .buttonStyle(.plain)
-                    Spacer(minLength: 4)
-                    resizeHandle
+        // The controls' row keeps its room whether shown or not (1 Dec
+        // 2026, Frode: let go, the picture moved down a little as the row
+        // went and the card, centred on its place, grew shorter). Only
+        // the row appears and goes; the picture never moves.
+        VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: width, height: Self.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
-                .frame(width: max(width, 200))
+                if let alt = asset.alt, !alt.isEmpty {
+                    Text(alt)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: width, alignment: .leading)
+                }
             }
+            .padding(10)
+            .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(Color.white.opacity(chosen ? 0.9 : 0), lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .hoverEffect(.highlight)
+            // One pinch chooses it, two open it in its window (30 Nov 2026).
+            .onTapGesture(count: 2) { openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id)) }
+            .onTapGesture { chosen.toggle() }
+            .modifier(ExpandDrag(onDrag: onDrag))
+            // Two hands pinching: larger or smaller by how far they spread.
+            .simultaneousGesture(MagnifyGesture().onEnded { onScale(Float($0.magnification)) })
+            .help(asset.alt ?? "Open this picture")
+            HStack(spacing: 8) {
+                closeButton
+                Spacer(minLength: 4)
+                Button { onSnap() } label: { VisionReaderView.contrastPill("Snap to Wall") }
+                    .buttonStyle(.plain)
+                Spacer(minLength: 4)
+                resizeHandle
+            }
+            .frame(width: max(width, 200))
+            .opacity(chosen ? 1 : 0)
+            .allowsHitTesting(chosen)
+            .accessibilityHidden(!chosen)
         }
-        .padding(10)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16)
-            .strokeBorder(Color.white.opacity(chosen ? 0.9 : 0), lineWidth: 2))
-        .contentShape(RoundedRectangle(cornerRadius: 16))
-        .hoverEffect(.highlight)
-        // One pinch chooses it, two open it in its window (30 Nov 2026).
-        .onTapGesture(count: 2) { openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id)) }
-        .onTapGesture { chosen.toggle() }
-        .modifier(ExpandDrag(onDrag: onDrag))
-        // Two hands pinching: larger or smaller by how far they spread.
-        .simultaneousGesture(MagnifyGesture().onEnded { onScale(Float($0.magnification)) })
-        .help(asset.alt ?? "Open this picture")
     }
 
     /// The ✕ in a circle, as the handle's twin.
