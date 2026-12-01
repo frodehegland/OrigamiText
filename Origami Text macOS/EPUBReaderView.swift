@@ -491,8 +491,8 @@ Button { model.toggleTopOfPile(record) } label: {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(model.isSetAside(record) ? "Bring Back" : "Set Aside")
-                .accessibilityLabel(model.isSetAside(record) ? "Bring Back" : "Set Aside")
+                .help(model.isSetAside(record) ? "Put Back" : "Set Aside")
+                .accessibilityLabel(model.isSetAside(record) ? "Put Back" : "Set Aside")
             }
         } else if book.sourceFile != nil {
             // No record AND a file of its own to import: the book is

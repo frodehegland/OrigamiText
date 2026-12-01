@@ -1403,8 +1403,8 @@ Button { model.toggleTopOfPile(record) } label: {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help(model.isSetAside(record) ? "Bring Back" : "Set Aside")
-            .accessibilityLabel(model.isSetAside(record) ? "Bring Back" : "Set Aside")
+            .help(model.isSetAside(record) ? "Put Back" : "Set Aside")
+            .accessibilityLabel(model.isSetAside(record) ? "Put Back" : "Set Aside")
 
             Divider().frame(height: 14)
         }

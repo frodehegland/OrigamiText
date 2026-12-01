@@ -76,7 +76,7 @@ struct EPUBPileMenu: View {
             get: { model.isTopOfPile(record) },
             set: { _ in model.toggleTopOfPile(record) }))
         if model.isSetAside(record) {
-            Button("Bring Back", systemImage: "archivebox.fill") { model.bringBack(record) }
+            Button("Put Back", systemImage: "archivebox.fill") { model.bringBack(record) }
         } else {
             Button("Set Aside", systemImage: "archivebox") { model.setAside(record) }
         }
@@ -774,7 +774,7 @@ struct AuthorsListView: View {
         .listRowBackground(Color.clear)
         .contextMenu {
             if isAside {
-                Button("Bring Back", systemImage: "archivebox.fill") { model.bringBackGlobalAuthor(author) }
+                Button("Put Back", systemImage: "archivebox.fill") { model.bringBackGlobalAuthor(author) }
             } else {
                 Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") {
                     isPinned ? model.unpinGlobalAuthor(author) : model.pinGlobalAuthor(author)

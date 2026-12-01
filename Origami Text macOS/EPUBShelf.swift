@@ -2665,7 +2665,7 @@ struct ProceedingsMapNode: View {
             } else {
                 Button(item.isPinned ? "Unpin" : "Pin",
                        systemImage: item.isPinned ? "pin.slash" : "pin", action: togglePin)
-                Button(item.isSetAside ? "Bring Back" : "Set Aside",
+                Button(item.isSetAside ? "Put Back" : "Set Aside",
                        systemImage: item.isSetAside ? "archivebox.fill" : "archivebox",
                        action: toggleSetAside)
             }
@@ -2755,7 +2755,7 @@ struct ProceedingsMapNode: View {
                     liftAction(item.isPinned ? "Unpin" : "Pin",
                                systemImage: item.isPinned ? "pin.fill" : "pin",
                                action: togglePin)
-                    liftAction(item.isSetAside ? "Bring Back" : "Set Aside",
+                    liftAction(item.isSetAside ? "Put Back" : "Set Aside",
                                systemImage: item.isSetAside ? "archivebox.fill" : "archivebox",
                                action: toggleSetAside)
                 }

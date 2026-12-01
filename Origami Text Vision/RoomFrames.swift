@@ -1685,6 +1685,7 @@ final class RoomFrames {
         for (index, member) in members.enumerated() {
             let local = SIMD3<Float>(placed.places[index].x, placed.places[index].y, Self.frontOffset)
             let world = Self.translation(m) + Self.right(m) * local.x + Self.up(m) * local.y + Self.normal(m) * local.z
+            if isHiddenMember(member.id) { continue }
             if frame.pulled.contains(member.id) {
                 shadows[member.id] = SIMD3<Float>(local.x, local.y, 0.004)
                 continue
@@ -2183,6 +2184,10 @@ final class RoomFrames {
     }
 
     /// A member id's name, for its shadow: keyword:/person: prefixes away.
+    /// Put away with Hide This while Show Hidden is off: no shadow, nothing
+    /// laid (1 Dec 2026). Set by the room on every rebuild.
+    @ObservationIgnored var isHiddenMember: (String) -> Bool = { _ in false }
+
     @ObservationIgnored var titleOf: (String) -> String = { id in
         id.split(separator: ":", maxSplits: 1).last.map(String.init) ?? id
     }
@@ -4398,6 +4403,16 @@ struct RoomQuestionView: View {
                     Button("Right — Anchor Here") { rooms.confirmPlacement() }
                 }
                 .font(.system(size: 22, weight: .semibold))
+                // OK (1 Dec 2026, Frode): the card put away, the panels left
+                // where the walls put them, nothing anchored afresh.
+                HStack {
+                    Spacer()
+                    Button("OK") { rooms.stopScanning() }
+                        .font(.system(size: 22, weight: .semibold))
+                        .help("Close this, leaving the panels where they stand")
+                    Spacer()
+                }
+                .padding(.top, 6)
             case .looking, .settled:
                 // Scanning (19 Nov 2026, Frode): what is happening, and how
                 // far it has got.
