@@ -2249,6 +2249,9 @@ final class VisionModel {
             /// Remove Ghosts: every lifted card back in its slot, so no
             /// place-holder is left standing.
             case removeGhosts
+            /// Show Hidden (30 Nov 2026, Frode): everything put away with
+            /// Hide This back in the room.
+            case showHidden
             /// Connect to Ground: every paper on a stand to the floor, or not.
             case toggleGrounded
             /// Connect to Ceiling: a line from every paper to the ceiling.
@@ -2375,6 +2378,21 @@ final class VisionModel {
         /// Solid Spheres (9 Nov 2026), which meet the room's real walls,
         /// tables and floor and spring back off them, never passing through.
         var isRound: Bool { self == .spheres || self == .sphereSimple || self == .blobs || self == .solid }
+        /// Its picture in Objects (30 Nov 2026, Frode).
+        var icon: String {
+            switch self {
+            case .cards: "rectangle.portrait"
+            case .authorCards: "person.crop.rectangle"
+            case .spheres: "circle.fill"
+            case .sphereSimple: "circle"
+            case .titles: "textformat"
+            case .blobs: "drop"
+            case .covers: "book.closed"
+            case .fast: "hare"
+            case .solid: "basketball"
+            case .cynapse: "circle.hexagongrid"
+            }
+        }
         /// Drawn as the room's card: with its cover, or with its author.
         var isCard: Bool { self == .cards || self == .authorCards }
     }
@@ -2559,6 +2577,8 @@ final class VisionModel {
     /// Hyperbolic (30 Nov 2026, Frode): Floating shown as hyperbolic space,
     /// a Poincaré ball before the reader — the toolbar's last toggle.
     var hyperbolicRoom = false
+    /// Hyperbolic being laid, in or out: the bar's icon turns meanwhile.
+    var hyperbolicLoading = false
     /// The room and style Hyperbolic was turned on from, to go back to.
     private var roomBeforeHyperbolic: (venue: String?, style: HallwayStyle)?
 
@@ -5110,6 +5130,11 @@ struct VisionVolumeToolbar: View {
                 .disabled(model.conceptsShown)
             Button("Hide All Concepts", systemImage: "eye.slash") { model.conceptsShown = false }
                 .disabled(!model.conceptsShown)
+            // Show Hidden (30 Nov 2026, Frode): the concepts put away one
+            // by one with Hide This, back — as Objects ▸ Show Hidden.
+            Button("Show Hidden", systemImage: "eye") {
+                model.volumeBarRequest = .init(action: .showHidden)
+            }
             Button("Refresh from the Library", systemImage: "arrow.clockwise") {
                 model.refreshConcepts()
             }
@@ -5218,6 +5243,20 @@ struct VisionVolumeToolbar: View {
                         get: { panel.isShown },
                         set: { _ in RoomFrames.shared.toggleShown(panel.id) }))
                 }
+                // Bring Here (30 Nov 2026, Frode): while finding the room is
+                // not yet sure, any panel forced before the reader, found or
+                // not — then carried to its place by hand.
+                Menu("Bring Here") {
+                    Button("Bring All Here") {
+                        RoomFrames.shared.bringHere(RoomFrames.shared.frameIDsHere)
+                    }
+                    Divider()
+                    ForEach(RoomFrames.shared.here.filter { $0.deleted != true }) { frame in
+                        Button(frame.title) { RoomFrames.shared.bringHere([frame.id]) }
+                    }
+                }
+                .disabled(RoomFrames.shared.here.isEmpty)
+                .help("Stand a panel before you now, whether or not the headset has found its place")
                 // Every panel into Move & Resize at once (16 Nov 2026).
                 Toggle("Edit & Move", isOn: Binding(
                     get: { RoomFrames.shared.isEditingAll },
@@ -5228,6 +5267,29 @@ struct VisionVolumeToolbar: View {
             Text("Room")
         }
         .help("The room you are in, its layouts, and the panels on its walls")
+    }
+
+    /// A Sculpture's picture in its menu (30 Nov 2026, Frode), by its id.
+    static func sculptureIcon(_ id: String) -> String {
+        switch id {
+        case "timeline": "rectangle.stack"
+        case "meaning": "brain"
+        case "themes": "tag"
+        case "concepts": "lightbulb"
+        case "authors": "person.2"
+        case "people": "person.3"
+        case "images": "photo"
+        case "constellation": "sparkles"
+        case "colours": "paintpalette"
+        case "weight": "scalemass"
+        case "landscape": "mountain.2"
+        case "citations": "quote.opening"
+        case "territory": "map"
+        case "faults": "bolt.horizontal"
+        case "exhibition": "building.columns"
+        case "chandelier": "light.cylindrical.ceiling"
+        default: "square.dashed"
+        }
     }
 
     /// The room's row: Documents first and Ask last; between them the
@@ -5370,15 +5432,11 @@ struct VisionVolumeToolbar: View {
             // what they share; only Hallway orders by time. Shapes, beside
             // it, is now the papers' own shape alone.
             Menu {
+                // Each with its picture (30 Nov 2026, Frode), ticked while it stands.
                 ForEach(model.shapeChoices) { choice in
-                    Button {
-                        model.volumeBarRequest = .init(action: .shape(choice.id))
-                    } label: {
-                        if model.currentShapeID == choice.id {
-                            Label(choice.title, systemImage: "checkmark")
-                        } else {
-                            Text(choice.title)
-                        }
+                    Toggle(isOn: Binding(get: { model.currentShapeID == choice.id },
+                                         set: { _ in model.volumeBarRequest = .init(action: .shape(choice.id)) })) {
+                        Label(choice.title, systemImage: Self.sculptureIcon(choice.id))
                     }
                     // Dimmed, never hidden, while its data is not there.
                     .disabled(!model.shapeAvailable.contains(choice.id))
@@ -5389,26 +5447,16 @@ struct VisionVolumeToolbar: View {
                 let inExhibition = model.currentShapeID == "exhibition"
                 // The Chandelier (27 Nov 2026) hangs from the ceiling always.
                 let inChandelier = model.currentShapeID == "chandelier"
-                Button {
-                    model.volumeBarRequest = .init(action: .toggleGrounded)
-                } label: {
-                    if !inChandelier, model.roomGrounded || (inExhibition && !model.roomCeiling) {
-                        Label("Connect to Ground", systemImage: "checkmark")
-                    } else {
-                        Text("Connect to Ground")
-                    }
+                Toggle(isOn: Binding(get: { !inChandelier && (model.roomGrounded || (inExhibition && !model.roomCeiling)) },
+                                     set: { _ in model.volumeBarRequest = .init(action: .toggleGrounded) })) {
+                    Label("Connect to Ground", systemImage: "arrow.down.to.line")
                 }
                 .disabled(inExhibition || inChandelier)
                 // Connect to Ceiling (9 Nov 2026): lines up to the ceiling,
                 // no plate there — in the Exhibition, in place of the stands.
-                Button {
-                    model.volumeBarRequest = .init(action: .toggleCeiling)
-                } label: {
-                    if model.roomCeiling || inChandelier {
-                        Label("Connect to Ceiling", systemImage: "checkmark")
-                    } else {
-                        Text("Connect to Ceiling")
-                    }
+                Toggle(isOn: Binding(get: { model.roomCeiling || inChandelier },
+                                     set: { _ in model.volumeBarRequest = .init(action: .toggleCeiling) })) {
+                    Label("Connect to Ceiling", systemImage: "arrow.up.to.line")
                 }
                 .disabled(inChandelier)
             } label: {
@@ -5418,21 +5466,25 @@ struct VisionVolumeToolbar: View {
             // Shapes: how each paper stands, wherever the Sculpture put it —
             // a card, a coloured sphere or title, a blob, a cover, Fast.
             Menu {
+                // Each with its picture (30 Nov 2026, Frode), ticked while worn.
                 ForEach(VisionModel.CardLook.allCases.filter { $0 != .cynapse }, id: \.self) { look in
-                    Button {
+                    Toggle(isOn: Binding(get: { model.roomCardLook == look }, set: { _ in
                         // A Shape chosen in the Fast FoT '26 hallway keeps
                         // the hallway and wears the Shape.
                         if model.openSeriesID != nil, model.hallwayStyle == .fot26 {
                             model.hallwayStyle = .fot26Cards
                         }
                         model.cardLook = look
-                    } label: {
-                        if model.roomCardLook == look {
-                            Label(look.title, systemImage: "checkmark")
-                        } else {
-                            Text(look.title)
-                        }
+                    })) {
+                        Label(look.title, systemImage: look.icon)
                     }
+                }
+                // Show Hidden (30 Nov 2026, Frode): at the list's foot.
+                Divider()
+                Button {
+                    model.volumeBarRequest = .init(action: .showHidden)
+                } label: {
+                    Label("Show Hidden", systemImage: "eye")
                 }
             } label: {
                 Text("Objects")
@@ -5512,8 +5564,15 @@ struct VisionVolumeToolbar: View {
             Toggle(isOn: Binding(get: { hyperbolic }, set: { on in
                 model.setHyperbolic(on, seriesID: seriesID)
             })) {
-                Label("Hyperbolic", systemImage: "circle.circle")
-                    .foregroundStyle(hyperbolic ? Color(red: 0.45, green: 0.6, blue: 1.0) : Color.primary)
+                // Its icon turns while Hyperbolic is laid (30 Nov 2026, Frode).
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.circle")
+                        .symbolEffect(.rotate, options: .repeat(.continuous), isActive: model.hyperbolicLoading)
+                        .symbolEffect(.pulse, options: .repeat(.continuous), isActive: model.hyperbolicLoading)
+                    Text("Hyperbolic")
+                }
+                .foregroundStyle(hyperbolic || model.hyperbolicLoading
+                                 ? Color(red: 0.45, green: 0.6, blue: 1.0) : Color.primary)
             }
             .toggleStyle(.button)
             .liveRing(hyperbolic)
@@ -7788,9 +7847,12 @@ struct VisionReaderView: View {
                     },
                     onSelection: { report in
                         if let report {
+                            // New words open the full menu at once (30 Nov
+                            // 2026, Frode), their information beside it — no
+                            // second pinch on the sphere asked for.
                             if dotSelection?.paragraphID != paragraph.id
                                 || dotSelection?.text != report.text {
-                                dotMenuOpen = false
+                                dotMenuOpen = true
                             }
                             dotSelection = VisionDotSelection(
                                 paragraphID: paragraph.id, text: report.text,
@@ -7983,6 +8045,14 @@ struct VisionReaderView: View {
 
     /// The panel leaves the reading for a window the reader can place
     /// anywhere in the room.
+    /// Where the words' card stands by the open menu.
+    private enum CardRoom { case above, right, left }
+    /// The card's room, in the reading's points: its width, and the height
+    /// kept clear above the menu for it.
+    private static let asideCardRoom = CGSize(width: 340, height: 240)
+    /// The menu's width, about.
+    private static let dotMenuWidth: CGFloat = 240
+
     private func tearOffContext(_ target: VisionContextTarget) {
         openWindow(id: "context", value: target)
         contextTarget = nil
@@ -7996,7 +8066,26 @@ struct VisionReaderView: View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
             if dotMenuOpen, let dot = dotSelection {
+                // The words' information stays with the full menu (30 Nov
+                // 2026, Frode) — above it where the page has room, else
+                // beside it on the side with room; never cut off by the
+                // page's edge.
+                let menuX = dotAnchor.x + 26
+                let room: CardRoom = dotAnchor.y - 6 > Self.asideCardRoom.height ? .above
+                    : menuX + Self.dotMenuWidth + 10 + Self.asideCardRoom.width <= size.width ? .right : .left
                 dotMenu(dot, doc: doc)
+                    .overlay(alignment: room == .right ? .topTrailing : .topLeading) {
+                        if let card = model.asideCard(docID: docID, concept: model.selectedConcepts[docID]?.first,
+                                                      wiki: dotWiki, side: 1) {
+                            let face = AsideCardView(card: card, onAside: { setAside(card, side: 1) })
+                                .frame(width: Self.asideCardRoom.width)
+                            switch room {
+                            case .above: face.alignmentGuide(.top) { $0[.bottom] + 10 }
+                            case .right: face.alignmentGuide(.trailing) { $0[.leading] - 10 }
+                            case .left: face.alignmentGuide(.leading) { $0[.trailing] + 10 }
+                            }
+                        }
+                    }
                     // A pinch on the menu is not a pinch elsewhere.
                     .simultaneousGesture(SpatialTapGesture().onEnded { _ in dotTouchedAt = .now })
                     .offset(x: dotAnchor.x + 26, y: dotAnchor.y - 6)
@@ -8520,10 +8609,12 @@ struct VisionReaderView: View {
     /// reader theme (Sepia, Cream, Night…), each a swatch of its paper with
     /// a line of its ink, the chosen one ringed.
     private var themeStrip: some View {
+        // High contrast (30 Nov 2026, Frode): every button white on a near-
+        // black ground, outlined, whatever the room behind or the reading.
         HStack(spacing: 10) {
-            Button { fontDelta = max(fontDelta - 1, -4) } label: { Text("A\u{2212}") }
-            Button { fontDelta = min(fontDelta + 1, 12) } label: { Text("A+") }
-            Button { fontDelta = 0 } label: { Text("Reset") }
+            Button { fontDelta = max(fontDelta - 1, -4) } label: { Self.contrastPill("A\u{2212}") }
+            Button { fontDelta = min(fontDelta + 1, 12) } label: { Self.contrastPill("A+") }
+            Button { fontDelta = 0 } label: { Self.contrastPill("Reset") }
             separator
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -8546,20 +8637,31 @@ struct VisionReaderView: View {
             Button {
                 themesOpen = false
             } label: {
-                Text("OK")
-                    .font(.callout.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 5)
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.6), lineWidth: 1.2))
-                    .contentShape(Capsule())
+                Self.contrastPill("OK")
             }
         }
         .font(.callout)
         .buttonStyle(.plain)
+        .foregroundStyle(Color.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassBackgroundEffect()
+        .background(RoundedRectangle(cornerRadius: 22).fill(Color(white: 0.07).opacity(0.94)))
+        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 22))
         .environment(\.colorScheme, .dark)
+    }
+
+    /// A high-contrast button face: white words in a white outline on a
+    /// near-black pill, a little brighter under the eye.
+    static func contrastPill(_ title: String) -> some View {
+        Text(title)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.black))
+            .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
+            .contentShape(Capsule())
+            .hoverEffect(.highlight)
     }
 
     private func themeSwatch(name: String, paper: Color?, ink: Color?, chosen: Bool,
@@ -8578,8 +8680,8 @@ struct VisionReaderView: View {
                     .strokeBorder(chosen ? Color.accentColor : Color.white.opacity(0.3),
                                   lineWidth: chosen ? 2 : 0.8))
                 Text(name)
-                    .font(.caption2)
-                    .foregroundStyle(chosen ? .primary : .secondary)
+                    .font(.caption2.weight(chosen ? .semibold : .regular))
+                    .foregroundStyle(Color.white.opacity(chosen ? 1 : 0.85))
                     .lineLimit(1)
             }
             .frame(width: 64)
@@ -10378,14 +10480,13 @@ private struct VisionSelectionMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            // The defined concepts the words name, kept up while the menu
-            // is (29 Nov 2026).
-            if !(model.selectedConcepts[docID] ?? []).isEmpty || wiki != nil {
-                SelectionConceptsList(concepts: model.selectedConcepts[docID] ?? [], wiki: wiki, opensLink: true)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                Divider().padding(.horizontal, 10)
-            }
+            // Lift and Note first (30 Nov 2026, Frode); the words' defined
+            // concept or Wikipedia's entry stands above the menu, apart.
+            // Lift (2 Nov 2026): the words up off the page, a card of their
+            // own in the room.
+            item("Lift", "arrow.up", action: onLift)
+            item("Note\u{2026}", "square.and.pencil", action: onNote)
+            Divider().padding(.horizontal, 10)
             if let quickAnswer {
                 Text(quickAnswer)
                     .font(.callout)
@@ -10396,9 +10497,6 @@ private struct VisionSelectionMenu: View {
                     .padding(.vertical, 6)
                 Divider().padding(.horizontal, 10)
             }
-            // Lift first (2 Nov 2026): the words up off the page, a card
-            // of their own in the room.
-            item("Lift", "arrow.up", action: onLift)
             // Read in the room: what the words connect to among its papers
             // — lines from the reading to them, or only them standing.
             if model.openDocIDs.contains(docID) {
@@ -10418,7 +10516,6 @@ private struct VisionSelectionMenu: View {
                         onHighlight(kind)
                     }
                 }
-                item("Note\u{2026}", "square.and.pencil", indent: true, action: onNote)
             }
             // The three copies (30 Nov 2026, Frode): the words; the words
             // with their BibTeX and place; the words with a link that opens
@@ -10647,7 +10744,18 @@ struct ExpandPictureCard: View {
     let asset: LiquidDoc.Asset
     static let height: CGFloat = 200
     let onDrag: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void
+    /// Scaled (30 Nov 2026, Frode): two hands pinching.
+    var onScale: (Float) -> Void = { _ in }
+    /// Snap to Wall: flat on the nearest wall.
+    var onSnap: () -> Void = {}
+    /// The corner handle dragged, as a reading's Scale.
+    var onResize: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void = { _, _ in }
+    /// Its ✕ at the foot-left: this picture put away.
+    var onClose: () -> Void = {}
+    /// Chosen by a pinch: its handle and Snap to Wall show.
+    @State private var chosen = false
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.physicalMetrics) private var metrics
 
     var body: some View {
         VStack(spacing: 6) {
@@ -10657,6 +10765,15 @@ struct ExpandPictureCard: View {
                     .scaledToFit()
                     .frame(height: Self.height)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                    // The reading's Scale arrows at its foot-right corner
+                    // (30 Nov 2026, Frode), while chosen: dragged, it scales.
+                    .overlay(alignment: .bottomTrailing) {
+                        if chosen { resizeHandle }
+                    }
+                    // Close in a circle at the foot-left (30 Nov 2026, Frode).
+                    .overlay(alignment: .bottomLeading) {
+                        if chosen { closeButton }
+                    }
             }
             if let alt = asset.alt, !alt.isEmpty {
                 Text(alt)
@@ -10664,14 +10781,64 @@ struct ExpandPictureCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
+            // Its wall (30 Nov 2026, Frode), while chosen.
+            if chosen {
+                Button { onSnap() } label: { VisionReaderView.contrastPill("Snap to Wall") }
+                    .buttonStyle(.plain)
+            }
         }
         .padding(10)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16)
+            .strokeBorder(Color.white.opacity(chosen ? 0.9 : 0), lineWidth: 2))
         .contentShape(RoundedRectangle(cornerRadius: 16))
         .hoverEffect(.highlight)
-        .onTapGesture { openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id)) }
+        // One pinch chooses it, two open it in its window (30 Nov 2026).
+        .onTapGesture(count: 2) { openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id)) }
+        .onTapGesture { chosen.toggle() }
         .modifier(ExpandDrag(onDrag: onDrag))
+        // Two hands pinching: larger or smaller by how far they spread.
+        .simultaneousGesture(MagnifyGesture().onEnded { onScale(Float($0.magnification)) })
         .help(asset.alt ?? "Open this picture")
+    }
+
+    /// The ✕ in a circle, as the handle's twin.
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.white)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.black.opacity(0.85)))
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .padding(6)
+        .accessibilityLabel("Close the picture")
+    }
+
+    /// The corner handle: the reading's Scale arrows on a dark disc.
+    private var resizeHandle: some View {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(Color.black.opacity(0.85)))
+            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+            .padding(6)
+            .contentShape(Circle())
+            .hoverEffect(.highlight)
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .immersiveSpace)
+                .onChanged { onResize(metres($0.translation3D), false) }
+                .onEnded { onResize(metres($0.translation3D), true) })
+            .accessibilityLabel("Scale the picture")
+    }
+
+    private func metres(_ t: Vector3D) -> SIMD3<Float> {
+        let m = { (v: Double) in Float(metrics.convert(CGFloat(v), to: .meters)) }
+        return [m(t.x), -m(t.y), m(t.z)]
     }
 }
 

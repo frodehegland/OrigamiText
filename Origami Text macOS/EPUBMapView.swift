@@ -127,6 +127,9 @@ struct EPUBMapItem: ItemProtocol {
     /// Color Spheres: the paper stands as a sphere of its colours, its
     /// title beneath and nothing else (2 Nov 2026).
     var look: VisionModel.CardLook = .cards
+    /// A Hyperbolic dot far from the reader: drawn without its name
+    /// (30 Nov 2026, Frode) — a smaller face, and fewer words to draw.
+    var hidesTitle = false
     /// How far an open card stands forward of its place: 3 cm, or enough
     /// to stand its verbs and menus clear in front of every card near it
     /// (2 Nov 2026) — a gathered star, a Shape's forward rows.
@@ -177,6 +180,7 @@ struct EPUBMapItem: ItemProtocol {
             && stamp == other.stamp && firstSentence == other.firstSentence
             && tagColors == other.tagColors && authorFaces == other.authorFaces
             && look == other.look && openLift == other.openLift
+            && hidesTitle == other.hidesTitle
             // Relative Size is not here: a card changes size in place,
             // eased by the tick (`MapCardTick.resize`), never rebuilt —
             // a rebuild blinks the room (4 Nov 2026).
@@ -1270,6 +1274,12 @@ struct EPUBMapView: View {
             arrangeInFront(fit: false)
         case .removeGhosts:
             removeGhosts()
+        case .showHidden:
+            // Everything put away with Hide This, back (as the Reveal All
+            // Concepts chit does).
+            hiddenConceptIDs = []
+            armMenu.setChipVisible(Self.revealConceptsChipID, false)
+            reload()
         case .toggleGrounded:
             toggleGrounded()
         case .toggleCeiling:
@@ -1725,21 +1735,7 @@ struct EPUBMapView: View {
                     items[i].author = "\(count) paper\(count == 1 ? "" : "s")"
                 }
             }
-            // Relative Size, asked in place: the card's measured sizes follow
-            // at once (the star's gaps, the lines' ends), and the tick eases
-            // its entity there.
-            let id = items[i].id
-            let target = items[i].sizeScale
-            if cardSizes.targetScale[id] != target {
-                cardSizes.targetScale[id] = target
-                if let built = cardSizes.builtScale[id], built > 0 {
-                    cardSizes.shownScale[id] = target
-                    let ratio = target / built
-                    if let base = cardSizes.builtBase[id] { cardSizes.base[id] = base * ratio }
-                    if let shown = cardSizes.builtShown[id] { cardSizes.shown[id] = shown * ratio }
-                    cardTick.resizePending = true
-                }
-            }
+            resizeInPlace(items[i])
         }
         updateSelectChips()
         rebuildDeepRank()
@@ -2281,6 +2277,9 @@ struct EPUBMapView: View {
         // The one chit worn while the others rest (9 Nov 2026): Hide
         // Toolbar / Show Toolbar, on the left forearm (Swap Arms moves it).
         + [ArmMenu.Chip(id: EPUBMapView.toolbarChipID, title: "Hide Toolbar", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
+           // Deselect (30 Nov 2026, Frode): beside it, always worn.
+           ArmMenu.Chip(id: EPUBMapView.deselectChipID, title: "Deselect", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside)]
         // Floating's own (30 Nov 2026), standing only while it does.
         + EPUBMapView.floatingChips,
@@ -2296,8 +2295,86 @@ struct EPUBMapView: View {
         model.openSeriesID != nil && model.hallwayStyle == .floating
     }
 
+    /// Relative Size, asked in place: the card's measured sizes follow at
+    /// once (the star's gaps, the lines' ends), and the tick eases its
+    /// entity there — never a rebuild.
+    private func resizeInPlace(_ item: EPUBMapItem) {
+        let id = item.id
+        let target = item.sizeScale
+        guard cardSizes.targetScale[id] != target else { return }
+        cardSizes.targetScale[id] = target
+        guard let built = cardSizes.builtScale[id], built > 0 else { return }
+        cardSizes.shownScale[id] = target
+        let ratio = target / built
+        if let base = cardSizes.builtBase[id] { cardSizes.base[id] = base * ratio }
+        if let shown = cardSizes.builtShown[id] { cardSizes.shown[id] = shown * ratio }
+        cardTick.resizePending = true
+    }
+
+    /// Hyperbolic's pinch, without rebuilding the room (30 Nov 2026, Frode:
+    /// "very slow"): a dot brought to the centre moves and resizes every
+    /// dot, nothing more — so only their places and sizes are asked again,
+    /// and the threads; the room's records, frames and concepts stand.
+    private func relayHyperbolic() {
+        NodeGlide.open()
+        placeHyperbolic()
+        for item in items where floating.hyperbolicBase[item.id] != nil { resizeInPlace(item) }
+        conceptConnectionLines.rebuild(items: items, edges: conceptEdges())
+    }
+
     /// Floating as hyperbolic space (30 Nov 2026): the toolbar's toggle.
     private var isHyperbolic: Bool { isFloating && model.hyperbolicRoom }
+
+    /// Whether the toolbar was hidden before the first reading opened.
+    @State private var toolbarBeforeReading: Bool?
+
+    /// A reading fully open hides the toolbar (30 Nov 2026, Frode); the
+    /// last one folded back, it stands again as it stood before.
+    private func readingClearsToolbar(_ reading: Bool) {
+        if reading {
+            guard toolbarBeforeReading == nil else { return }
+            toolbarBeforeReading = model.toolbarHidden
+            model.toolbarHidden = true
+        } else {
+            guard let before = toolbarBeforeReading else { return }
+            toolbarBeforeReading = nil
+            model.toolbarHidden = before
+        }
+        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+        syncVolumeBar()
+    }
+
+    /// The panels and the toolbar as they stood before Hyperbolic.
+    @State private var beforeHyperbolic: (panelsOff: Bool, toolbarHidden: Bool)?
+
+    /// Hyperbolic clears the room (30 Nov 2026, Frode: "the rendering is
+    /// slow"): on, the panels and the toolbar go — Leave Hyperbolic and
+    /// Show Toolbar on the left arm stay; off, each comes back as it stood.
+    private func hyperbolicClearsRoom(_ on: Bool) {
+        let frames = RoomFrames.shared
+        if on {
+            if beforeHyperbolic == nil {
+                beforeHyperbolic = (frames.panelsOff, model.toolbarHidden)
+            }
+            frames.panelsOff = true
+            // The toolbar stays while Hyperbolic loads, its icon turning
+            // (`hyperbolicHidesToolbar` sends it away after).
+        } else {
+            guard let before = beforeHyperbolic else { return }
+            beforeHyperbolic = nil
+            frames.panelsOff = before.panelsOff
+            model.toolbarHidden = before.toolbarHidden
+        }
+        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+        syncVolumeBar()
+    }
+
+    /// Hyperbolic laid: the toolbar steps aside.
+    private func hyperbolicHidesToolbar() {
+        model.toolbarHidden = true
+        armMenu.setChipTitle(Self.toolbarChipID, "Show Toolbar")
+        syncVolumeBar()
+    }
 
     /// Floating drawn as Cynapse dots: by its chit, and always hyperbolic.
     private var floatingDots: Bool { isFloating && (floating.cynapse || model.hyperbolicRoom) }
@@ -2312,6 +2389,9 @@ struct EPUBMapView: View {
     static let floatMoreConceptsChipID = "float.concepts.more"
     static let floatCynapseChipID = "float.cynapse"
     static let floatLeaveHyperbolicChipID = "float.hyperbolic.leave"
+    /// Lines or Part Focus (30 Nov 2026, Frode): how what is chosen shows
+    /// what it is joined to — threads, or the rest faded.
+    static let floatPartFocusChipID = "float.partfocus"
     static func floatShapeChipID(_ kind: String, _ shape: FloatingShape) -> String {
         "float.\(kind).shape.\(shape.rawValue)"
     }
@@ -2331,6 +2411,8 @@ struct EPUBMapView: View {
             ArmMenu.Chip(id: floatShapeChipID("concepts", $0), title: $0.title, side: .right,
                          group: floatConceptsShapesChipID)
         }
+        // Beyond the right arm's others.
+        + [ArmMenu.Chip(id: floatPartFocusChipID, title: "Lines", side: .right)]
     }
 
     /// Whether the forearms wear their chips. Off for now at Frode's
@@ -2342,6 +2424,8 @@ struct EPUBMapView: View {
     /// where a watch would be read, or beneath. The placement is an
     /// experiment (9 Nov 2026): change this to try the other.
     static let toolbarChipID = "map.arm.toolbar"
+    /// Deselect: every chosen card let go, as the bar's Select ▸ None.
+    static let deselectChipID = "map.arm.deselect"
     static let toolbarChipUnderside = false
 
     /// The Settings' Swap Arms toggle — every chip on the opposite
@@ -2987,16 +3071,32 @@ struct EPUBMapView: View {
             // stands its cards again.
             .onChange(of: model.volumeStamp) { reload() }
             .onChange(of: model.hyperbolicRoom) {
-                floating.hyperbolicCentre = .zero
-                floating.ball = nil
-                NodeGlide.open()
-                reload()
+                // Loading (30 Nov 2026, Frode): the bar's Hyperbolic icon
+                // turns while the room is laid — the bar standing meanwhile,
+                // and stepping aside only once Hyperbolic stands.
+                let on = model.hyperbolicRoom
+                model.hyperbolicLoading = true
+                hyperbolicClearsRoom(on)
+                Task { @MainActor in
+                    // A frame for the icon to start turning, then the lay-out.
+                    try? await Task.sleep(for: .milliseconds(60))
+                    floating.hyperbolicCentre = .zero
+                    floating.ball = nil
+                    floating.gatheredPlaces = [:]
+                    NodeGlide.open()
+                    reload()
+                    // Resumed only once the main thread is free: the room laid.
+                    try? await Task.sleep(for: .milliseconds(500))
+                    model.hyperbolicLoading = false
+                    if on, model.hyperbolicRoom { hyperbolicHidesToolbar() }
+                }
             }
             .onChange(of: model.shownZones) { reload() }
             .onChange(of: armMenuInverted) {
                 armMenu.setInverted(armMenuInverted)
             }
             .onChange(of: model.openDocIDs) {
+                readingClearsToolbar(!model.openDocIDs.isEmpty)
                 reload()
             }
             // A book opened from the shelf, from Files, or from a link:
@@ -3324,10 +3424,21 @@ struct EPUBMapView: View {
         // Gather (9 Nov 2026, Frode): every card neither chosen nor gathered
         // stands at half strength while the star is drawn in — eased in
         // place by the tick, never rebuilt.
-        cardTick.dimmedIDs = relationShown?.gathered == true
-            ? Set(items.lazy.filter { !$0.showsAbstract && !$0.isExhibited }.map(\.id).filter {
+        if relationShown?.gathered == true {
+            cardTick.dimmedIDs = Set(items.lazy.filter { !$0.showsAbstract && !$0.isExhibited }.map(\.id).filter {
                 !selectedIDs.contains($0) && !gatheredIDs.contains($0) && $0 != relationShown?.from })
-            : []
+            cardTick.dimOpacity = MapCardTick.dimmedOpacity
+        } else if let joined = partFocusJoined() {
+            // Part Focus (30 Nov 2026, Frode): what is chosen, and what it
+            // is joined to, stand; every other article and concept fades.
+            cardTick.dimmedIDs = Set(items.lazy.filter { item in
+                !joined.contains(item.id)
+                    && (item.kind == .article || floating.conceptArticles[item.id] != nil)
+            }.map(\.id))
+            cardTick.dimOpacity = MapCardTick.partFocusOpacity
+        } else {
+            cardTick.dimmedIDs = []
+        }
         var view = Engine(
             items,
             connectionEdgeCount,
@@ -3378,6 +3489,10 @@ struct EPUBMapView: View {
                 if Self.isConceptPill(item) {
                     guard item.isSelected, !item.isGhost else { return AnyView(EmptyView()) }
                     let gathered = keywordModes[item.id] == .gather
+                    // Bring Back (30 Nov 2026, Frode): a concept carried out
+                    // of a frame or panel, standing in the room, goes home
+                    // to its slot — as a double tap on its shadow does.
+                    let home = RoomFrames.shared.frameID(pulling: item.id)
                     // In Floating (30 Nov 2026, Frode): the silver sphere
                     // under the chosen concept, its choices unfolding above.
                     if isFloating {
@@ -3385,6 +3500,10 @@ struct EPUBMapView: View {
                         return AnyView(
                             ReadingSphereMenu {
                                 Button(gathered ? "Send Back" : "Gather") { setKeywordMode(.gather, on: item) }
+                                // "Put Back" on the sphere (30 Nov 2026, Frode).
+                                if let home {
+                                    Button("Put Back") { RoomFrames.shared.bringBack(item.id, to: home) }
+                                }
                                 Button("Hide This") { hideConcept(item.id) }
                                 Button(focusing ? "Show All" : "Focus") { floatingFocus(item) }
                                 Button("Select Connected") { floatingSelectConnected(item) }
@@ -3392,14 +3511,20 @@ struct EPUBMapView: View {
                             .scaleEffect(0.5, anchor: .top))
                     }
                     return AnyView(
-                        Button(gathered ? "Gathered" : "Gather") { setKeywordMode(.gather, on: item) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .font(.caption)
-                            .tint(gathered ? .accentColor : nil)
-                            .help(gathered ? "Send the gathered papers home"
-                                           : "Gather — draw the papers that use this concept round it")
-                            .scaleEffect(0.5, anchor: .top))
+                        HStack(spacing: 8) {
+                            Button(gathered ? "Gathered" : "Gather") { setKeywordMode(.gather, on: item) }
+                                .tint(gathered ? .accentColor : nil)
+                                .help(gathered ? "Send the gathered papers home"
+                                               : "Gather — draw the papers that use this concept round it")
+                            if let home {
+                                Button("Bring Back") { RoomFrames.shared.bringBack(item.id, to: home) }
+                                    .help("Put this concept back in its place in the frame it came from")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .scaleEffect(0.5, anchor: .top))
                 }
                 // Any other chosen card shows its verbs beneath it while
                 // it is the one most recently chosen — a citation once
@@ -4128,13 +4253,16 @@ struct EPUBMapView: View {
                 let pictures = model.expandPictures(of: docID).map { asset in
                     let width = min(max(ExpandPictureCard.height * model.pictureAspect(asset), 120), 520) + 20
                     return ReaderPanels.ExpandCard(id: "picture:" + asset.id,
-                                                   size: CGSize(width: width, height: ExpandPictureCard.height + 44)) { drag in
-                        AnyView(ExpandPictureCard(docID: docID, asset: asset, onDrag: drag).environment(model))
+                                                   size: CGSize(width: max(width, 260), height: ExpandPictureCard.height + 88)) { actions in
+                        AnyView(ExpandPictureCard(docID: docID, asset: asset, onDrag: actions.drag,
+                                                  onScale: actions.scale, onSnap: actions.snap,
+                                                  onResize: actions.resize,
+                                                  onClose: actions.close).environment(model))
                     }
                 }
                 let texts = (model.expandNotes(of: docID) + model.expandReferences(of: docID)).map { item in
-                    ReaderPanels.ExpandCard(id: item.id, size: ExpandTextCard.size) { drag in
-                        AnyView(ExpandTextCard(item: item, onDrag: drag))
+                    ReaderPanels.ExpandCard(id: item.id, size: ExpandTextCard.size) { actions in
+                        AnyView(ExpandTextCard(item: item, onDrag: actions.drag))
                     }
                 }
                 return (pictures, texts)
@@ -4144,6 +4272,8 @@ struct EPUBMapView: View {
             readerPanels.tableBelow = { [roomSurfaces] place in
                 roomSurfaces.tableTop(under: place)
             }
+            // An Expand picture's Snap to Wall finds the wall as the panels do.
+            readerPanels.wallNear = { place, reach in RoomFrames.shared.wallNear(place, reach) }
             readerPanels.tableSpot = { [roomSurfaces] head, forward in
                 roomSurfaces.tableSpot(before: head, facing: forward)
             }
@@ -4940,11 +5070,11 @@ struct EPUBMapView: View {
                 .font(roomFont(item, size: 5 * s, design: .default))
                 .foregroundStyle(roomInk(item, Color(white: 0.75), dimmed: 0.75))
         }
-        .padding(.horizontal, 9 * s)
-        .padding(.vertical, 6 * s)
-        .background(RoundedRectangle(cornerRadius: 8 * s).fill(Color(white: 0.07).opacity(0.94)))
-        .overlay(RoundedRectangle(cornerRadius: 8 * s)
-            .strokeBorder(item.isSelected ? Color.white.opacity(0.9) : colour, lineWidth: 1.4 * s))
+        .padding(.horizontal, 12 * s)
+        .padding(.vertical, 7 * s)
+        // In a glass tube (30 Nov 2026, Frode): the words alone on its face,
+        // the tube itself made in RealityKit behind them (`colourTube`).
+        .background(Color.white.opacity(0.01))
     }
 
     /// Color Spheres' face: room for the sphere — a real one, made in
@@ -5019,8 +5149,10 @@ struct EPUBMapView: View {
         let s = Self.crisp
         let colour = item.kind == .article ? Self.cynapseArticle : Self.cynapseConcept
         let row = 11 * s
+        // Far from the reader in Hyperbolic, the dot alone (30 Nov 2026).
+        let named = !item.hidesTitle || item.isSelected
         VStack(spacing: 2 * s) {
-            Color.clear.frame(height: row)
+            if named { Color.clear.frame(height: row) }
             // Solid colour only (30 Nov 2026): a soft halo faded to clear
             // read on the headset as black discs, so the glow is rings of
             // the colour round a white core, nothing see-through.
@@ -5038,20 +5170,20 @@ struct EPUBMapView: View {
                 }
             }
             .frame(width: 24 * s, height: 24 * s)
+            if named {
             Text(item.isSelected ? item.title : shortTitle(item.title))
                 .font(.system(size: 4.2 * s, design: .monospaced))
                 .foregroundStyle(Color(white: item.isSelected ? 0.97 : 0.72))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .frame(width: 64 * s, height: row, alignment: .top)
+            }
         }
     }
 
     /// Cynapse's two colours: its answers' amber and its questions' blue.
     static let cynapseArticle = Color(red: 1.0, green: 0.7, blue: 0.25)
     static let cynapseConcept = Color(red: 0.36, green: 0.52, blue: 1.0)
-    /// How many of a concept's articles Cynapse threads it to.
-    static let cynapseThreads = 5
 
     /// The authors beneath a sphere or a coloured title, in light grey:
     /// the first (and "…" for more) while closed, every one when chosen.
@@ -5520,7 +5652,16 @@ struct EPUBMapView: View {
             body.addChild(fastPlates(for: item, facePoints: facePoints,
                                      size: SIMD2(extents.x * grown, extents.y * grown)))
         }
-        if !fast {
+        // A Cynapse dot: its one face, always turned to the reader — no back
+        // face for the turner to make, no byline waiting beneath (30 Nov
+        // 2026: three live attachments a dot, round the reader, made
+        // Hyperbolic slow).
+        if !fast, item.wearsCynapse {
+            let frontFace = face(back: false)
+            frontFace.components.set(BillboardComponent())
+            body.addChild(frontFace)
+        }
+        if !fast, !item.wearsCynapse {
         let frontFace = face(back: false)
         let backFace = face(back: true)
         // Color Spheres: the words beneath a sphere turn to the reader
@@ -5633,6 +5774,12 @@ struct EPUBMapView: View {
         if Self.isConceptPill(item), item.isSelected, !isPersonConcept(item) {
             body.addChild(Self.conceptGlass(width: extents.x * grown, height: extents.y * grown,
                                             tint: model.conceptKindColour(item.title)))
+        }
+        // A colour's marker stands in a glass tube (30 Nov 2026, Frode).
+        if item.id.hasPrefix(Self.tagHubPrefix) {
+            body.addChild(Self.colourTube(width: extents.x * grown, height: extents.y * grown,
+                                          tint: Self.color(hex: item.paintColours.first ?? "#FFFFFF"),
+                                          selected: item.isSelected))
         }
 
         // A chosen citation is solid in the room, not only in paint: an
@@ -5770,9 +5917,14 @@ struct EPUBMapView: View {
         }
         // Cynapse (30 Nov 2026): every concept threaded to the articles
         // naming it — a handful each, so the web stays light.
-        if floatingDots {
+        if floatingDots, !floating.partFocus {
+            // Cynapse and Hyperbolic (30 Nov 2026, Frode): threads only from
+            // what is chosen — a concept to every article naming it, an
+            // article to every concept it names; none while nothing is.
+            let chosen = Set(items.filter(\.isSelected).map(\.id))
             for (concept, articles) in floating.conceptArticles {
-                for article in articles.sorted().prefix(Self.cynapseThreads) {
+                for article in articles.sorted()
+                where chosen.contains(concept) || chosen.contains(article) {
                     edges.append((from: concept, to: article))
                 }
             }
@@ -6532,6 +6684,46 @@ struct EPUBMapView: View {
 
     /// A chosen concept's glass body: sized to the pill's face (less the
     /// breath of air round it), its front just behind the words.
+    /// A colour's marker in a glass tube (30 Nov 2026, Frode): as the chosen
+    /// concept's glass, but a cylinder lying along the words, its ends cut
+    /// flat — a tube, not a pill — clear with a breath of its colour, the
+    /// colour's outline round it, white while chosen.
+    static func colourTube(width: Float, height: Float, tint: Color, selected: Bool) -> Entity {
+        let h = max(height, 0.01)
+        let w = max(width, h)
+        let mesh = MeshResource.generateCylinder(height: w, radius: h / 2)
+        var material = PhysicallyBasedMaterial()
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        UIColor(tint).getRed(&r, green: &g, blue: &b, alpha: &a)
+        material.baseColor = .init(tint: UIColor(red: r * 0.5 + 0.5, green: g * 0.5 + 0.5,
+                                                 blue: b * 0.5 + 0.5, alpha: 1))
+        material.roughness = .init(floatLiteral: 0.06)
+        material.metallic = .init(floatLiteral: 0)
+        material.clearcoat = .init(floatLiteral: 1)
+        material.clearcoatRoughness = .init(floatLiteral: 0.02)
+        material.specular = .init(floatLiteral: 1)
+        material.blending = .transparent(opacity: .init(floatLiteral: 0.26))
+        let tube = ModelEntity(mesh: mesh, materials: [material])
+        tube.name = "colour.tube"
+        tube.components.set(EnvironmentLightingConfigurationComponent(environmentLightingWeight: 1))
+        // Lying along the words; its front just behind the face.
+        tube.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
+        tube.position = SIMD3<Float>(0, 0, 0.003 - h / 2 - 0.0008)
+        // The outline, a touch outside the glass so the two never fight —
+        // square-ended, as the tube is seen from the front.
+        let clear: Float = 0.003
+        let ring = Entity()
+        ring.components.set(ViewAttachmentComponent(rootView:
+            RoundedRectangle(cornerRadius: 3)
+                .strokeBorder((selected ? Color.white : tint).opacity(0.95), lineWidth: selected ? 2 : 1.6)
+                .frame(width: CGFloat(w + clear) * 1360, height: CGFloat(h + clear) * 1360)
+                .allowsHitTesting(false)))
+        // Upright again inside the turned tube.
+        ring.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(0, 0, 1))
+        tube.addChild(ring)
+        return tube
+    }
+
     static func conceptGlass(width: Float, height: Float, tint: Color?) -> Entity {
         // The pill's 2-point breath each side, in the room's metres.
         let air: Float = 4 * 1.36 / 1000
@@ -8401,6 +8593,23 @@ struct EPUBMapView: View {
         let reader = spaceShift + documentsShift
         var leaning: Set<String> = []
         var stands: [String: String] = [:]
+        // The Chandelier's concepts hang under a few papers only (30 Nov
+        // 2026): every label is a live attachment, and six under each of a
+        // series' 150 papers — 900 at once, each paper's document read to
+        // find them — brought the headset down. The chosen papers first,
+        // then those nearest the reader, up to `chandelierPapers`.
+        var hangsUnder: Set<String> = []
+        if chandeliering {
+            let eye = faceTurner.headPose()?.position ?? reader + SIMD3<Float>(0, 1.6, 0)
+            let papers = built.filter {
+                $0.kind == .article && !$0.isGhost && !$0.isAside && $0.position != nil
+            }
+            let ordered = papers.sorted {
+                if $0.isSelected != $1.isSelected { return $0.isSelected }
+                return simd_distance($0.position ?? eye, eye) < simd_distance($1.position ?? eye, eye)
+            }
+            hangsUnder = Set(ordered.prefix(Self.chandelierPapers).map(\.id))
+        }
         for index in built.indices {
             let item = built[index]
             guard item.kind == .article, !item.isGhost, !item.isAside,
@@ -8413,7 +8622,7 @@ struct EPUBMapView: View {
                 }
             }
             if grounded { stands[item.id] = item.tagColors.first ?? "" }
-            if chandeliering {
+            if chandeliering, hangsUnder.contains(item.id) {
                 let named = chandelierConcepts(item.id) {
                     if let known = pieceOf { return known }
                     let index = model.roomPieceIndex()
@@ -8630,6 +8839,9 @@ struct EPUBMapView: View {
         Self.chandelierConceptCache[id] = hung
         return hung
     }
+
+    /// How many papers the Chandelier hangs concepts under at once.
+    static let chandelierPapers = 8
 
     /// Read once a paper: its concepts do not change while the room stands.
     private static var chandelierConceptCache: [String: [RoomChandelierConcepts.Concept]] = [:]
@@ -10276,7 +10488,7 @@ struct EPUBMapView: View {
             items.first(where: { $0.id == id })?.title
                 ?? String(id.split(separator: ":", maxSplits: 1).last ?? Substring(id))
         }
-        frames.venue = model.openJournalVenue
+        frames.venue = model.openJournalVenue ?? RoomFrames.sharedVenue
         frames.install(in: content)
     }
 
@@ -10308,7 +10520,13 @@ struct EPUBMapView: View {
     /// out of it; the pulled-out stand loose where they were let go.
     private func layFrameMembers(people: [String: (name: String, count: Int)], selected: Set<String>) {
         let frames = RoomFrames.shared
-        if frames.venue != model.openJournalVenue { frames.venue = model.openJournalVenue }
+        let venue = model.openJournalVenue ?? RoomFrames.sharedVenue
+        if frames.venue != venue { frames.venue = venue }
+        // Each panel's own plane as its members are (30 Nov 2026): shown
+        // whenever its place is known, however late that came; and out of
+        // Focus, the panels' layer itself on.
+        frames.syncShown()
+        if model.readingDeskDocID == nil, !frames.root.isEnabled { frames.root.isEnabled = true }
         var laidFrames: Set<String> = []
         // What the panels hold is theirs alone: no frame of a kind gathers
         // it, nor raises another of it (18 Nov 2026, Frode).
@@ -10547,15 +10765,28 @@ struct EPUBMapView: View {
             paper.position.map { (paper.id, ($0, paper.isSelected)) }
         })
         let columns = max(1, Int(ceil(Double(papers.count).squareRoot() * 1.4)))
+        // In Hyperbolic the dots stand close (30 Nov 2026, Frode): a third
+        // of the cards' pitch, just under the concept.
+        let tight: Float = isHyperbolic ? 0.35 : 1
         var xyz: [String: SIMD3<Float>] = [:]
         for (index, paper) in papers.enumerated() {
             let column = index % columns
             let row = index / columns
             let inRow = min(columns, papers.count - row * columns)
             xyz[paper.id] = SIMD3<Float>(
-                anchor.x + (Float(column) - Float(inRow - 1) / 2) * Self.columnPitch,
-                anchor.y - 0.12 - Float(row) * Self.rowPitch,
-                anchor.z - 0.08)
+                anchor.x + (Float(column) - Float(inRow - 1) / 2) * Self.columnPitch * tight,
+                anchor.y - (isHyperbolic ? 0.06 : 0.12) - Float(row) * Self.rowPitch * tight,
+                anchor.z - (isHyperbolic ? 0.02 : 0.08))
+        }
+        // Hyperbolic lays every place afresh on each rebuild, so the
+        // Gather's are kept apart and win there; and the papers are not
+        // chosen, so no threads run from each.
+        if isHyperbolic {
+            floating.gatheredPlaces.merge(xyz) { $1 }
+            NodeGlide.open()
+            reload()
+            updateStandingChips()
+            return
         }
         // The gathered papers stand chosen, ready for Layout or a Shape.
         // Chosen directly, not tapped: a tap would also raise each one's
@@ -10572,6 +10803,13 @@ struct EPUBMapView: View {
     /// or not as it was then.
     private func returnGathered(from conceptID: String) {
         guard let from = gatheredFrom.removeValue(forKey: conceptID), !from.isEmpty else { return }
+        // Hyperbolic: the papers back to the ball's own places.
+        if !floating.gatheredPlaces.isEmpty {
+            for id in from.keys { floating.gatheredPlaces[id] = nil }
+            NodeGlide.open()
+            reload()
+            return
+        }
         var moved: [EPUBMapItem] = []
         for index in items.indices {
             guard let was = from[items[index].id] else { continue }
@@ -10706,24 +10944,71 @@ struct EPUBMapView: View {
                 - SIMD3<Float>(0, HyperbolicSpace.ballDrop, 0)
             floating.ball = (centre, right, forward)
         }
+        placeHyperbolic()
+    }
+
+    /// Part Focus's standing set: what is chosen and what it is joined to —
+    /// a chosen concept's articles, the concepts naming a chosen article.
+    /// Nil when Part Focus is off or nothing is chosen.
+    private func partFocusJoined() -> Set<String>? {
+        guard floatingDots, floating.partFocus else { return nil }
+        let chosen = Set(items.lazy.filter(\.isSelected).map(\.id))
+        guard !chosen.isEmpty else { return nil }
+        var joined = chosen
+        for (concept, articles) in floating.conceptArticles {
+            if chosen.contains(concept) { joined.formUnion(articles) }
+            if !articles.isDisjoint(with: chosen) { joined.insert(concept) }
+        }
+        return joined
+    }
+
+    /// How much larger Part Focus draws what stands in Hyperbolic.
+    static let partFocusGrowth: Float = 1.35
+    /// Part Focus's outer orbit for what fades, against the ball's radius.
+    static let partFocusOrbit: Float = 1.35
+    /// Within this of the reader's head a Hyperbolic dot shows its name.
+    static let titleReach: Float = 0.5
+
+    /// Every Hyperbolic dot at its place and size in the ball, as seen with
+    /// the present centre.
+    private func placeHyperbolic() {
         guard let ball = floating.ball else { return }
         let r = HyperbolicSpace.ballRadius
         // The way from the eyes to the toolbar kept clear (30 Nov 2026): a
         // dot standing on it would take the pinch meant for the bar.
         let eye = faceTurner.headPose()?.position
         let bar = model.toolbarHidden ? nil : model.toolbarAnchor?.bottom
+        // Part Focus (30 Nov 2026, Frode): what stands is a little larger.
+        let standing = partFocusJoined()
         for index in items.indices {
             guard let base = floating.hyperbolicBase[items[index].id] else { continue }
             let p = HyperbolicSpace.seen(base, centre: floating.hyperbolicCentre)
             // The ball's −z runs away from the reader.
             let offset = ball.right * Float(p.x) + SIMD3<Float>(0, Float(p.y), 0) - ball.forward * Float(p.z)
             var place = ball.centre + offset * r
+            // Part Focus (30 Nov 2026, Frode): what fades goes out to an
+            // orbit beyond the ball, keeping its bearing from the centre.
+            if let standing, !standing.contains(items[index].id) {
+                let out = place - ball.centre
+                let length = simd_length(out)
+                let bearing = length > 1e-4 ? out / length : -ball.forward
+                place = ball.centre + bearing * r * Self.partFocusOrbit
+            }
             if let eye, let bar {
                 place = Self.clearOfLine(place, from: eye, to: bar + SIMD3<Float>(0, 0.05, 0), by: 0.45)
             }
-            items[index].position = place
             items[index].sizeScale = HyperbolicSpace.scale(at: p)
+                * (standing?.contains(items[index].id) == true ? Self.partFocusGrowth : 1)
+            // Drawn in by a Gather: beside the concept, at a readable size.
+            if let gathered = floating.gatheredPlaces[items[index].id] {
+                place = gathered
+                items[index].sizeScale = max(items[index].sizeScale, 0.6)
+            }
+            items[index].position = place
             items[index].look = .cynapse
+            // Its name only near the reader (30 Nov 2026, Frode).
+            let far = eye.map { simd_distance($0, place) > Self.titleReach } ?? false
+            if items[index].hidesTitle != far { items[index].hidesTitle = far }
         }
     }
 
@@ -10834,16 +11119,21 @@ struct EPUBMapView: View {
         armMenu.setChipVisible(Self.floatArticlesPlaceChipID, on)
         armMenu.setChipVisible(Self.floatArticlesShapesChipID, on)
         armMenu.setChipVisible(Self.floatConceptsPlaceChipID, on)
-        armMenu.setChipVisible(Self.floatConceptsShapesChipID, on)
+        // No Concept Shapes in Hyperbolic (30 Nov 2026, Frode): the ball
+        // lays the concepts itself.
+        let shapesOffered = on && !isHyperbolic
+        armMenu.setChipVisible(Self.floatConceptsShapesChipID, shapesOffered)
         armMenu.setChipVisible(Self.floatMoreConceptsChipID, on)
         armMenu.setChipVisible(Self.floatCynapseChipID, on)
         armMenu.setChipVisible(Self.floatLeaveHyperbolicChipID, on && model.hyperbolicRoom)
+        armMenu.setChipVisible(Self.floatPartFocusChipID, on)
+        armMenu.setChipTitle(Self.floatPartFocusChipID, floating.partFocus ? "Part Focus" : "Lines")
         armMenu.setChipActive(Self.floatCynapseChipID, floating.cynapse)
         for shape in FloatingShape.allCases {
             let articleID = Self.floatShapeChipID("articles", shape)
             let conceptID = Self.floatShapeChipID("concepts", shape)
             armMenu.setChipVisible(articleID, on && floating.shapesOpen == "articles")
-            armMenu.setChipVisible(conceptID, on && floating.shapesOpen == "concepts")
+            armMenu.setChipVisible(conceptID, shapesOffered && floating.shapesOpen == "concepts")
             armMenu.setChipActive(articleID, floating.articlesCentre && floating.articleShape == shape)
             armMenu.setChipActive(conceptID, floating.conceptsCentre && floating.conceptShape == shape)
         }
@@ -10864,6 +11154,7 @@ struct EPUBMapView: View {
         case Self.floatConceptsPlaceChipID: floating.conceptsCentre.toggle()
         case Self.floatMoreConceptsChipID: floating.conceptLimit += 150
         case Self.floatCynapseChipID: floating.cynapse.toggle()
+        case Self.floatPartFocusChipID: floating.partFocus.toggle()
         case Self.floatLeaveHyperbolicChipID:
             // The way out from the arm, whatever stands before the bar.
             model.setHyperbolic(false, seriesID: model.openSeriesID)
@@ -11175,13 +11466,17 @@ struct EPUBMapView: View {
             let willSelect = !item.isSelected
             // Hyperbolic: a dot pinched comes to the ball's centre; the
             // centred one pinched again, the series comes home.
+            // Cynapse's threads follow what is chosen too: rebuilt on a pinch.
+            if floatingDots, !isHyperbolic { Task { @MainActor in reload() } }
             if isHyperbolic, let base = floating.hyperbolicBase[item.id] {
                 let centred = simd_distance(floating.hyperbolicCentre, base) < 1e-6
                 if willSelect || centred {
                     floating.hyperbolicCentre = willSelect ? base : .zero
                     NodeGlide.open()
-                    Task { @MainActor in reload() }
                 }
+                // Laid again either way — the threads follow what is chosen —
+                // but the room is not rebuilt.
+                Task { @MainActor in relayHyperbolic() }
             }
             // The bar's second row turns to the card just chosen.
             if willSelect { cardSizes.barItemID = item.id }
@@ -11551,6 +11846,9 @@ struct EPUBMapView: View {
             armMenu.setChipActive(Self.onlyOverlapChipID, onlyOverlap)
             reload()
             foldLists()
+            return true
+        case Self.deselectChipID:
+            deselectEverything()
             return true
         case Self.toolbarChipID:
             // The bar away altogether, or back (9 Nov 2026).
@@ -14409,7 +14707,9 @@ struct ReaderPadGrabRow: View {
             .frame(width: width, height: 16)
             .padding(.vertical, 22)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .immersiveSpace)
+            // From the pinch itself (30 Nov 2026, Frode): the reading turns
+            // to the reader as the bar is pinched, before any move.
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .immersiveSpace)
                 .onChanged { onDrag(metres($0.translation3D), place($0.location3D), false) }
                 .onEnded { onDrag(metres($0.translation3D), place($0.location3D), true) })
             .accessibilityLabel("Move the reading")
@@ -15458,8 +15758,24 @@ final class ReaderPanels {
     struct ExpandCard {
         let id: String
         let size: CGSize
-        let view: (_ onDrag: @escaping (SIMD3<Float>, Bool) -> Void) -> AnyView
+        let view: (_ actions: ExpandActions) -> AnyView
     }
+
+    /// What an Expand card can ask of the room: to be carried, scaled by a
+    /// factor, or snapped flat to the nearest wall (30 Nov 2026, Frode).
+    struct ExpandActions {
+        let drag: (SIMD3<Float>, Bool) -> Void
+        let scale: (Float) -> Void
+        let snap: () -> Void
+        /// The corner handle dragged: the hand's travel, and whether it ended.
+        let resize: (SIMD3<Float>, Bool) -> Void
+        /// Its ✕: this card alone put away.
+        let close: () -> Void
+    }
+    private var resizeStart: [ObjectIdentifier: Float] = [:]
+
+    /// The nearest wall to a point within a reach, as the panels find it.
+    var wallNear: (SIMD3<Float>, Float) -> (position: SIMD3<Float>, orientation: simd_quatf)? = { _, _ in nil }
 
     /// The reading's pictures (above) and endnotes and references (below),
     /// from the room.
@@ -15508,11 +15824,30 @@ final class ReaderPanels {
                     let w = Float(card.size.width) / 1360
                     let entity = Entity()
                     entity.name = "expand." + card.id
-                    let carry: (SIMD3<Float>, Bool) -> Void = { [weak self, weak entity] travel, ended in
-                        guard let self, let entity else { return }
-                        self.moveExpanded(entity, travel: travel, ended: ended)
-                    }
-                    entity.components.set(ViewAttachmentComponent(rootView: card.view(carry)))
+                    let actions = ExpandActions(
+                        drag: { [weak self, weak entity] travel, ended in
+                            guard let self, let entity else { return }
+                            self.moveExpanded(entity, travel: travel, ended: ended)
+                        },
+                        scale: { [weak entity] factor in
+                            guard let entity else { return }
+                            let next = min(max(entity.scale.x * factor, 0.3), 5)
+                            entity.scale = SIMD3<Float>(repeating: next)
+                        },
+                        snap: { [weak self, weak entity] in
+                            guard let self, let entity else { return }
+                            self.snapExpanded(entity)
+                        },
+                        resize: { [weak self, weak entity] travel, ended in
+                            guard let self, let entity else { return }
+                            self.resizeExpanded(entity, travel: travel, ended: ended)
+                        },
+                        close: { [weak self, weak entity] in
+                            guard let self, let entity else { return }
+                            entity.removeFromParent()
+                            self.expanded[docID]?.removeAll { $0 === entity }
+                        })
+                    entity.components.set(ViewAttachmentComponent(rootView: card.view(actions)))
                     entity.position = [x + w / 2, middleY, 0.006]
                     root.addChild(entity)
                     made.append(entity)
@@ -15536,7 +15871,44 @@ final class ReaderPanels {
         let start = expandStart[key] ?? entity.position
         expandStart[key] = start
         entity.position = start + root.convert(direction: travel, from: nil)
+        // A picture turns to the reader while carried (30 Nov 2026, Frode),
+        // about the vertical, eased; let go, it keeps the angle.
+        if entity.name.hasPrefix("expand.picture:"), let head = headPose()?.position {
+            var toHead = head - entity.position(relativeTo: nil)
+            toHead.y = 0
+            if simd_length(toHead) > 0.05 {
+                let current = entity.orientation(relativeTo: nil)
+                entity.setOrientation(simd_slerp(current, Self.yaw(facing: toHead), 0.25), relativeTo: nil)
+            }
+        }
         if ended { expandStart[key] = nil }
+    }
+
+    /// The corner handle carried (30 Nov 2026, Frode): away from the
+    /// picture — right and down, in the picture's own facing — it grows;
+    /// back toward it, it shrinks; 25 cm of travel doubles it.
+    private func resizeExpanded(_ entity: Entity, travel: SIMD3<Float>, ended: Bool) {
+        let key = ObjectIdentifier(entity)
+        let start = resizeStart[key] ?? entity.scale.x
+        resizeStart[key] = start
+        let local = entity.convert(direction: travel, from: nil) * entity.scale.x
+        let factor = max(0.2, 1 + (local.x - local.y) / 0.25)
+        entity.scale = SIMD3<Float>(repeating: min(max(start * factor, 0.3), 5))
+        if ended { resizeStart[key] = nil }
+    }
+
+    /// Snap to Wall (30 Nov 2026, Frode): the card flat on the nearest wall
+    /// the headset knows, a centimetre off it, facing out of it — and left
+    /// there, the reading free to go elsewhere without it.
+    private func snapExpanded(_ entity: Entity) {
+        let place = entity.position(relativeTo: nil)
+        guard let pose = wallNear(place, 50) else { return }
+        if let reading = entity.parent, let room = reading.parent {
+            entity.setParent(room, preservingWorldTransform: true)
+        }
+        let out = pose.orientation.act(SIMD3<Float>(0, 0, 1))
+        entity.setPosition(pose.position + out * 0.01, relativeTo: nil)
+        entity.setOrientation(pose.orientation, relativeTo: nil)
     }
 
     /// The grab row's own drag (30 Nov 2026, as Author's RowGrabOutline):
@@ -15544,6 +15916,8 @@ final class ReaderPanels {
     /// with it and turns to the reader as when carried by the old bar.
     func carry(docID: String, travel: SIMD3<Float>, hand: SIMD3<Float>, ended: Bool) {
         guard let root = roots[docID] else { return }
+        // The bar just pinched: the reading turns to face the reader.
+        if dragStart[docID] == nil, !squaredThisHold.contains(docID) { faceOnPinch(docID: docID) }
         let start = dragStart[docID] ?? root.position
         dragStart[docID] = start
         root.position = start + travel
@@ -15554,9 +15928,52 @@ final class ReaderPanels {
         }
     }
 
+    /// Billboarded on the pinch (30 Nov 2026, Frode: "when a document is
+    /// fully open it should billboard to the user when pinched on grab
+    /// bar"): the reading turns, about the vertical only, to face the
+    /// reader's head — over a quarter second, eased in and out, so it
+    /// never swivels. Carrying it meanwhile goes on from wherever the turn
+    /// has reached.
+    private func faceOnPinch(docID: String) {
+        guard let root = roots[docID], let head = headPose()?.position else { return }
+        var toHead = head - root.position(relativeTo: nil)
+        toHead.y = 0
+        guard simd_length(toHead) > 0.05 else { return }
+        let target = Self.yaw(facing: toHead)
+        let from = yaws[docID] ?? simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+        turning.insert(docID)
+        turns[docID]?.cancel()
+        turns[docID] = Task { @MainActor [weak self] in
+            defer { self?.turning.remove(docID) }
+            let steps = 12
+            for step in 1...steps {
+                try? await Task.sleep(for: .milliseconds(20))
+                guard !Task.isCancelled, let self, let root = self.roots[docID] else { return }
+                let t = Float(step) / Float(steps)
+                let facing = simd_slerp(from, target, t * t * (3 - 2 * t))
+                self.yaws[docID] = facing
+                root.orientation = simd_mul(facing, simd_quatf(angle: self.lean(docID), axis: SIMD3<Float>(1, 0, 0)))
+            }
+        }
+    }
+    /// Readings turning to the reader on a pinch, and their turns.
+    private var turning: Set<String> = []
+    private var turns: [String: Task<Void, Never>] = [:]
+
+    /// How far a reading leans back, by its pose.
+    private func lean(_ docID: String) -> Float {
+        switch appliedPoses[docID] ?? .upright {
+        case .upright: 0
+        case .tilted: Self.tiltedAngle
+        case .flat: -.pi / 2
+        }
+    }
+
     /// A step of the turn toward a point, about the vertical only — a
     /// fifth of the way each move, so the page follows the reader smoothly.
     private func ease(docID: String, toward point: SIMD3<Float>) {
+        // The pinch's own turn is under way: it has the page meanwhile.
+        guard !turning.contains(docID) else { return }
         guard let root = roots[docID] else { return }
         var toHead = point - root.position(relativeTo: nil)
         toHead.y = 0
@@ -17013,6 +17430,12 @@ private final class MapCardTick {
     private var dimPending = false
     static let bodyName = "card.body"
     static let dimmedOpacity: Float = 0.5
+    /// Part Focus fades further than Gather dims.
+    static let partFocusOpacity: Float = 0.15
+    /// How strongly the dimmed cards stand now.
+    var dimOpacity: Float = dimmedOpacity {
+        didSet { if dimOpacity != oldValue { dimPending = true } }
+    }
 
     private func applyDim(scene: RealityKit.Scene) {
         guard dimPending else { return }
@@ -17022,8 +17445,8 @@ private final class MapCardTick {
                   let body = card.children.first(where: { $0.name == Self.bodyName }) else { continue }
             let dimmed = dimmedIDs.contains(id)
             let current = body.components[OpacityComponent.self]?.opacity
-            if dimmed, current != Self.dimmedOpacity {
-                body.components.set(OpacityComponent(opacity: Self.dimmedOpacity))
+            if dimmed, current != dimOpacity {
+                body.components.set(OpacityComponent(opacity: dimOpacity))
             } else if !dimmed, current != nil {
                 body.components.remove(OpacityComponent.self)
             }

@@ -46,6 +46,9 @@ final class FloatingState {
     var conceptLimit = 150
     /// Drawn simply, in Cynapse's look: glowing dots and threads.
     var cynapse = false
+    /// Part Focus (30 Nov 2026, Frode), in place of Lines: no threads from
+    /// what is chosen — everything not joined to it fades instead.
+    var partFocus = false
     /// Hyperbolic (the toolbar's toggle): each thing's place in the
     /// Poincaré ball with the series at its centre, what they were laid
     /// for, the point brought to the middle, and where the ball stands —
@@ -54,6 +57,9 @@ final class FloatingState {
     var hyperbolicKey = ""
     var hyperbolicCentre = SIMD3<Double>.zero
     var ball: (centre: SIMD3<Float>, right: SIMD3<Float>, forward: SIMD3<Float>)?
+    /// A Gather in Hyperbolic (30 Nov 2026, Frode): the papers drawn in
+    /// round the concept stand here, over the ball's places, until it ends.
+    var gatheredPlaces: [String: SIMD3<Float>] = [:]
     /// Which arm's shapes are unfolded: "articles", "concepts" or nil.
     var shapesOpen: String?
     /// The places worked out for the present arrangement, by item id.

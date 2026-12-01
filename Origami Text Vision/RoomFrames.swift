@@ -76,6 +76,9 @@ struct RoomFrame: Codable, Identifiable, Equatable {
     var pulled: [String] = []
     /// A panel's own name, given and changed by the reader.
     var name: String?
+    /// Size of Elements (30 Nov 2026, Frode): an ElementSize raw value — its
+    /// concepts larger or smaller; nil, as they fit.
+    var elementSize: String?
     /// A panel's members: the articles and concepts stuck to it, in the
     /// order they were stuck. A frame of a kind's: the concepts filed into
     /// it by hand, whatever their own kind (18 Nov 2026) — they stand in
@@ -188,6 +191,26 @@ final class RoomFrames {
         var isWood: Bool { self == .darkWood || self == .midWood || self == .lightWood }
     }
 
+    /// Size of Elements: how large a frame's concepts stand in it, against
+    /// how they would fit (30 Nov 2026, Frode).
+    enum ElementSize: String, CaseIterable, Identifiable {
+        case smallest = "Smallest"
+        case smaller = "Smaller"
+        case normal = "Normal"
+        case larger = "Larger"
+        case largest = "Largest"
+        var id: String { rawValue }
+        var factor: Float {
+            switch self {
+            case .smallest: 0.6
+            case .smaller: 0.8
+            case .normal: 1
+            case .larger: 1.3
+            case .largest: 1.7
+            }
+        }
+    }
+
     enum Thickness: String, CaseIterable, Identifiable {
         case veryThin = "Very Thin"
         case thin = "Thin"
@@ -277,6 +300,7 @@ final class RoomFrames {
     var venue: String? {
         didSet {
             if venue != oldValue {
+                RoomLog.write("panels' room now \(venue ?? "none") — \(here.count) panels")
                 carryCurrentRoom()
                 placeForRoom()
                 showAll()
@@ -363,6 +387,33 @@ final class RoomFrames {
 
     /// Whether a frame of this kind stands in sight in the room.
     func isShown(kind: String) -> Bool { shownHere.contains { $0.kind == kind } }
+
+    /// Whether a frame's own plane stands in sight. A frame the reader is
+    /// moving is never hidden, whatever its anchor says (19 Nov 2026,
+    /// Frode: they disappeared when moved).
+    private func wouldShow(_ frame: RoomFrame) -> Bool {
+        !panelsOff && frame.venue == venue && frame.isShown && frame.transform.count == 16
+            && (PhysicalRooms.shared.shouldShow(frame.id) || arrangingIDs.contains(frame.id))
+    }
+
+    /// Every frame's plane asked again whether it stands (30 Nov 2026,
+    /// Frode: "the panels are there but invisible"). A frame's place can
+    /// become known after it was drawn — derived from another panel's
+    /// anchor or the room's walls — and its members, asked on every
+    /// rebuild, were laid in it while its own plane, asked only when drawn,
+    /// stayed hidden. Run on every rebuild of the room.
+    func syncShown() {
+        for frame in here {
+            let shown = wouldShow(frame)
+            if let entity = entities[frame.id] {
+                if entity.isEnabled != shown {
+                    if shown { show(frame) } else { entity.isEnabled = false }
+                }
+            } else if shown {
+                show(frame)
+            }
+        }
+    }
 
     /// Whether a frame's members stand laid in it: in sight, not folded,
     /// not being moved and resized.
@@ -532,6 +583,7 @@ final class RoomFrames {
     /// shown; none in the room, one put up before the reader, Move & Resize
     /// on so it can be carried where it is wanted.
     func toggle(kind: String) {
+        standInFocus()
         if let frame = here.first(where: { $0.kind == kind }) {
             update(frame.id) { $0.hidden = $0.isShown ? true : nil }
             if !(self.frame(frame.id)?.isShown ?? false) { arrangingIDs.remove(frame.id) }
@@ -543,7 +595,16 @@ final class RoomFrames {
 
     /// Another frame of a kind, before the reader.
     func putUp(kind: String) {
+        // Never silently nothing (30 Nov 2026, Frode: "I cannot spawn any
+        // panels"): with no room known yet, the panel stands in the
+        // shared room until one is.
+        if venue == nil {
+            RoomLog.write("new \(kind): no room open — put up in the shared room")
+            venue = Self.sharedVenue
+        }
         guard let venue else { return }
+        standInFocus()
+        RoomLog.write("new \(kind) in \(venue), panels \(panelsOff ? "off" : "on"), focus \(root.isEnabled ? "off" : "on")")
         let head = headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
         var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
         forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
@@ -1080,9 +1141,34 @@ final class RoomFrames {
         membersChanged()
     }
 
+    /// The room panels stand in while no journal or volume is open.
+    static let sharedVenue = "Room"
+
+    /// A panel asked for stands even in Focus (30 Nov 2026, Frode: "I cannot
+    /// spawn any panels"): an open reading is Focus, which puts every panel
+    /// away, so one made or shown then was never seen. The panels come back
+    /// with it; the rest of the room stays away.
+    func standInFocus() {
+        if !root.isEnabled { root.isEnabled = true }
+    }
+
+    /// Bring Here (30 Nov 2026, Frode: room finding is not yet sure): the
+    /// panels chosen stand before the reader at once, found or not, shown
+    /// if they were put away — to be carried to their places by hand. Each
+    /// still moves to its place if its anchor is found later.
+    func bringHere(_ ids: Set<String>) {
+        let chosen = ids.filter { frame($0) != nil }
+        guard !chosen.isEmpty else { return }
+        if panelsOff { panelsOff = false }
+        standInFocus()
+        for id in chosen where frame(id)?.isShown == false { update(id) { $0.hidden = nil } }
+        PhysicalRooms.shared.bringHere(chosen)
+    }
+
     /// A frame or panel put away shown again, or one in sight put away.
     func toggleShown(_ id: String) {
         guard let frame = frame(id) else { return }
+        if !frame.isShown { standInFocus() }
         if frame.isShown { hide(id) } else { update(id) { $0.hidden = nil }; membersChanged() }
     }
 
@@ -1188,6 +1274,11 @@ final class RoomFrames {
             if $0.frame == nil { $0.frame = Style.blackMatte.rawValue }
             $0.frameThickness = thickness.rawValue
         }
+    }
+
+    func setElementSize(_ size: ElementSize, for id: String) {
+        update(id) { $0.elementSize = size == .normal ? nil : size.rawValue }
+        membersChanged()
     }
 
     func setTransparency(_ level: Transparency, for id: String) {
@@ -1582,8 +1673,13 @@ final class RoomFrames {
         let m = Self.matrix(frame.transform)
         let widths = members.map(\.size.x)
         let height = min(members.map(\.size.y).max() ?? 0.04, 0.12)
-        let placed = Self.columns(widths: widths, height: height,
-                                  frameWidth: frame.width, frameHeight: frame.height)
+        // Size of Elements: laid as if the frame were the factor smaller,
+        // then all grown by it — larger concepts, fewer to a column, the
+        // frame still filled (30 Nov 2026, Frode).
+        let factor = frame.elementSize.flatMap(ElementSize.init(rawValue:))?.factor ?? 1
+        let fitted = Self.columns(widths: widths, height: height,
+                                  frameWidth: frame.width / factor, frameHeight: frame.height / factor)
+        let placed = (places: fitted.places.map { $0 * factor }, scale: fitted.scale * factor)
         var result: [String: (position: SIMD3<Float>, scale: Float)] = [:]
         var shadows: [String: SIMD3<Float>] = [:]
         for (index, member) in members.enumerated() {
@@ -1663,10 +1759,7 @@ final class RoomFrames {
         if frame.transform.count == 16 { entity.transform = Transform(matrix: Self.matrix(frame.transform)) }
         entity.components.set(RoomFrameHitComponent(frameID: frame.id))
         entity.components.set(ModelSortGroupComponent(group: .planarUIAlwaysBehind, order: 0))
-        // A frame the reader is moving is never hidden, whatever its anchor
-        // says (19 Nov 2026, Frode: they disappeared when moved).
-        let shown = !panelsOff && frame.venue == venue && frame.isShown && frame.transform.count == 16
-            && (PhysicalRooms.shared.shouldShow(frame.id) || arrangingIDs.contains(frame.id))
+        let shown = wouldShow(frame)
         if entity.isEnabled != shown { entity.isEnabled = shown }
         if shown { PhysicalRooms.shared.noteShown(frame.id) }
         decorate(entity, for: frame)
@@ -2663,12 +2756,13 @@ struct RoomFrameCornerMenu: View {
     }
 }
 
-/// A frame's menu, wherever it is opened: Edit's pages, Move & Resize,
-/// Move All Out, Put All Back, Fold, Hide, Delete — and a panel's Rename.
+/// A frame's menu, wherever it is opened: Move & Resize first, then a
+/// panel's Rename, Edit's pages, Move All Out, Put All Back, Fold, Hide,
+/// Delete.
 struct RoomFrameMenu: View {
     let frameID: String
 
-    private enum Page { case main, picture, style, thickness, transparency, rename }
+    private enum Page { case main, picture, style, thickness, transparency, size, rename }
     @State private var page = Page.main
     @State private var confirmingDelete = false
     @State private var nameDraft = ""
@@ -2688,6 +2782,11 @@ struct RoomFrameMenu: View {
         VStack(alignment: .leading, spacing: 4) {
             switch page {
             case .main:
+                // Move & Resize first (30 Nov 2026, Frode).
+                row("Move & Resize", systemImage: "arrow.up.and.down.and.arrow.left.and.right") {
+                    frames.toggleArranging(frameID)
+                }
+                Divider().padding(.vertical, 6)
                 // A panel's name is the reader's (18 Nov 2026, Frode) — and
                 // stays so once it is given a category.
                 if frame.isPanel || frame.name != nil {
@@ -2701,10 +2800,10 @@ struct RoomFrameMenu: View {
                 row("Frame Color", systemImage: "square.dashed", more: true) { page = .style }
                 row("Frame Thickness", systemImage: "line.3.horizontal", more: true) { page = .thickness }
                 row("Transparency", systemImage: "square.dashed.inset.filled", more: true) { page = .transparency }
+                // Size of Elements (30 Nov 2026, Frode): its concepts larger
+                // or smaller.
+                row("Size of Elements", systemImage: "textformat.size", more: true) { page = .size }
                 Divider().padding(.vertical, 6)
-                row("Move & Resize", systemImage: "arrow.up.and.down.and.arrow.left.and.right") {
-                    frames.toggleArranging(frameID)
-                }
                 row("Lift from Wall", systemImage: "arrow.up.square") { frames.liftFromWall(frameID) }
                 row("Snap to Wall", systemImage: "rectangle.portrait.and.arrow.forward") { frames.snapToWall(frameID) }
                 Divider().padding(.vertical, 6)
@@ -2751,6 +2850,14 @@ struct RoomFrameMenu: View {
                 Divider().padding(.vertical, 6)
                 pick("Offset Frame", on: frame.offsetFrame ?? true) {
                     frames.setOffsetFrame(!(frame.offsetFrame ?? true), for: frameID)
+                }
+            case .size:
+                back
+                ForEach(RoomFrames.ElementSize.allCases) { size in
+                    pick(size.rawValue,
+                         on: (frame.elementSize.flatMap(RoomFrames.ElementSize.init(rawValue:)) ?? .normal) == size) {
+                        frames.setElementSize(size, for: frameID)
+                    }
                 }
             case .thickness:
                 back
@@ -3447,6 +3554,14 @@ final class PhysicalRooms {
             guard self.run == thisRun, self.settledRoom == room, self.scanning else { return }
             self.stopScanning()
         }
+    }
+
+    /// Brought before the reader by hand (Room ▸ Bring Here): shown however
+    /// their anchors stand, kept in case they are found later.
+    func bringHere(_ ids: Set<String>) {
+        RoomLog.write("brought before the reader by hand: \(ids.sorted().joined(separator: ", "))")
+        revealed.formUnion(ids)
+        RoomFrames.shared.standBeforeReader(ids)
     }
 
     /// Frames with a place in this room whose anchors were not found: shown
