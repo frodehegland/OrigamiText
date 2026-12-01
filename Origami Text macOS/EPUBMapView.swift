@@ -5283,7 +5283,13 @@ struct EPUBMapView: View {
     private func cynapsePlates(for item: EPUBMapItem, perPoint: Float, named: Bool = false) -> Entity {
         let s = Float(Self.crisp)
         // An article in Hyperbolic: its title, not a dot (1 Dec 2026, Frode).
-        if isHyperbolic, item.kind == .article { return titlePlate(for: item, perPoint: perPoint) }
+        // In Hyperbolic, for now (1 Dec 2026, Frode: speed), words alone:
+        // an article's title in warm orange, a named concept in blue — no
+        // plate, no border, no dot. A concept too far to be named keeps
+        // its dot, so it is still seen.
+        if isHyperbolic, item.kind == .article || named {
+            return hyperbolicWords(for: item, perPoint: perPoint)
+        }
         let dot = Entity()
         guard let disc = Self.cynapseDisc else { return dot }
         let colour = item.id.hasPrefix("traversal.suggest") ? Self.cynapseSuggestionDisc
@@ -5319,44 +5325,35 @@ struct EPUBMapView: View {
         return dot
     }
 
-    /// Hyperbolic's article (1 Dec 2026, Frode): its title in light grey
-    /// on a mid-dark grey plate, bordered in the title's own colour —
-    /// chosen, the whole title, white, bordered white. Drawn by RealityKit,
-    /// centred where the dot stood so the threads still meet it.
-    private func titlePlate(for item: EPUBMapItem, perPoint: Float) -> Entity {
+    /// Hyperbolic's words alone (1 Dec 2026, Frode): one text mesh, centred
+    /// where the dot stood — an article's title warm orange, a concept's
+    /// name blue; chosen, whole and brighter.
+    private func hyperbolicWords(for item: EPUBMapItem, perPoint: Float) -> Entity {
         let s = Float(Self.crisp)
-        let plate = Entity()
         let chosen = item.isSelected
+        let article = item.kind == .article
         let text = chosen ? item.title : shortTitle(item.title)
-        let width = 80 * s * perPoint
         let mesh = MeshResource.generateText(
             text, extrusionDepth: 0,
-            font: .systemFont(ofSize: CGFloat(4.6 * s * perPoint), weight: .medium),
-            containerFrame: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(13 * s * perPoint)),
+            font: .systemFont(ofSize: CGFloat((article ? 4.6 : 4.4) * s * perPoint),
+                              weight: chosen ? .bold : .medium),
+            containerFrame: CGRect(x: 0, y: 0, width: CGFloat(80 * s * perPoint), height: CGFloat(13 * s * perPoint)),
             alignment: .center, lineBreakMode: .byTruncatingTail)
+        let material = article
+            ? (chosen ? Self.hyperbolicArticleChosen : Self.hyperbolicArticle)
+            : (chosen ? Self.hyperbolicConceptChosen : Self.hyperbolicConcept)
+        let words = ModelEntity(mesh: mesh, materials: [material])
         let bounds = mesh.bounds
-        let title = ModelEntity(mesh: mesh, materials: [chosen ? Self.titlePlateTextChosen : Self.titlePlateText])
-        title.position = SIMD3<Float>(-bounds.center.x, -bounds.center.y, 0.001)
-        let pad = 2.6 * s * perPoint
-        let inner = SIMD2<Float>(bounds.extents.x + 2 * pad, bounds.extents.y + 2 * pad)
-        let line = 0.5 * s * perPoint
-        let corner = 2 * s * perPoint
-        let border = ModelEntity(
-            mesh: .generatePlane(width: inner.x + 2 * line, height: inner.y + 2 * line, cornerRadius: corner + line),
-            materials: [chosen ? Self.titlePlateTextChosen : Self.titlePlateText])
-        let ground = ModelEntity(mesh: .generatePlane(width: inner.x, height: inner.y, cornerRadius: corner),
-                                 materials: [Self.titlePlateGround])
-        ground.position = SIMD3<Float>(0, 0, 0.0005)
-        plate.addChild(border)
-        plate.addChild(ground)
-        plate.addChild(title)
-        return plate
+        words.position = SIMD3<Float>(-bounds.center.x, -bounds.center.y, 0)
+        let holder = Entity()
+        holder.addChild(words)
+        return holder
     }
 
-    @MainActor static let titlePlateGround = UnlitMaterial(color: UIColor(white: 0.3, alpha: 1))
-    @MainActor static let titlePlateText = UnlitMaterial(color: UIColor(white: 0.85, alpha: 1))
-    @MainActor static let titlePlateTextChosen = UnlitMaterial(color: .white)
-
+    @MainActor static let hyperbolicArticle = UnlitMaterial(color: UIColor(red: 1.0, green: 0.62, blue: 0.25, alpha: 1))
+    @MainActor static let hyperbolicArticleChosen = UnlitMaterial(color: UIColor(red: 1.0, green: 0.78, blue: 0.5, alpha: 1))
+    @MainActor static let hyperbolicConcept = UnlitMaterial(color: UIColor(red: 0.45, green: 0.62, blue: 1.0, alpha: 1))
+    @MainActor static let hyperbolicConceptChosen = UnlitMaterial(color: UIColor(red: 0.7, green: 0.8, blue: 1.0, alpha: 1))
     /// A circle a metre across, shared by every plated dot.
     @MainActor static let cynapseDisc = try? MeshResource.generatePlane(width: 1, height: 1, cornerRadius: 0.5)
     /// The dot's colours as `cynapseDot` mixes them: a quarter white.
@@ -6053,6 +6050,9 @@ struct EPUBMapView: View {
     /// One edge per selected concept per article carrying it, resolved
     /// by text mention — the same source the concept picks select by.
     private func conceptEdges() -> [(from: String, to: String)] {
+        // No lines in Hyperbolic, for now (1 Dec 2026, Frode): fewer
+        // entities to make on every pinch.
+        if isHyperbolic { return [] }
         var edges: [(from: String, to: String)] = []
         // A relation chosen on a paper's star menu: a line from the
         // paper to every card it reaches. Results are only ever shown so
@@ -11598,8 +11598,9 @@ struct EPUBMapView: View {
             // A chosen concept in Hyperbolic stands as it does in the panels
             // (1 Dec 2026, Frode): its pill, no glass — every other concept
             // a dot.
-            let pill = isHyperbolic && items[index].isSelected && items[index].kind == .concept
-            items[index].look = pill ? .cards : .cynapse
+            // (Its pill, for a chosen concept, has given way to its name in
+            // blue like every other, 1 Dec 2026, Frode: lighter to draw.)
+            items[index].look = .cynapse
             // Its name only near the reader (30 Nov 2026, Frode) — or drawn
             // round the chosen dot, wherever that stands (1 Dec 2026).
             // Articles are titles in Hyperbolic (1 Dec 2026, Frode), always
