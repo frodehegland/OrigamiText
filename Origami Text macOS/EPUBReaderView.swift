@@ -1508,7 +1508,7 @@ Button { model.toggleTopOfPile(record) } label: {
                 model.lastEPUBSelection = text
             },
             onSelectionAt: { selection, point in reportSelection(selection, at: point) },
-            onCopyQuote: { text, page in copyAsQuote(text, page: page) },
+            onCopyQuote: { text, page, fragment in copyAsQuote(text, page: page, fragment: fragment) },
             onCopyBookCitation: {
                 if let record = model.epubRecords.first(where: { $0.folder == book.id }) {
                     model.copyCitation(book: record)
@@ -1525,8 +1525,8 @@ Button { model.toggleTopOfPile(record) } label: {
             },
             glossaryDefinition: { text in model.glossaryDefinition(matching: text) },
             glossaryTargetDefinition: { target in model.glossaryDefinition(target: target) },
-            onFollowLink: { address, fragment in
-                model.openEPUB(address: address, fragment: fragment)
+            onFollowLink: { address, fragment, quote in
+                model.openEPUB(address: address, fragment: fragment, quote: quote)
             },
             onExternalLink: { model.claimLink($0) },
             resolveTransclusion: { address, fragment in
@@ -1565,6 +1565,7 @@ Button { model.toggleTopOfPile(record) } label: {
             },
             numberedReferences: model.numberedReferenceCount(forBook: book),
             initialFragment: model.pendingReaderFragment,
+            initialQuote: model.pendingReaderQuote,
             requestedFragment: requestedFragment,
             fragmentStamp: fragmentStamp,
             requestedFraction: requestedFraction,
@@ -1903,16 +1904,20 @@ Button { model.toggleTopOfPile(record) } label: {
             point: point,
             annotate: { kind in model.addTag(kind, on: selection) },
             comment: { note in model.addComment(note, on: selection) },
-            copyCitation: { copyAsQuote(selection.text, page: selection.page) })
+            copyCitation: { copyAsQuote(selection.text, page: selection.page, fragment: selection.fragment) })
     }
 
-    private func copyAsQuote(_ text: String, page: String? = nil) {
+    private func copyAsQuote(_ text: String, page: String? = nil, fragment: String? = nil) {
         guard !text.isEmpty else { return }
         let record = model.epubRecords.first { $0.folder == book.id }
         let address = record?.id ?? book.id
+        // The paragraph the words begin in rides along: the citation's
+        // link, vm-id and pages open the passage, not the book's top
+        // (3 Dec 2026).
+        let fragment = fragment.flatMap { $0.isEmpty ? nil : $0 }
         let citation = OrigamiCitation(
             to: address,
-            fragment: nil,
+            fragment: fragment,
             rel: "cites",
             quotedText: text,
             author: record?.author ?? "",
@@ -1924,7 +1929,7 @@ Button { model.toggleTopOfPile(record) } label: {
                 publication: record?.publication,
                 quote: text,
                 annotation: model.documentAnnotation(forAddress: address)?.body?.value,
-                address: address,
+                address: address + (fragment.map { "#" + $0 } ?? ""),
                 sourceFile: record?.originalFilename,
                 doi: record?.doi,
                 renditions: [("epub", address)],
@@ -1970,9 +1975,11 @@ Button { model.toggleTopOfPile(record) } label: {
         let record = model.epubRecords.first { $0.folder == book.id }
         let address = record?.id ?? book.id
         let quote = annotation.quotedText
+        // The commented paragraph, so the citation opens there (3 Dec 2026).
+        let fragment = annotation.fragmentID
         let citation = OrigamiCitation(
             to: address,
-            fragment: nil,
+            fragment: fragment,
             rel: "cites",
             quotedText: quote ?? "",
             author: record?.author ?? "",
@@ -1984,7 +1991,7 @@ Button { model.toggleTopOfPile(record) } label: {
                 publication: record?.publication,
                 quote: quote,
                 annotation: note,
-                address: address,
+                address: address + (fragment.map { "#" + $0 } ?? ""),
                 sourceFile: record?.originalFilename,
                 doi: record?.doi,
                 renditions: [("epub", address)]),
@@ -2059,7 +2066,9 @@ struct EPUBReaderView: NSViewRepresentable {
     var onSelectionAt: (ReaderSelection?, CGPoint?) -> Void = { _, _ in }
     /// "Copy as Quote" was chosen from the page's context menu, carrying the
     /// selected text. The screen builds the citation from the book's metadata.
-    var onCopyQuote: (String, String?) -> Void = { _, _ in }
+    /// The words, their print page, and the id of the paragraph they
+    /// begin in (3 Dec 2026).
+    var onCopyQuote: (String, String?, String?) -> Void = { _, _, _ in }
     /// "Copy to Cite" with nothing selected: a citation to the whole book,
     /// as the list's own command makes.
     var onCopyBookCitation: () -> Void = {}
@@ -2078,7 +2087,9 @@ struct EPUBReaderView: NSViewRepresentable {
     var glossaryTargetDefinition: (String) -> (name: String, description: String)? = { _ in nil }
     /// A cross-document quote link was clicked — its target address and the
     /// paragraph fragment, if any. The "live" half of a quote link.
-    var onFollowLink: (_ address: String, _ fragment: String?) -> Void = { _, _ in }
+    /// The link's ?q= quote rides along, to land on the words when the
+    /// paragraph's id is gone (3 Dec 2026).
+    var onFollowLink: (_ address: String, _ fragment: String?, _ quote: String?) -> Void = { _, _, _ in }
     /// An address the app may open itself — a book behind a link, a DOI,
     /// a capsule page, a Seed document. Answers true when it took the
     /// link, false when it belongs to the browser (see AppModel.claimLink).
@@ -2099,6 +2110,9 @@ struct EPUBReaderView: NSViewRepresentable {
     /// A paragraph to scroll to and flash once this book finishes loading —
     /// set when the reader was opened by following a quote link.
     var initialFragment: String? = nil
+    /// The quoted words the link carried — what the page lands on when
+    /// `initialFragment` finds no element, or there is none (3 Dec 2026).
+    var initialQuote: String? = nil
     /// A fragment to scroll to on demand (a table-of-contents jump); the
     /// stamp distinguishes repeated jumps to the same fragment.
     var requestedFragment: String? = nil
@@ -2497,7 +2511,7 @@ struct EPUBReaderView: NSViewRepresentable {
         // The subclass owns the page's context menu; it calls back through
         // the coordinator so the latest closure (and book) is always used.
         webView.onCopyQuote = { [weak coordinator = context.coordinator, weak webView] text in
-            coordinator?.onCopyQuote(text, webView?.quotePage)
+            coordinator?.onCopyQuote(text, webView?.quotePage, webView?.quoteFragment)
         }
         webView.onCopyBookCitation = { [weak coordinator = context.coordinator] in
             coordinator?.onCopyBookCitation()
@@ -2553,6 +2567,7 @@ struct EPUBReaderView: NSViewRepresentable {
             book.base.appendingPathComponent($0).standardizedFileURL.path
         })
         context.coordinator.pendingFragment = initialFragment
+        context.coordinator.pendingQuote = initialQuote
         context.coordinator.pendingScrollFraction = initialScrollFraction
         if initialScrollFraction != nil { context.coordinator.restoredBookID = book.id }
         context.coordinator.handledFragmentStamp = fragmentStamp
@@ -2647,6 +2662,7 @@ struct EPUBReaderView: NSViewRepresentable {
             // to the quote link's. A restored position applies once, to the
             // first page of a freshly opened book.
             coordinator.pendingFragment = requestedFragment ?? initialFragment
+            coordinator.pendingQuote = requestedFragment == nil ? initialQuote : nil
             coordinator.pendingScrollFraction = requestedFraction
                 ?? (coordinator.openedBookID == book.id ? nil : initialScrollFraction)
             coordinator.handledFragmentStamp = fragmentStamp
@@ -2838,7 +2854,7 @@ struct EPUBReaderView: NSViewRepresentable {
             let window = webView.convert(NSPoint(x: x, y: y), to: nil)
             return SelectionContext.globalPoint(fromWindow: window, in: webView.window)
         }
-        var onCopyQuote: (String, String?) -> Void = { _, _ in }
+        var onCopyQuote: (String, String?, String?) -> Void = { _, _, _ in }
         var onCopyBookCitation: () -> Void = {}
         var onCopyParagraphLink: (String) -> Void = { _ in }
         var onShowAuthoredMap: () -> Void = {}
@@ -2846,7 +2862,7 @@ struct EPUBReaderView: NSViewRepresentable {
         var onShowEquations: () -> Void = {}
         var glossaryDefinition: (String) -> (name: String, description: String)? = { _ in nil }
         var glossaryTargetDefinition: (String) -> (name: String, description: String)? = { _ in nil }
-        var onFollowLink: (_ address: String, _ fragment: String?) -> Void = { _, _ in }
+        var onFollowLink: (_ address: String, _ fragment: String?, _ quote: String?) -> Void = { _, _, _ in }
         var onExternalLink: (URL) -> Bool = { _ in false }
         var resolveTransclusion: (_ address: String, _ fragment: String?) -> String? = { _, _ in nil }
         var resolveEndnote: (String) -> String? = { _ in nil }
@@ -2876,6 +2892,9 @@ struct EPUBReaderView: NSViewRepresentable {
         /// A paragraph to scroll to after the current load finishes, consumed
         /// once. Set when this book was opened by following a quote link.
         var pendingFragment: String?
+        /// The quoted words beside it, landed on when its id finds nothing
+        /// (3 Dec 2026).
+        var pendingQuote: String?
         /// A scroll fraction to restore after the current load finishes,
         /// consumed once — reopening where the reader left off.
         var pendingScrollFraction: Double?
@@ -3056,7 +3075,7 @@ struct EPUBReaderView: NSViewRepresentable {
             }
             if scheme == "origamitext" {
                 let link = Self.parseOrigamiURL(url.absoluteString)
-                if !link.address.isEmpty { onFollowLink(link.address, link.fragment) }
+                if !link.address.isEmpty { onFollowLink(link.address, link.fragment, link.quote) }
                 decisionHandler(.cancel, preferences); return
             }
             // The https://origamitext.app/o/ carrier URL is our own
@@ -3065,7 +3084,7 @@ struct EPUBReaderView: NSViewRepresentable {
                navigationAction.navigationType == .linkActivated,
                let parsed = CitationClipboard.parse(href: url.absoluteString),
                !parsed.to.isEmpty {
-                onFollowLink(parsed.to, parsed.fragment)
+                onFollowLink(parsed.to, parsed.fragment, parsed.quote)
                 decisionHandler(.cancel, preferences); return
             }
             // Anything Origami Text opens itself — a book behind a link,
@@ -3173,10 +3192,13 @@ struct EPUBReaderView: NSViewRepresentable {
 
         private func finishedLoading(_ webView: WKWebView) {
             finishedLoadID = loadedID
-            if let fragment = pendingFragment, !fragment.isEmpty {
+            if (pendingFragment ?? "").isEmpty == false || (pendingQuote ?? "").isEmpty == false {
+                let fragment = pendingFragment ?? ""
+                let quote = pendingQuote
                 pendingFragment = nil
+                pendingQuote = nil
                 pendingScrollFraction = nil
-                scrollToFragment(fragment, in: webView)
+                scrollToFragment(fragment, quote: quote, in: webView)
             } else if let fraction = pendingScrollFraction {
                 pendingScrollFraction = nil
                 scrollToFraction(fraction, in: webView)
@@ -3237,12 +3259,16 @@ struct EPUBReaderView: NSViewRepresentable {
             }
         }
 
-        /// Scrolls the loaded page to the element and flashes it once.
-        func scrollToFragment(_ fragment: String, in webView: WKWebView) {
+        /// Scrolls the loaded page to the element and flashes it once. When
+        /// no element carries the id, the paragraph holding the quoted
+        /// words is the one (3 Dec 2026).
+        func scrollToFragment(_ fragment: String, quote: String? = nil, in webView: WKWebView) {
             let id = Self.jsStringLiteral(fragment)
+            let words = Self.jsStringLiteral(quote ?? "")
             webView.evaluateJavaScript("""
             (function(){
               var key = \(id);
+              var quote = \(words);
               // The page holds bare ids; an address from the native modes
               // is path#id.
               key = key.slice(key.lastIndexOf('#') + 1);
@@ -3260,8 +3286,20 @@ struct EPUBReaderView: NSViewRepresentable {
                     || chapter.querySelector('[data-id=' + quoted + ']');
                 } catch (e) { inChapter = null; }
               }
-              var el = inChapter
-                || document.getElementById(key) || document.querySelector('[data-id="' + key + '"]');
+              var el = key ? (inChapter
+                || document.getElementById(key) || document.querySelector('[data-id="' + key + '"]')) : null;
+              if (!el && quote) {
+                var flat = function(t){ return t.replace(/\\s+/g, ' ').trim().toLowerCase(); };
+                var whole = flat(quote);
+                var opening = whole.split(' ').slice(0, 8).join(' ');
+                var blocks = (chapter || document).querySelectorAll('p, li, blockquote, h1, h2, h3, h4, h5, h6, dd, td');
+                for (var probe of [whole, opening]) {
+                  if (el || !probe || (probe !== whole && probe.length < 12)) continue;
+                  for (var i = 0; i < blocks.length; i++) {
+                    if (flat(blocks[i].textContent).indexOf(probe) !== -1) { el = blocks[i]; break; }
+                  }
+                }
+              }
               if (!el) return;
               // A heading lands at the top — centering shows the tail of
               // the section before it, which reads as the wrong jump. A
@@ -5217,11 +5255,15 @@ final class ReaderWebView: WKWebView {
 
     @objc private func copyAsQuote(_ sender: Any?) {
         quotePage = currentSelection?.page
+        quoteFragment = currentSelection?.fragment
         onCopyQuote(selectedText.trimmingCharacters(in: .whitespacesAndNewlines))
     }
     /// The print page of the words being cited, read by the screen's
     /// Copy to Cite as it builds the citation.
     var quotePage: String?
+    /// The paragraph the cited words stand in, so the citation opens
+    /// there rather than at the book's top (3 Dec 2026).
+    var quoteFragment: String?
 
     @objc private func lookUpSelection(_ sender: Any?) {
         ReaderLookup.lookUp(selectedText.trimmingCharacters(in: .whitespacesAndNewlines))

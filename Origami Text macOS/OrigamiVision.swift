@@ -1483,9 +1483,38 @@ final class VisionModel {
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.host?.lowercased() == "open" else { return false }
         let address = String(components.path.drop { $0 == "/" })
-        guard !address.isEmpty, let docID = docID(forAddress: address) else { return false }
         let view = components.queryItems?.first { $0.name == "view" }?.value.flatMap(ReadingViewSpec.init(token:))
-        pendingViews[docID] = (view, components.fragment)
+        // The ?q= quote lands the reading when the paragraph's id is gone
+        // (3 Dec 2026).
+        let quote = components.queryItems?.first { $0.name == "q" }?.value
+        return open(address: address, fragment: components.fragment, quote: quote, view: view)
+    }
+
+    /// Opens the reading an address names at its paragraph — the link's,
+    /// or a citation's. The paragraph is matched the way the Mac matches
+    /// it (a bare id or `path#id`), else found by the quoted words; a
+    /// bound volume opens the article holding it, not the volume's
+    /// articles alone; a reading already open turns to it (3 Dec 2026).
+    @discardableResult
+    func open(address: String, fragment: String?, quote: String?,
+              view: ReadingViewSpec? = nil, sourceFile: String? = nil) -> Bool {
+        guard !address.isEmpty,
+              var docID = docID(forAddress: address) ?? sourceFile.flatMap({ docID(forAddress: $0) })
+        else { return false }
+        func landing(in id: String) -> String? {
+            guard let doc = document(id) else { return nil }
+            return OrigamiCitation.landingParagraphID(fragment: fragment, quote: quote, in: doc.body ?? [])
+        }
+        var paragraphID = landing(in: docID)
+        // A volume bound from several works opens as its articles: the
+        // one holding the paragraph is the reading.
+        if let record = epubRecords.first(where: { $0.id == docID }), boundVolume(for: record) != nil,
+           fragment != nil || quote != nil,
+           let article = articleRecords(of: record).first(where: { landing(in: $0.id) != nil }) {
+            docID = article.id
+            paragraphID = landing(in: docID)
+        }
+        pendingViews[docID] = (view, paragraphID ?? fragment)
         if BoundVolume.split(articleDocID: docID) != nil {
             openPiece(docID)
         } else if let record = epubRecords.first(where: { $0.id == docID }) {
@@ -1496,14 +1525,30 @@ final class VisionModel {
         return true
     }
 
+    /// Opens the library book a citation names, at its paragraph, the way
+    /// the Mac's reading does — true when it opened; false leaves the tap
+    /// to the citation's card (3 Dec 2026).
+    @discardableResult
+    func openCitedLibraryBook(key: String, in doc: LiquidDoc) -> Bool {
+        guard let target = OrigamiCitation.openTarget(ofCitation: key, in: doc) else { return false }
+        return open(address: target.to, fragment: target.fragment, quote: target.quote,
+                    sourceFile: target.sourceFile)
+    }
+
     /// The reading an address names: a record's own id, a document's id,
-    /// an article's, or a DOI.
+    /// an article's, or a DOI — or, as on the Mac, the book's unpack
+    /// folder or the file it was opened from (3 Dec 2026).
     private func docID(forAddress address: String) -> String? {
         let wanted = address.removingPercentEncoding ?? address
         if epubRecords.contains(where: { $0.id == wanted }) || document(wanted) != nil { return wanted }
         let doi = wanted.lowercased().replacingOccurrences(of: "https://doi.org/", with: "")
         if let record = epubRecords.first(where: {
             index.byID[$0.id]?.doc.id == wanted || ($0.doi?.lowercased() == doi && !doi.isEmpty)
+        }) { return record.id }
+        let canonical = LiquidAddress.canonical(wanted)
+        if let record = epubRecords.first(where: {
+            $0.id == canonical || $0.folder == wanted || $0.folder == canonical
+                || $0.originalFilename == wanted
         }) { return record.id }
         return nil
     }
@@ -7016,12 +7061,23 @@ struct VisionReaderView: View {
                 guard let id = readAloud.paragraphID else { return }
                 withAnimation { proxy.scrollTo(id, anchor: .center) }
             }
+            // A link followed while this reading already stands: the
+            // page turns to it all the same (3 Dec 2026).
+            .onChange(of: model.readerJump[docID]) {
+                guard let asked = model.readerJump[docID],
+                      let jump = OrigamiCitation.landingParagraphID(fragment: asked, quote: nil,
+                                                                    in: doc.body ?? []) else { return }
+                model.readerJump[docID] = nil
+                withAnimation { proxy.scrollTo(jump, anchor: .top) }
+            }
             // A To Read book opens at the paragraph it was marked at, on
             // whichever device marked it — once, when the page appears.
             .task(id: docID) {
-                // A cited section asked for from a Transpoint card.
-                if let jump = model.readerJump[docID],
-                   (doc.body ?? []).contains(where: { $0.id == jump }) {
+                // A cited section asked for from a Transpoint card — or a
+                // link's paragraph, in either form of its id (3 Dec 2026).
+                if let asked = model.readerJump[docID],
+                   let jump = OrigamiCitation.landingParagraphID(fragment: asked, quote: nil,
+                                                                 in: doc.body ?? []) {
                     model.readerJump[docID] = nil
                     try? await Task.sleep(for: .milliseconds(500))
                     proxy.scrollTo(jump, anchor: .top)
@@ -7266,7 +7322,10 @@ struct VisionReaderView: View {
             // changes, and the remade one must find it too; it is let go a
             // moment later.
             var page = jumpPage
-            if page == nil, let heading = model.readerJump[docID] {
+            if page == nil, let asked = model.readerJump[docID] {
+                // Either form of the id — bare or path#id (3 Dec 2026).
+                let heading = OrigamiCitation.landingParagraphID(
+                    fragment: asked, quote: nil, in: pages.flatMap { $0 }) ?? asked
                 page = pages.firstIndex { $0.contains { $0.id == heading } }
             }
             guard let page else { return }
@@ -7281,6 +7340,19 @@ struct VisionReaderView: View {
             guard let page = jumpPage else { return }
             withAnimation { pageProxy.scrollTo(page, anchor: .leading) }
             jumpPage = nil
+        }
+        // A link followed while this reading already stands: its page
+        // brought round all the same (3 Dec 2026).
+        .onChange(of: model.readerJump[docID]) {
+            guard let asked = model.readerJump[docID] else { return }
+            let heading = OrigamiCitation.landingParagraphID(
+                fragment: asked, quote: nil, in: pages.flatMap { $0 }) ?? asked
+            guard let page = pages.firstIndex(where: { $0.contains { $0.id == heading } }) else { return }
+            withAnimation { pageProxy.scrollTo(page, anchor: .leading) }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                if model.readerJump[docID] == asked { model.readerJump[docID] = nil }
+            }
         }
         // A concept pinched under the page: the first page using it.
         .onChange(of: model.conceptShelves[docID]?.focus) {
@@ -8027,7 +8099,12 @@ struct VisionReaderView: View {
     /// The reading's own schemes, caught; true consumes the tap.
     private func handle(_ url: URL, doc: LiquidDoc) -> Bool {
         if let key = OrigamiReading.citationKey(from: url) {
-            citationTarget = CitationTarget(key: key)
+            // As on the Mac (3 Dec 2026): a citation naming a book in the
+            // library opens it at the cited paragraph; any other shows
+            // its card.
+            if !model.openCitedLibraryBook(key: key, in: doc) {
+                citationTarget = CitationTarget(key: key)
+            }
             return true
         }
         if let noteID = OrigamiReading.noteID(from: url) {
@@ -8127,6 +8204,10 @@ struct VisionReaderView: View {
                     onLink: { handle($0, doc: doc) },
                     onCopyCitation: { selected in
                         copySelectionCitation(doc, paragraph: paragraph, selected: selected)
+                    },
+                    onCopyLink: { copyParagraphLink(doc, paragraphID: paragraph.id) },
+                    dragCitation: { selected in
+                        citationItem(doc, paragraph: paragraph, selected: selected)
                     },
                     onFloat: { selected, prefix, suffix in
                         model.floatText(on: VisionModel.ReaderSelection(
@@ -8338,6 +8419,10 @@ struct VisionReaderView: View {
             },
             onCopyWithView: {
                 copyWithView(doc, paragraphID: dot.paragraphID, selected: dot.text)
+                closeDotMenu()
+            },
+            onCopyLink: {
+                copyParagraphLink(doc, paragraphID: dot.paragraphID)
                 closeDotMenu()
             },
             onLift: {
@@ -8582,6 +8667,10 @@ struct VisionReaderView: View {
                 }
                 Button("Copy", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = paragraph.text
+                    verbParagraph = nil
+                }
+                Button("Copy Link to Paragraph", systemImage: "link") {
+                    copyParagraphLink(doc, paragraphID: paragraph.id)
                     verbParagraph = nil
                 }
                 Button {
@@ -9115,6 +9204,30 @@ struct VisionReaderView: View {
     private func copySelectionCitation(_ doc: LiquidDoc,
                                        paragraph: LiquidDoc.Paragraph,
                                        selected: String) {
+        UIPasteboard.general.items = [citationItem(doc, paragraph: paragraph, selected: selected)]
+    }
+
+    /// Copy Link to Paragraph (3 Dec 2026), as on the Mac: the open link
+    /// as an HTML anchor, a URL and plain text —
+    /// `origamitext://open/<book>#<paragraph>`.
+    private func copyParagraphLink(_ doc: LiquidDoc, paragraphID: String) {
+        guard let link = OrigamiCitation.openURL(edition: doc.id, address: paragraphID),
+              let url = URL(string: link) else { return }
+        let label = (doc.title.isEmpty ? link : "\(doc.title) \u{00B6}")
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+        UIPasteboard.general.items = [[
+            "public.html": "<a href=\"\(link)\">\(label)</a>",
+            "public.url": url,
+            "public.utf8-plain-text": link,
+        ]]
+    }
+
+    /// The pasteboard item Copy Citation writes — the private JSON, its
+    /// open link, the words and their BibTeX. A selection dragged out of
+    /// the reading carries the same (3 Dec 2026).
+    private func citationItem(_ doc: LiquidDoc, paragraph: LiquidDoc.Paragraph,
+                              selected: String) -> [String: Any] {
         let record = model.epubRecords.first { $0.id == docID }
         let payload = OrigamiReading.authorCitationPayload(
             for: paragraph, in: doc, quote: selected,
@@ -9137,7 +9250,8 @@ struct VisionReaderView: View {
         if let data = try? JSONEncoder().encode(citation) {
             item["info.futuretextlab.origami-citation"] = data
         }
-        UIPasteboard.general.items = [item]
+        if let url = URL(string: citation.url) { item["public.url"] = url }
+        return item
     }
 
     /// The reading's view as it stands — for a link that opens it so.
@@ -9751,6 +9865,7 @@ private struct VisionCitationSheet: View {
     let doc: LiquidDoc
     let key: String
     let onClose: () -> Void
+    @State private var notInLibrary = false
 
     var body: some View {
         // An internal citation's key is the cited document's address —
@@ -9762,7 +9877,11 @@ private struct VisionCitationSheet: View {
         let title = fields["title"] ?? reference?.citedAs ?? key
         let author = fields["author"] ?? ""
         let year = fields["year"].flatMap { Int($0.prefix(4)) }
-        let doi = fields["doi"] ?? fields["url"]
+        // The DOI is the doi field alone: an Origami citation's url is its
+        // open link, shown as "doi: origamitext://…" and handed to Acquire
+        // as a DOI before (3 Dec 2026).
+        let doi = fields["doi"]
+        let original = OrigamiCitation.openTarget(ofCitation: key, in: doc)
         VStack(spacing: 0) {
             HStack {
                 Text(title)
@@ -9795,11 +9914,36 @@ private struct VisionCitationSheet: View {
                             .foregroundStyle(.tertiary)
                             .textSelection(.enabled)
                     }
+                    if let quote = original?.quote, !quote.isEmpty {
+                        Text("\u{201C}\(quote)\u{201D}")
+                            .font(.callout)
+                            .italic()
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
+            // The cited original, at its paragraph, when the library
+            // has it — the Mac's card's Open Original (3 Dec 2026).
+            if let original {
+                VStack(spacing: 4) {
+                    Button("Open Original") {
+                        if model.openCitedLibraryBook(key: key, in: doc) {
+                            onClose()
+                        } else {
+                            notInLibrary = true
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    if notInLibrary {
+                        Text("\(original.sourceFile ?? "That document") is not in your library yet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 12)
+            }
             Group {
                 if model.acquisitionIDs.contains(key) {
                     Label("Listed to acquire", systemImage: "checkmark")
@@ -10226,8 +10370,41 @@ struct YouTubeChoice {
 /// as something a window opens from where it is let go — and its link for
 /// anywhere else.
 @MainActor
+/// A reading's paragraph text view, knowing the citation its selected
+/// words make — so words dragged out carry it (3 Dec 2026).
+final class CitingTextView: UITextView {
+    var dragCitation: ((String) -> [String: Any])?
+}
+
 final class YouTubeTextDrag: NSObject, UITextDragDelegate {
     static let shared = YouTubeTextDrag()
+
+    /// Words dragged out of a reading (3 Dec 2026): the text the drag
+    /// already carries, joined by the Copy Citation item's citation JSON
+    /// (Author reads it, as from the clipboard) and the paragraph's
+    /// origamitext:// link.
+    private func citing(_ textView: UITextView, _ dragRequest: UITextDragRequest) -> [UIDragItem] {
+        let items = dragRequest.suggestedItems
+        guard let make = (textView as? CitingTextView)?.dragCitation,
+              let selected = textView.text(in: dragRequest.dragRange),
+              !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return items }
+        let item = make(selected)
+        for drag in items {
+            let provider = drag.itemProvider
+            if let data = item["info.futuretextlab.origami-citation"] as? Data {
+                provider.registerDataRepresentation(forTypeIdentifier: "info.futuretextlab.origami-citation",
+                                                    visibility: .all) { completion in
+                    completion(data, nil)
+                    return nil
+                }
+            }
+            if let url = item["public.url"] as? URL,
+               !provider.hasItemConformingToTypeIdentifier("public.url") {
+                provider.registerObject(url as NSURL, visibility: .all)
+            }
+        }
+        return items
+    }
 
     func textDraggableView(_ textDraggableView: UIView & UITextDraggable,
                            itemsForDrag dragRequest: UITextDragRequest) -> [UIDragItem] {
@@ -10242,7 +10419,7 @@ final class YouTubeTextDrag: NSObject, UITextDragDelegate {
                 if let url, YouTubeVideo(url: url) != nil { found = url; stop.pointee = true }
             }
         }
-        guard let url = found else { return dragRequest.suggestedItems }
+        guard let url = found else { return citing(textView, dragRequest) }
         let provider = NSItemProvider(object: url as NSURL)
         provider.registerObject(YouTubeVideo.activity(for: url), visibility: .all)
         return [UIDragItem(itemProvider: provider)]
@@ -10379,6 +10556,11 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
     /// A link was tapped; true means the reading handled it.
     let onLink: (URL) -> Bool
     let onCopyCitation: (String) -> Void
+    /// Copy Link to Paragraph, from the selection's menu (3 Dec 2026).
+    var onCopyLink: () -> Void = {}
+    /// A selection dragged out: the Copy Citation item for its words,
+    /// joined to the drag (3 Dec 2026).
+    var dragCitation: ((String) -> [String: Any])? = nil
     /// Float: the selected words step out of the page and stand free
     /// in the room — a billboarded quote the hand can move anywhere.
     /// Carries the selection's context, so the annotation re-anchors.
@@ -10467,6 +10649,10 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
                                 image: UIImage(systemName: "quote.opening")) { _ in
                 parent.onCopyCitation(pieces.selected)
             }
+            let link = UIAction(title: "Copy Link to Paragraph",
+                                image: UIImage(systemName: "link")) { _ in
+                parent.onCopyLink()
+            }
             var kinds: [UIMenuElement] = ReaderAnnotationKind.allCases.map { kind in
                 UIAction(title: VisionAnnotationInk.displayName(of: kind),
                          image: UIImage(systemName: kind.systemImage)) { _ in
@@ -10493,12 +10679,12 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
                 parent.onFloat(pieces.selected, pieces.prefix, pieces.suffix)
             }
             // Copy stands last — the reader's own verbs lead.
-            return UIMenu(children: [cite, highlight, note, float, copy])
+            return UIMenu(children: [cite, highlight, note, float, link, copy])
         }
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = CitingTextView()
         view.isEditable = false
         view.isSelectable = true
         view.isScrollEnabled = false
@@ -10522,6 +10708,7 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        (view as? CitingTextView)?.dragCitation = dragCitation
         view.linkTextAttributes = [.foregroundColor: UIColor.label]
         let converted = converted()
         // Replacing the text drops any live selection; only real
@@ -10802,6 +10989,8 @@ private struct VisionSelectionMenu: View {
     /// and the reading's view, as a link (30 Nov 2026).
     var onCopy: () -> Void = {}
     var onCopyWithView: () -> Void = {}
+    /// Copy Link to Paragraph — the Mac's paragraph link (3 Dec 2026).
+    var onCopyLink: () -> Void = {}
     let onLift: () -> Void
     /// Traverse (1 Dec 2026, Frode): the words' defined concept or
     /// Wikipedia entry at the centre of Traversal — nil, and not shown,
@@ -10899,6 +11088,7 @@ private struct VisionSelectionMenu: View {
             item("Copy", "doc.on.doc", action: onCopy)
             item("Copy Citation", "quote.opening", action: onCite)
             item("Copy with View", "link", action: onCopyWithView)
+            item("Copy Link to Paragraph", "link", action: onCopyLink)
             item("Context", "info.circle", action: onContext)
             if let onTraverse {
                 Divider().padding(.horizontal, 10)

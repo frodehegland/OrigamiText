@@ -85,10 +85,16 @@ enum ContextActionBuilder {
                                              systemImage: "quote.opening") {
                     let year = doc.date?.yearText ?? doc.created.formatted(.dateTime.year())
                     let filename = model.epubRecord(forAddress: doc.id)?.originalFilename
+                    // The paragraph the words begin in — found by them, as
+                    // the selection carries no id — so the citation opens
+                    // the passage, not the book's top (3 Dec 2026).
+                    let fragment = OrigamiCitation.landingParagraphID(
+                        fragment: nil, quote: trimmed, in: doc.body ?? [])
                     CitationClipboard.write(OrigamiCitation(
-                        to: doc.id, fragment: nil, rel: "cites",
+                        to: doc.id, fragment: fragment, rel: "cites",
                         quotedText: trimmed, author: doc.displayAuthor, year: year,
-                        bibtex: OrigamiReading.bibTeXEntry(for: doc, quote: trimmed,
+                        bibtex: OrigamiReading.bibTeXEntry(for: doc, fragment: fragment,
+                                                           quote: trimmed,
                                                            sourceFile: filename),
                         documentTitle: doc.title,
                         documentFilename: filename))

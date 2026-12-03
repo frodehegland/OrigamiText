@@ -164,7 +164,9 @@ enum CitationClipboard {
     /// which Pages honours (a hand-built RTF `HYPERLINK` field does not survive
     /// Pages' paste importer).
     static func rtf(for citation: OrigamiCitation) -> Data? {
-        guard let url = URL(string: citation.webURL) else { return nil }
+        // The origamitext:// link, not the https carrier: nothing answers
+        // that domain, so a click on it went to a dead page (3 Dec 2026).
+        guard let url = URL(string: citation.url) else { return nil }
         let attributed = NSMutableAttributedString(string: citation.marker)
         let range = NSRange(location: 0, length: attributed.length)
         attributed.addAttribute(.link, value: url, range: range)
@@ -226,40 +228,9 @@ enum CitationClipboard {
     /// `https://…/o/<to>` — into id, `#fragment`, and the `q` quote. Nil for
     /// any other URL, so ordinary links are never mistaken for citations.
     nonisolated static func parse(href: String) -> (to: String, fragment: String?, quote: String?)? {
-        var rest: String
-        if let range = href.range(of: "origamitext://open/") {
-            rest = String(href[range.upperBound...])
-        } else if href.hasPrefix(OrigamiCitation.webCarrierPrefix) {
-            rest = String(href.dropFirst(OrigamiCitation.webCarrierPrefix.count))
-        } else {
-            return nil
-        }
-        var fragment: String?
-        if let hash = rest.firstIndex(of: "#") {
-            fragment = String(rest[rest.index(after: hash)...])
-            rest = String(rest[..<hash])
-        }
-        var quote: String?
-        if let mark = rest.firstIndex(of: "?") {
-            quote = queryValue(named: "q", in: String(rest[rest.index(after: mark)...]))
-            rest = String(rest[..<mark])
-        }
-        let to = rest.removingPercentEncoding ?? rest
-        guard !to.isEmpty else { return nil }
-        return (to, fragment?.isEmpty == false ? fragment : nil, quote?.isEmpty == false ? quote : nil)
-    }
-
-    /// Pulls a value out of an `a=1&b=2` query string, percent-decoded.
-    nonisolated private static func queryValue(named name: String, in query: String?) -> String? {
-        guard let query else { return nil }
-        for pair in query.split(separator: "&") {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            if parts.first == name {
-                let raw = parts.count == 2 ? parts[1] : ""
-                return raw.removingPercentEncoding ?? raw
-            }
-        }
-        return nil
+        // One parser for both apps' links, shared with visionOS; it also
+        // decodes a `path%23id` paragraph (3 Dec 2026).
+        OrigamiCitation.parseOpenLink(href)
     }
 
     private static func htmlEscaped(_ text: String) -> String {

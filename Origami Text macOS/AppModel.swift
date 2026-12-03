@@ -906,8 +906,11 @@ final class AppModel {
         // A library book first: its address may be a DOI or URN, which
         // the Liquid id rules below would refuse.
         let raw = String(components.path.trimmingPrefix("/"))
+        // The ?q= quote lands the reading when the paragraph's id is
+        // gone, or was never written (3 Dec 2026).
+        let quote = components.queryItems?.first { $0.name == "q" }?.value
         if epubRecord(forAddress: raw) != nil || raw == Self.userGuideID {
-            openEPUB(address: raw, fragment: components.fragment)
+            openEPUB(address: raw, fragment: components.fragment, quote: quote)
             return
         }
         let id = LiquidAddress.canonical(raw)
@@ -3513,6 +3516,9 @@ final class AppModel {
     /// A paragraph the reader should scroll to and flash after the next EPUB
     /// finishes loading — set when a cross-document link is followed.
     var pendingReaderFragment: String?
+    /// The quoted words a citation opened with — where the reading lands
+    /// when `pendingReaderFragment` names no paragraph it has (3 Dec 2026).
+    var pendingReaderQuote: String?
 
     /// The AI reading standing over the page, if any — Summary or
     /// Issues takes the whole reading area until closed.
@@ -3751,7 +3757,7 @@ final class AppModel {
     /// Follows a cross-document quote link: opens the target book in the
     /// reader and, when the link named a paragraph, scrolls to it once the
     /// page has loaded. The "live" half of a quote link.
-    func openEPUB(address: String, fragment: String?) {
+    func openEPUB(address: String, fragment: String?, quote: String? = nil) {
         // The user guide ships in the app: a citation to it adds it to the
         // shelf if it is not there yet.
         if epubRecord(forAddress: address) == nil, address == Self.userGuideID {
@@ -3765,7 +3771,18 @@ final class AppModel {
         // Set after opening: openStoredEPUB clears any stale fragment, and the
         // reader is (re)built reading this one for the book it just opened.
         // A link with no fragment leaves a To Read place standing.
-        if let fragment, !fragment.isEmpty { pendingReaderFragment = fragment }
+        // The paragraph is checked against the book's own: an id it does
+        // not have (or none at all) gives way to the paragraph holding the
+        // quoted words; the words also ride along for a reading whose
+        // document is still importing (3 Dec 2026).
+        var landing = fragment
+        if let quote, !quote.isEmpty, let book = self.openEPUB as OpenEPUB?,
+           let doc = readingDoc(forBook: book) {
+            landing = OrigamiCitation.landingParagraphID(fragment: fragment, quote: quote,
+                                                         in: doc.body ?? []) ?? fragment
+        }
+        pendingReaderQuote = (quote?.isEmpty == false) ? quote : nil
+        if let landing, !landing.isEmpty { pendingReaderFragment = landing }
     }
 
     /// What a book's records add to its authored map: the map's own node
@@ -4234,6 +4251,7 @@ final class AppModel {
             withTransaction(transaction) { paperListFolded = true }
         }
         pendingReaderFragment = nil   // a plain open scrolls to the top
+        pendingReaderQuote = nil
         flowReading = false           // Flow rests when the reading moves
         readerFoldLevel = 0           // and so does the fold
         readingAnalysisKind = nil     // a new book begins on its page
@@ -4796,23 +4814,20 @@ final class AppModel {
     /// book opened; false leaves the click to the citation card.
     @discardableResult
     func openCitedLibraryBook(key: String, in doc: LiquidDoc?) -> Bool {
+        // The record's vm-id first (<to>#<para>), the url's paragraph
+        // when the vm-id names only the book, the book found by its file
+        // name when its id is not on the shelf, and the quoted words
+        // landing the reading when the paragraph's id is gone (3 Dec 2026).
         guard let reference = doc?.references.first(where: { $0.id == key }),
-              let fields = BibTeXParser.first(reference.bibtex)?.fields else { return false }
-        var raw = fields["vm-id"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if raw.isEmpty, let url = fields["url"].flatMap(URL.init(string:)),
-           url.scheme?.lowercased() == "origamitext", url.host()?.lowercased() == "open" {
-            raw = String(url.path().trimmingPrefix("/"))
-                + (url.fragment().map { "#" + $0 } ?? "")
-        }
-        guard !raw.isEmpty else { return false }
-        var address = raw
-        var fragment: String?
-        if let hash = raw.firstIndex(of: "#") {
-            address = String(raw[..<hash])
-            fragment = String(raw[raw.index(after: hash)...])
+              let fields = BibTeXParser.first(reference.bibtex)?.fields,
+              let target = OrigamiCitation.openTarget(bibtexFields: fields) else { return false }
+        var address = target.to
+        if epubRecord(forAddress: address) == nil, address != Self.userGuideID,
+           let file = target.sourceFile, let record = epubRecord(forAddress: file) {
+            address = record.id
         }
         guard epubRecord(forAddress: address) != nil || address == Self.userGuideID else { return false }
-        openEPUB(address: address, fragment: fragment)
+        openEPUB(address: address, fragment: target.fragment, quote: target.quote)
         // From a look-only window the book opens in the main window,
         // which comes forward to show it.
         bringLibraryWindowForward()
@@ -9262,11 +9277,12 @@ final class AppModel {
         return OrigamiCitation.openURL(edition: bookAddress, address: fragment)
     }
 
+    /// A document's paragraph, as the same link the readings copy — the
+    /// open URL, never the bare "[doc#para]" token it once was, which
+    /// nothing outside a draft could follow (3 Dec 2026).
     func copyParagraphLink(doc: LiquidDoc, paragraphID: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString("[\(doc.id)#\(paragraphID)]", forType: .string)
-        showNote("Link copied")
+        copyParagraphLink(bookAddress: epubRecord(forAddress: doc.id)?.id ?? doc.id,
+                          title: doc.title, fragment: paragraphID)
     }
 
     func showNote(_ text: String) {

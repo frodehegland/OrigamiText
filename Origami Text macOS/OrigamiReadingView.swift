@@ -169,6 +169,9 @@ struct OrigamiReadingView: View {
     var findStamp: Int = 0
     var findForward: Bool = true
     @State private var findCurrentID: String?
+    /// The paragraph a followed link just landed on, washed yellow for a
+    /// moment — the WebView reader's flash, natively (3 Dec 2026).
+    @State private var arrivedID: String?
 
     /// Author's foot modes — Scroll is the article flow; Horizontal is
     /// pages side by side, two at least, a page more for every 460
@@ -753,6 +756,11 @@ struct OrigamiReadingView: View {
                 guard let fragment = model.pendingReaderFragment else { return }
                 land(fragment, with: proxy)
             }
+            // …and so can a citation's quoted words alone (3 Dec 2026).
+            .onChange(of: model.pendingReaderQuote) {
+                guard model.pendingReaderQuote != nil else { return }
+                land(model.pendingReaderFragment ?? "", with: proxy)
+            }
             // The find bar's steps: each stamp walks to the next (or
             // previous) paragraph carrying the words.
             .onChange(of: findStamp) {
@@ -1187,6 +1195,9 @@ struct OrigamiReadingView: View {
     private func landOnArrival(_ proxy: ScrollViewProxy) {
         if let fragment = model.pendingReaderFragment {
             land(fragment, with: proxy)
+        } else if model.pendingReaderQuote != nil {
+            // A citation naming no paragraph lands on its words (3 Dec 2026).
+            land("", with: proxy)
         }
     }
 
@@ -1198,12 +1209,21 @@ struct OrigamiReadingView: View {
         // A link made in Scrolling mode names a bare id; a profile book
         // reads here as path#id — the same element, told apart only in form.
         let body = doc.body ?? []
-        let fragment = body.contains { $0.id == arriving } ? arriving
+        var fragment = body.contains { $0.id == arriving } ? arriving
             : AnnotationAnchor.sameElement(arriving, in: body)?.id ?? arriving
+        // An id this reading does not have gives way to the paragraph
+        // holding the link's quoted words (3 Dec 2026).
+        if !body.contains(where: { $0.id == fragment }),
+           !sections.contains(where: { $0.heading?.id == fragment }),
+           let quote = model.pendingReaderQuote,
+           let found = OrigamiCitation.landingParagraphID(fragment: nil, quote: quote, in: body) {
+            fragment = found
+        }
         let mine = (doc.body ?? []).contains { $0.id == fragment }
             || sections.contains { $0.heading?.id == fragment }
         guard mine else { return false }
         model.pendingReaderFragment = nil
+        model.pendingReaderQuote = nil
         // A target inside a folded stretch block: unfold it first, or the
         // scroll would land on nothing — the WebView reader's
         // origamiRevealStretchtext, natively.
@@ -1221,11 +1241,17 @@ struct OrigamiReadingView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { focusIndex = page }
             }
         }
+        let landed = fragment
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(120))
             withAnimation(.easeInOut(duration: 0.3)) {
-                proxy.scrollTo(fragment, anchor: .top)
+                proxy.scrollTo(landed, anchor: .top)
             }
+            // The landing shown, as the WebView reader shows it: the
+            // paragraph washed yellow, then clear (3 Dec 2026).
+            arrivedID = landed
+            try? await Task.sleep(for: .milliseconds(1600))
+            if arrivedID == landed { arrivedID = nil }
         }
         return true
     }
@@ -4479,7 +4505,7 @@ Button { model.toggleTopOfPile(record) } label: {
                                   String(flowBreakOnComma),
                                   String(colourKeySentences),
                                   String(keySentences.count)])
-        parts.append(contentsOf: [findText, findCurrentID ?? "",
+        parts.append(contentsOf: [findText, findCurrentID ?? "", arrivedID ?? "",
                                   String(glossaryOverviewOn), glossaryDisplayRaw])
         parts.append(openGlossary.sorted().joined(separator: ","))
         parts.append(openInlineNotes.sorted().joined(separator: ","))
@@ -4573,6 +4599,10 @@ Button { model.toggleTopOfPile(record) } label: {
                 guard range.upperBound < plain.endIndex else { break }
                 search = range.upperBound..<plain.endIndex
             }
+        }
+        // A followed link's paragraph, washed for a moment on arrival.
+        if paragraph.id == arrivedID {
+            attributed.backgroundColor = Color(red: 1, green: 0.84, blue: 0.04).opacity(0.45)
         }
         // The glossary on its terms — the Tab overview when it is up,
         // otherwise brackets or daggers per the Aa menu.

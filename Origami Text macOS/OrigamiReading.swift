@@ -936,10 +936,11 @@ nonisolated enum OrigamiReading {
         // printed page has its own field.
         if let printPage, !printPage.isEmpty { fields.append(("printpage", printPage)) }
         if let annotation, !annotation.isEmpty { fields.append(("annotation", annotation)) }
-        // Split address into document ID and optional paragraph fragment.
-        let addressParts = address.components(separatedBy: "#")
-        let sourceID = addressParts[0]
-        let paragraphID = addressParts.count > 1 ? addressParts[1] : nil
+        // Split address into document ID and optional paragraph fragment —
+        // at the first #, so a `path#id` paragraph stays whole (3 Dec 2026).
+        let hash = address.firstIndex(of: "#")
+        let sourceID = hash.map { String(address[..<$0]) } ?? address
+        let paragraphID = hash.map { String(address[address.index(after: $0)...]) }
         // pages: paragraph ID stored in the standard BibTeX field.
         if let paragraphID, !paragraphID.isEmpty {
             fields.append(("pages", paragraphID))
@@ -950,9 +951,10 @@ nonisolated enum OrigamiReading {
         if let sourceFile, !sourceFile.isEmpty {
             fields.append(("howpublished", sourceFile))
         }
-        // url: HTTPS carrier — a real web URL that OT resolves locally.
-        let fragment = paragraphID.map { "#\($0)" } ?? ""
-        fields.append(("url", OrigamiCitation.webCarrierPrefix + sourceID + fragment))
+        // url: the open link, quote and paragraph — origamitext://, never
+        // the https carrier, which no associated domain answers (3 Dec 2026).
+        fields.append(("url", OrigamiCitation.openLink(to: sourceID, fragment: paragraphID, quote: quote)
+                       ?? "origamitext://open/\(sourceID)"))
         // doi: the work, independent of any rendition.
         if let doi, !doi.isEmpty { fields.append(("doi", doi)) }
         // vm-source-*: the renditions, each with its own anchor.
@@ -1836,8 +1838,143 @@ nonisolated struct OrigamiCitation: Codable, Sendable {
     var address: String { to + (fragment.map { "#\($0)" } ?? "") }
 
     /// The in-app URL used inside the EPUB body and the reader:
-    /// `origamitext://open/<to>?q=<quoted>#<fragment>`.
-    var url: String { appendingQuoteAndFragment(to: "origamitext://open/\(to)") }
+    /// `origamitext://open/<to>?q=<quoted>#<fragment>`. Also what the
+    /// clipboard's hyperlink and the BibTeX `url` carry now: the https
+    /// carrier has no associated domain behind it, so nothing would ever
+    /// open it (3 Dec 2026).
+    var url: String {
+        Self.openLink(to: to, fragment: fragment, quote: quotedText) ?? "origamitext://open/\(to)"
+    }
+
+    /// `origamitext://open/<to>?q=<quote>#<paragraph>` — the one form a
+    /// paragraph citation's link takes, wherever Origami writes it. A
+    /// `path#id` paragraph travels as `path%23id` (3 Dec 2026).
+    static func openLink(to: String, fragment: String?, quote: String?) -> String? {
+        guard var link = openURL(edition: to, address: nil) else { return nil }
+        if let quote, !quote.isEmpty {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "&=+#?")
+            link += "?q=" + (quote.addingPercentEncoding(withAllowedCharacters: allowed) ?? quote)
+        }
+        if let fragment, !fragment.isEmpty {
+            var allowed = CharacterSet.urlFragmentAllowed
+            allowed.remove(charactersIn: "#")
+            link += "#" + (fragment.addingPercentEncoding(withAllowedCharacters: allowed) ?? fragment)
+        }
+        return link
+    }
+
+    /// Splits an Origami open link — `origamitext://open/<to>?q=…#<para>`,
+    /// or the older `https://origamitext.app/o/…` carrier, still read — into
+    /// the book, the paragraph (percent-decoded, so `path%23id` reads as
+    /// `path#id`) and the quoted words. Nil for any other URL (3 Dec 2026).
+    static func parseOpenLink(_ href: String) -> (to: String, fragment: String?, quote: String?)? {
+        var rest: String
+        if let range = href.range(of: "origamitext://open/", options: .caseInsensitive) {
+            rest = String(href[range.upperBound...])
+        } else if href.hasPrefix(webCarrierPrefix) {
+            rest = String(href.dropFirst(webCarrierPrefix.count))
+        } else {
+            return nil
+        }
+        var fragment: String?
+        if let hash = rest.firstIndex(of: "#") {
+            let raw = String(rest[rest.index(after: hash)...])
+            fragment = raw.removingPercentEncoding ?? raw
+            rest = String(rest[..<hash])
+        }
+        var quote: String?
+        if let mark = rest.firstIndex(of: "?") {
+            for pair in rest[rest.index(after: mark)...].split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                guard parts.first == "q" else { continue }
+                let raw = parts.count == 2 ? parts[1] : ""
+                quote = raw.removingPercentEncoding ?? raw
+                break
+            }
+            rest = String(rest[..<mark])
+        }
+        let to = rest.removingPercentEncoding ?? rest
+        guard !to.isEmpty else { return nil }
+        return (to, fragment?.isEmpty == false ? fragment : nil, quote?.isEmpty == false ? quote : nil)
+    }
+
+    /// Where a citation's BibTeX says it opens: the book, the paragraph and
+    /// the quoted words. `vm-id` first (`<to>#<para>`) — never a creation
+    /// date, which older Visual-Meta put there — then the `url`/`weburl`
+    /// open link, whose paragraph also fills in a vm-id naming only the
+    /// book, then `origami-source-id`. The words: the `quote` field, else
+    /// the link's `?q=` (3 Dec 2026).
+    static func openTarget(bibtexFields fields: [String: String])
+        -> (to: String, fragment: String?, quote: String?, sourceFile: String?)? {
+        func field(_ name: String) -> String? {
+            let value = fields[name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return value.isEmpty ? nil : value
+        }
+        let link = ["url", "weburl"].lazy.compactMap { field($0) }.compactMap(parseOpenLink).first
+        var to: String?
+        var fragment: String?
+        if let vmID = field("vm-id"), LiquidDoc.parseISO8601(vmID) == nil {
+            if let hash = vmID.firstIndex(of: "#") {
+                to = String(vmID[..<hash])
+                fragment = String(vmID[vmID.index(after: hash)...])
+            } else {
+                to = vmID
+            }
+        }
+        if let link, to == nil || to == link.to {
+            to = link.to
+            fragment = fragment ?? link.fragment
+        }
+        to = to ?? field("origami-source-id")
+        guard let to, !to.isEmpty else { return nil }
+        return (to, fragment?.isEmpty == false ? fragment : nil,
+                field("quote") ?? link?.quote, field("origami-source-file"))
+    }
+
+    /// Where a citation in `doc` opens, by its key: the reference's BibTeX
+    /// (or, for an internal citation keyed by its address, the link's),
+    /// read by `openTarget`; a link carrying no BibTeX names its book and
+    /// paragraph itself. Nil for a citation naming no Origami document
+    /// (3 Dec 2026).
+    static func openTarget(ofCitation key: String, in doc: LiquidDoc)
+        -> (to: String, fragment: String?, quote: String?, sourceFile: String?)? {
+        let link = doc.links.first { $0.to == key }
+        if let bibtex = doc.references.first(where: { $0.id == key })?.bibtex ?? link?.bibtex,
+           let fields = BibTeXParser.first(bibtex)?.fields,
+           let target = openTarget(bibtexFields: fields) {
+            return target
+        }
+        if let link { return (link.to, link.fragment, link.span, nil) }
+        return nil
+    }
+
+    /// The paragraph a citation lands on: its id as given, the same element
+    /// in the other form (bare id ↔ `path#id`), and — when the id is gone
+    /// or was never written — the paragraph carrying the quoted words.
+    /// Nil when nothing matches (3 Dec 2026).
+    static func landingParagraphID(fragment: String?, quote: String?,
+                                   in paragraphs: [LiquidDoc.Paragraph]) -> String? {
+        if let fragment, !fragment.isEmpty {
+            if paragraphs.contains(where: { $0.id == fragment }) { return fragment }
+            if let same = AnnotationAnchor.sameElement(fragment, in: paragraphs) { return same.id }
+        }
+        let words = (quote ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return nil }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        func flattened(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        // The whole quote first; then its opening words, which survive
+        // a quote that ran across paragraphs or was trimmed in the citing.
+        for probe in [words.joined(separator: " "), words.prefix(8).joined(separator: " ")]
+        where probe.count >= 12 || probe == words.joined(separator: " ") {
+            if let hit = paragraphs.first(where: { flattened($0.text).range(of: probe, options: options) != nil }) {
+                return hit.id
+            }
+        }
+        return nil
+    }
 
     /// The Pages/Word-safe carrier written to the clipboard hyperlink:
     /// `https://origamitext.app/o/<to>?q=<quoted>#<fragment>`. Identity in the

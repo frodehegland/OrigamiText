@@ -496,6 +496,29 @@ nonisolated enum OrigamiEPUBImporter {
                                     contentHref: joinedPath(opfDirectory, document.href)).entries
             }
 
+        // An anchor's data-origami-action names the cited paragraph even
+        // where the record names only the book (older exports' bare
+        // origamitext://open/<to> url): the citation takes the paragraph,
+        // its BibTeX a vm-id saying so, so a click opens it there
+        // (3 Dec 2026).
+        for (key, action) in capture.actions.sorted(by: { $0.key < $1.key }) {
+            guard let target = OrigamiCitation.parseOpenLink(action),
+                  let paragraph = target.fragment else { continue }
+            let address = target.to + "#" + paragraph
+            if let old = addressByCitationID[key] {
+                guard !old.contains("#") else { continue }
+                addressByCitationID[key] = address
+                if let bibtex = bibtexByAddress[old] {
+                    bibtexByAddress[address] = withField(bibtex, "vm-id", address)
+                    if !addressByCitationID.values.contains(old) {
+                        bibtexByAddress.removeValue(forKey: old)
+                    }
+                }
+            } else if !references.contains(where: { $0.id == key }) {
+                addressByCitationID[key] = address
+            }
+        }
+
         // What the anchors carried joins the pool: the citation's display
         // text as the author wrote it, and the number tying it to the
         // source's References list.
@@ -527,8 +550,13 @@ nonisolated enum OrigamiEPUBImporter {
             // An internal citation's key maps to its address: the pool
             // record keeps the link's own BibTeX (vm-id and all), so
             // the card can still open the original.
-            let bibtex = addressByCitationID[key].flatMap { bibtexByAddress[$0] }
+            var bibtex = addressByCitationID[key].flatMap { bibtexByAddress[$0] }
                 ?? anchorBibTeX(from: text, key: key)
+            // A record-less citation whose anchor named its paragraph
+            // still opens it (3 Dec 2026).
+            if let address = addressByCitationID[key], bibtexByAddress[address] == nil {
+                bibtex = withField(bibtex, "vm-id", address)
+            }
             references.append(LiquidDoc.Reference(
                 id: key,
                 bibtex: bibtex,
@@ -617,22 +645,38 @@ nonisolated enum OrigamiEPUBImporter {
             if let own { ownIDs.insert(own.replacingOccurrences(of: "urn:uuid:", with: "")) }
         }
         let internalIDs = Set(ownIDs.map { $0.lowercased() })
+        // An address is `to` or `to#paragraph` (the paragraph itself may
+        // be `path#id`): split at the first #, so the link names the book
+        // and keeps the paragraph it cites (3 Dec 2026).
+        func split(_ address: String) -> (to: String, fragment: String?) {
+            guard let hash = address.firstIndex(of: "#") else { return (address, nil) }
+            let fragment = String(address[address.index(after: hash)...])
+            return (String(address[..<hash]), fragment.isEmpty ? nil : fragment)
+        }
+        func linked(_ address: String) -> Bool {
+            let parts = split(address)
+            return links.contains { $0.to == parts.to && ($0.fragment ?? "") == (parts.fragment ?? "") }
+        }
         var links = LiquidDoc.detectedLinks(in: body)
             .filter { !internalIDs.contains($0.to.lowercased()) }
             .map { link -> LiquidDoc.Link in
-                guard link.bibtex == nil, let bibtex = bibtexByAddress[link.to] else { return link }
+                guard link.bibtex == nil,
+                      let bibtex = bibtexByAddress[link.to + (link.fragment.map { "#" + $0 } ?? "")]
+                        ?? bibtexByAddress[link.to] else { return link }
                 var enriched = link
                 enriched.bibtex = bibtex
                 return enriched
             }
         for (address, bibtex) in bibtexByAddress.sorted(by: { $0.key < $1.key })
-        where !internalIDs.contains(address.lowercased()) && !links.contains(where: { $0.to == address }) {
-            links.append(LiquidDoc.Link(to: address, fragment: nil, rel: "cites", bibtex: bibtex))
+        where !internalIDs.contains(split(address).to.lowercased()) && !linked(address) {
+            let parts = split(address)
+            links.append(LiquidDoc.Link(to: parts.to, fragment: parts.fragment, rel: "cites", bibtex: bibtex))
         }
         for address in addressByCitationID.values.sorted()
-        where bibtexByAddress[address] == nil && !internalIDs.contains(address.lowercased())
-            && !links.contains(where: { $0.to == address }) {
-            links.append(LiquidDoc.Link(to: address, fragment: nil, rel: "cites", bibtex: nil))
+        where bibtexByAddress[address] == nil && !internalIDs.contains(split(address).to.lowercased())
+            && !linked(address) {
+            let parts = split(address)
+            links.append(LiquidDoc.Link(to: parts.to, fragment: parts.fragment, rel: "cites", bibtex: nil))
         }
 
         let document = visualMeta?["document"] as? [String: Any]
@@ -1999,23 +2043,35 @@ nonisolated enum OrigamiEPUBImporter {
         return Data(payload.utf8)
     }
 
-    /// "origamitext://open/f.hegla.093252x" → "f.hegla.093252x".
-    /// Also accepts the https://origamitext.app/o/ carrier form so Author's
-    /// web-safe URLs resolve the same way.
+    /// "origamitext://open/f.hegla.093252x" → "f.hegla.093252x";
+    /// "origamitext://open/<to>?q=…#<para>" → "<to>#<para>", the quote
+    /// shed and the paragraph decoded (a `path%23id` reads `path#id`) —
+    /// it once kept "?q=…" in the address, a book no library has
+    /// (3 Dec 2026). Also accepts the https://origamitext.app/o/ carrier
+    /// form so Author's older web-safe URLs resolve the same way.
     private static func originalAddress(fromOpenURL url: String) -> String? {
-        let origamiPrefix = "origamitext://open/"
-        if url.hasPrefix(origamiPrefix) {
-            let address = String(url.dropFirst(origamiPrefix.count))
-            return address.isEmpty ? nil : address
+        guard url.hasPrefix("origamitext://open/") || url.hasPrefix(OrigamiCitation.webCarrierPrefix),
+              let link = OrigamiCitation.parseOpenLink(url) else { return nil }
+        return link.to + (link.fragment.map { "#" + $0 } ?? "")
+    }
+
+    /// A BibTeX record with one field set: its value replaced where the
+    /// field stands, added before the closing brace where it does not
+    /// (3 Dec 2026).
+    static func withField(_ bibtex: String, _ name: String, _ value: String) -> String {
+        let safe = value.replacingOccurrences(of: "{", with: "(")
+            .replacingOccurrences(of: "}", with: ")")
+        let pattern = "(?m)^(\\s*" + NSRegularExpression.escapedPattern(for: name) + "\\s*=\\s*)\\{[^{}\\n]*\\}"
+        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: bibtex, range: NSRange(bibtex.startIndex..., in: bibtex)),
+           let range = Range(match.range, in: bibtex),
+           let lead = Range(match.range(at: 1), in: bibtex) {
+            return bibtex.replacingCharacters(in: range, with: bibtex[lead] + "{\(safe)}")
         }
-        let webPrefix = OrigamiCitation.webCarrierPrefix
-        if url.hasPrefix(webPrefix) {
-            var rest = String(url.dropFirst(webPrefix.count))
-            if let q = rest.firstIndex(of: "?") { rest = String(rest[..<q]) }
-            if let h = rest.firstIndex(of: "#") { rest = String(rest[..<h]) }
-            return rest.isEmpty ? nil : rest
-        }
-        return nil
+        guard let closing = bibtex.lastIndex(of: "}") else { return bibtex }
+        var head = String(bibtex[..<closing]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !head.hasSuffix(",") { head += "," }
+        return head + "\n  \(name) = {\(safe)},\n}"
     }
 
     /// The publication's equations, for citing and copying (§7.7.1): the
@@ -3044,6 +3100,9 @@ nonisolated enum OrigamiEPUBImporter {
         /// The key whose first occurrence is still accumulating
         /// fragments — nil once anything else interrupts.
         var openKey: String?
+        /// Each biblioref anchor's data-origami-action, by key: the
+        /// origamitext:// link that opens the cited paragraph (3 Dec 2026).
+        var actions: [String: String] = [:]
     }
 
     /// The Visual-Meta citation pool alone, split back into its two
@@ -3095,11 +3154,12 @@ nonisolated enum OrigamiEPUBImporter {
     /// live links — the same way `citationPool(fromVisualMeta:)` splits them
     /// when the address travels in the Visual-Meta URLs.
     ///
-    /// The address is taken, in order, from the entry's `url` or `weburl`
-    /// when either is an Origami address, from `origami-source-id`, and from
-    /// `vm-id` — but only a vm-id that is an address: older Visual-Meta put
-    /// a creation date there, which names no document. Everything else stays
-    /// a reference.
+    /// The address — `<to>` or `<to>#<para>` — is the one
+    /// `OrigamiCitation.openTarget` reads: `vm-id` first (only a vm-id that
+    /// is an address: older Visual-Meta put a creation date there), the
+    /// `url`/`weburl` open link, `origami-source-id`. The url once came
+    /// first and kept its "?q=…" in the address (3 Dec 2026). Everything
+    /// else stays a reference.
     static func internalCitations(in references: [LiquidDoc.Reference])
         -> (references: [LiquidDoc.Reference],
             addressByCitationID: [String: String],
@@ -3108,19 +3168,10 @@ nonisolated enum OrigamiEPUBImporter {
         var addressByCitationID: [String: String] = [:]
         var bibtexByAddress: [String: String] = [:]
 
-        func field(_ name: String, in fields: [String: String]) -> String? {
-            let value = fields[name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return value.isEmpty ? nil : value
-        }
-
         for reference in references {
             let fields = BibTeXParser.first(reference.bibtex)?.fields ?? [:]
-            let fromURL = ["url", "weburl"]
-                .compactMap { field($0, in: fields) }
-                .lazy.compactMap(originalAddress(fromOpenURL:)).first
-            let fromVMID = field("vm-id", in: fields)
-                .flatMap { LiquidDoc.parseISO8601($0) == nil ? $0 : nil }
-            let address = fromURL ?? field("origami-source-id", in: fields) ?? fromVMID
+            let target = OrigamiCitation.openTarget(bibtexFields: fields)
+            let address = target.map { $0.to + ($0.fragment.map { "#" + $0 } ?? "") }
 
             if let address {
                 addressByCitationID[reference.id] = address
@@ -3472,6 +3523,12 @@ nonisolated enum OrigamiEPUBImporter {
                         // written and numbers it as the source's
                         // References list does.
                         let token = "[cite:\(key)]"
+                        // Where the citation opens — Author writes the
+                        // cited paragraph's link on the anchor too (3 Dec 2026).
+                        if let action = quoteLinkAction(of: inner.attributes),
+                           capture?.actions[key] == nil {
+                            capture?.actions[key] = action
+                        }
                         if let number = inner.attributes["data-citation-number"]
                             .flatMap(Int.init) {
                             capture?.numbers[key] = number

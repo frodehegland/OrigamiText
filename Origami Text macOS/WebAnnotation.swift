@@ -159,6 +159,15 @@ public nonisolated struct WebAnnotation: Identifiable, Hashable, Sendable {
         }
         return nil
     }
+
+    /// The paragraph this annotation stands in, from its fragment
+    /// selector — what a citation copied from it opens at (3 Dec 2026).
+    public var fragmentID: String? {
+        for selector in target.selectors {
+            if case .fragment(let value, _) = selector, !value.isEmpty { return value }
+        }
+        return nil
+    }
 }
 
 /// The reader's annotation vocabulary — the judgments a reader stamps

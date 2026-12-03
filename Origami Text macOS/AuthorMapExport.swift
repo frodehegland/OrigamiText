@@ -93,8 +93,10 @@ nonisolated enum AuthorMapExporter {
                 var calendar = Calendar(identifier: .gregorian)
                 calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
                 let year = calendar.component(.year, from: node.date)
-                // The carrier URL: HTTPS so any app can display it as a link.
-                let carrierURL = OrigamiCitation.webCarrierPrefix + node.key
+                // The open link — origamitext://, no longer the https
+                // carrier, which no associated domain answers (3 Dec 2026).
+                let carrierURL = OrigamiCitation.openLink(to: node.key, fragment: nil, quote: nil)
+                    ?? "origamitext://open/\(node.key)"
                 // The full BibTeX for AuthorImporter's raw fallback path.
                 let bibtex = OrigamiReading.bibTeXEntry(
                     title: node.phrase, author: node.author,
