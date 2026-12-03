@@ -1915,16 +1915,17 @@ Button { model.toggleTopOfPile(record) } label: {
         // link, vm-id and pages open the passage, not the book's top
         // (3 Dec 2026).
         let fragment = fragment.flatMap { $0.isEmpty ? nil : $0 }
+        let authors = citedAuthors(fragment: fragment, quote: text)
         let citation = OrigamiCitation(
             to: address,
             fragment: fragment,
             rel: "cites",
             quotedText: text,
-            author: record?.author ?? "",
+            author: authors?.joined(separator: ", ") ?? record?.author ?? "",
             year: record?.dateISO.map { String($0.prefix(4)) } ?? "",
             bibtex: OrigamiReading.bibTeXEntry(
                 title: record?.title ?? book.title,
-                author: record?.author ?? "",
+                author: authors?.joined(separator: " and ") ?? record?.author ?? "",
                 year: record?.dateISO.map { String($0.prefix(4)) },
                 publication: record?.publication,
                 quote: text,
@@ -1939,6 +1940,17 @@ Button { model.toggleTopOfPile(record) } label: {
             page: page ?? pageBeforeThisChapter)
         CitationClipboard.write(citation)
         model.showNote("Copied citation to clipboard")
+    }
+
+    /// The authors of the article the words stand in (3 Dec 2026, Frode):
+    /// an article read alone, its own; else the byline under the nearest
+    /// heading above them. Nil leaves the book's authors.
+    private func citedAuthors(fragment: String?, quote: String?) -> [String]? {
+        if let article = book.article, !article.authors.isEmpty { return article.authors }
+        guard let body = model.readingDoc(forBook: book)?.body,
+              let paragraph = OrigamiCitation.landingParagraphID(fragment: fragment, quote: quote, in: body)
+        else { return nil }
+        return BoundVolume.articleAuthors(atParagraph: paragraph, in: body)
     }
 
     /// When the words stand before any page break in their chapter, the
@@ -1977,16 +1989,17 @@ Button { model.toggleTopOfPile(record) } label: {
         let quote = annotation.quotedText
         // The commented paragraph, so the citation opens there (3 Dec 2026).
         let fragment = annotation.fragmentID
+        let authors = citedAuthors(fragment: fragment, quote: quote)
         let citation = OrigamiCitation(
             to: address,
             fragment: fragment,
             rel: "cites",
             quotedText: quote ?? "",
-            author: record?.author ?? "",
+            author: authors?.joined(separator: ", ") ?? record?.author ?? "",
             year: record?.dateISO.map { String($0.prefix(4)) } ?? "",
             bibtex: OrigamiReading.bibTeXEntry(
                 title: record?.title ?? book.title,
-                author: record?.author ?? "",
+                author: authors?.joined(separator: " and ") ?? record?.author ?? "",
                 year: record?.dateISO.map { String($0.prefix(4)) },
                 publication: record?.publication,
                 quote: quote,
@@ -2499,6 +2512,10 @@ struct EPUBReaderView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        // A video played in the page (3 Dec 2026): it starts on the click
+        // that asked for it, and may go full screen.
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.preferences.isElementFullscreenEnabled = true
         let webView = ReaderWebView(frame: .zero, configuration: configuration)
         // Prevent the native WKWebView layer from flashing white during
         // full-screen transitions. The page CSS controls the visible
@@ -3799,9 +3816,75 @@ struct EPUBReaderView: NSViewRepresentable {
             && u.pathname.toLowerCase().indexOf('/liquid/') !== 0;
         } catch (err) { return false; }
       }
+      // A video's picture (Author's embedded YouTube or Vimeo, 3 Dec
+      // 2026, Frode): clicked, it becomes the video's own player in the
+      // page, at the picture's size — the address the picture links to.
+      function video(href){
+        var u; try { u = new URL(href); } catch (err) { return null; }
+        var host = u.hostname.toLowerCase().replace(/^(www|m|music)\\./, '');
+        var parts = u.pathname.split('/').filter(function(p){ return p; });
+        var q = u.searchParams;
+        function seconds(t){
+          if (!t) return null;
+          if (/^\\d+$/.test(t)) return parseInt(t, 10);
+          var m = t.match(/^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$/);
+          if (!m) return null;
+          return (+(m[1]||0))*3600 + (+(m[2]||0))*60 + (+(m[3]||0));
+        }
+        var hashT = (u.hash || '').replace(/^#/, '');
+        var start = seconds(q.get('t') || q.get('start') || (hashT.indexOf('t=') === 0 ? hashT.slice(2) : ''));
+        var ok = function(id){ return id && /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : null; };
+        var id = null;
+        if (host === 'youtu.be') id = ok(parts[0]);
+        else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+          id = ['embed','shorts','live','v'].indexOf(parts[0]) >= 0 ? ok(parts[1]) : ok(q.get('v'));
+        }
+        if (id) return {site: 'YouTube',
+          src: 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&playsinline=1&rel=0'
+            + (start ? '&start=' + start : ''),
+          page: 'https://www.youtube.com/watch?v=' + id + (start ? '&t=' + start + 's' : '')};
+        if (host === 'vimeo.com' || host.slice(-10) === '.vimeo.com') {
+          var at = -1;
+          for (var i = 0; i < parts.length; i++) { if (/^\\d{6,}$/.test(parts[i])) { at = i; break; } }
+          if (at < 0) return null;
+          var vid = parts[at];
+          var h = q.get('h') || (parts[at + 1] && /^[A-Za-z0-9]+$/.test(parts[at + 1]) ? parts[at + 1] : null);
+          return {site: 'Vimeo',
+            src: 'https://player.vimeo.com/video/' + vid + '?autoplay=1' + (h ? '&h=' + h : '')
+              + (start ? '#t=' + start + 's' : ''),
+            page: 'https://vimeo.com/' + vid + (h ? '/' + h : '')};
+        }
+        return null;
+      }
+      function play(a, v){
+        var img = a.querySelector('img');
+        var width = (img && img.clientWidth) || a.clientWidth || 640;
+        var ratio = img && img.naturalWidth ? img.naturalHeight / img.naturalWidth : 9 / 16;
+        var box = document.createElement('div');
+        box.className = 'ot-video';
+        box.style.width = width + 'px';
+        var frame = document.createElement('iframe');
+        frame.src = v.src;
+        frame.width = width;
+        frame.height = Math.round(width * ratio);
+        frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+        frame.setAttribute('allowfullscreen', '');
+        frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        box.appendChild(frame);
+        // The site's own page, for a video that won't play embedded.
+        var open = document.createElement('a');
+        open.href = v.page;
+        open.className = 'ot-video-open';
+        open.textContent = 'Open in ' + v.site;
+        box.appendChild(open);
+        a.replaceWith(box);
+      }
       var style = document.createElement('style');
       style.textContent =
-        'a.ot-figure-link{position:relative;display:inline-block;border-radius:6px;'
+        '.ot-video{display:inline-block;max-width:100%}'
+        + '.ot-video iframe{display:block;max-width:100%;border:0;border-radius:6px;background:#000}'
+        + '.ot-video-open{display:inline-block;margin-top:4px;font:12px -apple-system,system-ui,sans-serif;opacity:.7}'
+        + 'a.ot-figure-link{position:relative;display:inline-block;border-radius:6px;'
         + 'transition:transform .15s ease,box-shadow .15s ease;text-decoration:none}'
         + 'a.ot-figure-link img{display:block}'
         + 'a.ot-figure-link:hover,a.ot-figure-link:focus-visible{transform:translateY(-2px);'
@@ -3815,12 +3898,13 @@ struct EPUBReaderView: NSViewRepresentable {
       document.querySelectorAll('figure a[href]').forEach(function(a){
         if (!a.querySelector('img') || a.classList.contains('ot-figure-link')) return;
         var app = opensInteratlas(a.getAttribute('href'));
+        var v = app ? null : video(a.getAttribute('href'));
         a.classList.add('ot-figure-link');
-        a.setAttribute('title', app ? 'Opens in Interatlas' : 'Opens link');
+        a.setAttribute('title', app ? 'Opens in Interatlas' : v ? 'Plays here' : 'Opens link');
         var badge = document.createElement('span');
         badge.className = 'ot-figure-link-badge';
         badge.setAttribute('aria-hidden', 'true');
-        badge.textContent = app ? 'Open in Interatlas' : 'Open Link';
+        badge.textContent = app ? 'Open in Interatlas' : v ? '\\u25B6 Play ' + v.site : 'Open Link';
         a.appendChild(badge);
       });
       var pending = null;
@@ -3833,11 +3917,15 @@ struct EPUBReaderView: NSViewRepresentable {
         if (e.detail > 1) { clearTimeout(pending); pending = null; return; }
         var href = a.getAttribute('href');
         clearTimeout(pending);
+        var v = opensInteratlas(href) ? null : video(href);
         // Keyboard activation (detail 0) opens at once.
-        if (e.detail === 0) { bridge.postMessage({event:'figurelink', href: href}); return; }
+        if (e.detail === 0) {
+          if (v) play(a, v); else bridge.postMessage({event:'figurelink', href: href});
+          return;
+        }
         pending = setTimeout(function(){
           pending = null;
-          bridge.postMessage({event:'figurelink', href: href});
+          if (v) play(a, v); else bridge.postMessage({event:'figurelink', href: href});
         }, 280);
       }, true);
       document.addEventListener('mouseover', function(e){

@@ -6882,8 +6882,8 @@ struct VisionReaderView: View {
                     }
                 }
             }
-            // A YouTube link tapped (3 Dec 2026, Frode): play it here, or Safari.
-            .confirmationDialog("YouTube Video", isPresented: Binding(get: { youTubeChoice != nil },
+            // A YouTube or Vimeo link tapped (3 Dec 2026, Frode): play it here, or Safari.
+            .confirmationDialog("\(youTubeChoice?.video.siteName ?? "YouTube") Video", isPresented: Binding(get: { youTubeChoice != nil },
                                                                       set: { if !$0 { youTubeChoice = nil } }),
                                 titleVisibility: .visible, presenting: youTubeChoice) { choice in
                 Button("Play Now") { openWindow(id: "youtube", value: choice.video) }
@@ -10280,10 +10280,21 @@ struct VisionConceptShelf: View {
 /// A YouTube video a document links to (16 Nov 2026, Frode): its id and
 /// where to start, read from any of YouTube's link forms — watch?v=, the
 /// youtu.be short link, /embed/, /shorts/, /live/, m. and music. hosts —
-/// with t= or start= in seconds or as 1h2m3s.
+/// with t= or start= in seconds or as 1h2m3s. Vimeo's too (3 Dec 2026, as
+/// Author's OnlineVideo): vimeo.com/ID, /ID/HASH, /channels/…/ID,
+/// player.vimeo.com/video/ID?h=HASH — played in Vimeo's own web player.
 struct YouTubeVideo: Codable, Hashable {
+    enum Site: String, Codable { case youTube, vimeo }
     let id: String
     var start: Int?
+    /// nil is YouTube — so a window restored from before Vimeo still decodes.
+    var site: Site?
+    /// Vimeo's key for an unlisted video.
+    var hash: String?
+
+    var isVimeo: Bool { site == .vimeo }
+    /// The site's name, for the dialog and the window's switch.
+    var siteName: String { isVimeo ? "Vimeo" : "YouTube" }
 
     /// The activity a video window answers to — a YouTube link dragged out
     /// of a reading carries it, so letting go in the room makes the window
@@ -10292,7 +10303,7 @@ struct YouTubeVideo: Codable, Hashable {
 
     static func activity(for url: URL) -> NSUserActivity {
         let activity = NSUserActivity(activityType: activityType)
-        activity.title = "YouTube"
+        activity.title = YouTubeVideo(url: url)?.siteName ?? "Video"
         activity.userInfo = ["url": url.absoluteString]
         activity.targetContentIdentifier = url.absoluteString
         return activity
@@ -10312,6 +10323,17 @@ struct YouTubeVideo: Codable, Hashable {
             } else if let first = parts.first, ["embed", "shorts", "live", "v"].contains(first), parts.count > 1 {
                 found = parts[1]
             }
+        } else if host == "vimeo.com" || host.hasSuffix(".vimeo.com") {
+            // The first all-digit part is the video; a part after it, or
+            // h=, an unlisted video's key.
+            guard let index = parts.firstIndex(where: { $0.count >= 6 && $0.allSatisfy(\.isNumber) })
+            else { return nil }
+            found = parts[index]
+            site = .vimeo
+            let after = parts.index(after: index)
+            hash = query.first { $0.name == "h" }?.value
+                ?? (after < parts.endIndex && parts[after].allSatisfy({ $0.isLetter || $0.isNumber })
+                    ? parts[after] : nil)
         }
         guard let id = found, id.count >= 6,
               id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
@@ -10343,18 +10365,34 @@ struct YouTubeVideo: Codable, Hashable {
     }
 
     var watchURL: URL? {
-        URL(string: "https://m.youtube.com/watch?v=\(id)" + (start.map { "&t=\($0)s" } ?? ""))
+        if isVimeo {
+            return URL(string: "https://vimeo.com/\(id)" + (hash.map { "/\($0)" } ?? "")
+                       + (start.map { "#t=\($0)s" } ?? ""))
+        }
+        return URL(string: "https://m.youtube.com/watch?v=\(id)" + (start.map { "&t=\($0)s" } ?? ""))
+    }
+
+    /// The page the embed player is loaded as coming from.
+    var embedOrigin: URL? {
+        URL(string: isVimeo ? "https://vimeo.com/" : "https://www.youtube-nocookie.com/")
     }
 
     /// The official embed player on a page of its own, so the player has
     /// an origin — YouTube refuses to play a bare embed with none.
     var embedPage: String {
-        let begin = start.map { "&start=\($0)" } ?? ""
+        let source: String
+        if isVimeo {
+            source = "https://player.vimeo.com/video/\(id)?autoplay=1&playsinline=1"
+                + (hash.map { "&h=\($0)" } ?? "") + (start.map { "#t=\($0)s" } ?? "")
+        } else {
+            source = "https://www.youtube-nocookie.com/embed/\(id)?autoplay=1&playsinline=1&rel=0"
+                + (start.map { "&start=\($0)" } ?? "")
+        }
         return """
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;height:100%;background:#000}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}</style>
-        </head><body><iframe src="https://www.youtube-nocookie.com/embed/\(id)?autoplay=1&playsinline=1&rel=0\(begin)"
-        allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+        </head><body><iframe src="\(source)"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen; xr-spatial-tracking" allowfullscreen
         referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>
         """
     }
@@ -10442,7 +10480,7 @@ struct VisionYouTubeWindow: View {
             .ignoresSafeArea()
             .ornament(attachmentAnchor: .scene(.bottom)) {
                 HStack(spacing: 14) {
-                    Button(onYouTubePage ? "Player Only" : "YouTube Page") {
+                    Button(onYouTubePage ? "Player Only" : "\(video.siteName) Page") {
                         onYouTubePage.toggle()
                         load()
                     }
@@ -10459,7 +10497,7 @@ struct VisionYouTubeWindow: View {
     private func load() {
         if onYouTubePage, let url = video.watchURL {
             page.load(URLRequest(url: url))
-        } else if let origin = URL(string: "https://www.youtube-nocookie.com/") {
+        } else if let origin = video.embedOrigin {
             page.load(html: video.embedPage, baseURL: origin)
         }
     }

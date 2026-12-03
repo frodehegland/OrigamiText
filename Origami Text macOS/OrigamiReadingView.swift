@@ -4262,17 +4262,20 @@ Button { model.toggleTopOfPile(record) } label: {
                               quote: String? = nil) {
         let record = model.epubRecord(forAddress: doc.id)
         let filename = record?.originalFilename
+        // The article the paragraph stands in names its own authors.
+        let authors = BoundVolume.articleAuthors(atParagraph: paragraph.id, in: doc.body ?? [])
         let payload = OrigamiReading.authorCitationPayload(for: paragraph, in: doc,
                                                            quote: quote,
                                                            sourceFile: filename,
-                                                           doi: record?.doi)
+                                                           doi: record?.doi,
+                                                           author: authors?.joined(separator: " and "))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
         let year = doc.date?.yearText ?? String(calendar.component(.year, from: doc.created))
         CitationClipboard.write(OrigamiCitation(
             to: doc.id, fragment: paragraph.id, rel: "cites",
             quotedText: payload.content,
-            author: doc.displayAuthor, year: year,
+            author: authors?.joined(separator: ", ") ?? doc.displayAuthor, year: year,
             bibtex: payload.bibtex,
             documentTitle: doc.title,
             documentFilename: filename))
@@ -4287,17 +4290,20 @@ Button { model.toggleTopOfPile(record) } label: {
         else { return }
         let record = model.epubRecord(forAddress: doc.id)
         let filename = record?.originalFilename
+        // The article the paragraph stands in names its own authors.
+        let authors = BoundVolume.articleAuthors(atParagraph: paragraph.id, in: doc.body ?? [])
         let payload = OrigamiReading.authorCitationPayload(for: paragraph, in: doc,
                                                            annotation: text,
                                                            sourceFile: filename,
-                                                           doi: record?.doi)
+                                                           doi: record?.doi,
+                                                           author: authors?.joined(separator: " and "))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
         let year = doc.date?.yearText ?? String(calendar.component(.year, from: doc.created))
         CitationClipboard.write(OrigamiCitation(
             to: doc.id, fragment: paragraph.id, rel: "cites",
             quotedText: payload.content,
-            author: doc.displayAuthor, year: year,
+            author: authors?.joined(separator: ", ") ?? doc.displayAuthor, year: year,
             bibtex: payload.bibtex,
             documentTitle: doc.title,
             documentFilename: filename,

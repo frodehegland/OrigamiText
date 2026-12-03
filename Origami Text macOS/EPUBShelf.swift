@@ -3391,6 +3391,28 @@ nonisolated struct BoundVolume: Hashable, Sendable {
         return names
     }
 
+    /// The authors of the article a paragraph stands in (3 Dec 2026, Frode:
+    /// Copy to Cite "should only take the author marked in the heading
+    /// above the selected text"): walking up from the paragraph, the first
+    /// heading whose next line is a byline — Author's `work-authors`, or
+    /// any line of names under a title. Nil when no heading above carries
+    /// one: the book's own authors stand.
+    static func articleAuthors(atParagraph id: String,
+                               in paragraphs: [LiquidDoc.Paragraph]) -> [String]? {
+        guard let index = paragraphs.firstIndex(where: { $0.id == id }) else { return nil }
+        for headingIndex in stride(from: index, through: 0, by: -1)
+        where paragraphs[headingIndex].effectiveHeading != nil {
+            guard let next = paragraphs[(headingIndex + 1)...].first(where: {
+                !$0.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }), next.effectiveHeading == nil else { continue }
+            // A byline imported in italics or bold reads as its names.
+            let line = next.displayText.replacingOccurrences(of: "*", with: "")
+                .replacingOccurrences(of: "_", with: " ")
+            if let names = byline(line) { return names }
+        }
+        return nil
+    }
+
     // MARK: An article as a document of its own
 
     /// The id an article reads under: its volume's, then the article's.

@@ -894,14 +894,16 @@ nonisolated enum OrigamiReading {
                                       quote quoted: String? = nil,
                                       annotation: String? = nil,
                                       sourceFile: String? = nil,
-                                      doi: String? = nil)
+                                      doi: String? = nil,
+                                      author: String? = nil)
         -> (content: String, bibtex: String) {
         let quote = plainQuote(quoted ?? paragraph.text, in: doc)
         let bibtex = bibTeXEntry(for: doc, fragment: paragraph.id,
                                  quote: quote.isEmpty ? nil : quote,
                                  annotation: annotation,
                                  sourceFile: sourceFile,
-                                 doi: doi)
+                                 doi: doi,
+                                 author: author)
         return (content: quote, bibtex: bibtex)
     }
 
@@ -976,7 +978,8 @@ nonisolated enum OrigamiReading {
     /// an optional paragraph fragment.
     static func bibTeXEntry(for doc: LiquidDoc, fragment: String? = nil,
                             quote: String? = nil, annotation: String? = nil,
-                            sourceFile: String? = nil, doi: String? = nil) -> String {
+                            sourceFile: String? = nil, doi: String? = nil,
+                            author: String? = nil) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
         let year = doc.date?.yearText ?? String(calendar.component(.year, from: doc.created))
@@ -992,7 +995,8 @@ nonisolated enum OrigamiReading {
             let kind = (origin.hasPrefix("hm://") || origin.contains("/hm/")) ? "seed" : "web"
             renditions.append((kind, origin + suffix))
         }
-        return bibTeXEntry(title: doc.title, author: doc.displayAuthor, year: year,
+        // An article's own authors, when the cited words stand in one.
+        return bibTeXEntry(title: doc.title, author: author ?? doc.displayAuthor, year: year,
                            publication: doc.publication, quote: quote,
                            annotation: annotation,
                            address: address,
@@ -2497,7 +2501,8 @@ enum ContextOnline {
     @MainActor private static var passagesCache: [String: [Passage]] = [:]
 
     private static func get(_ url: URL) async -> Any? {
-        var request = URLRequest(url: url, timeoutInterval: 12)
+        // Short: the panel is read now or not at all.
+        var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue("OrigamiText/1.1 (https://github.com/frodehegland/OrigamiText)",
                          forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -2599,7 +2604,10 @@ struct ContextOnlineSection: View {
     @State private var works: [ContextOnline.Work] = []
     @State private var passages: [ContextOnline.Passage] = []
     @State private var passagesBusy = false
-    @State private var asking = false
+    /// The sources still being asked, by their Settings key — each its own
+    /// spinner, so a slow one (Semantic Scholar, often) holds only its own
+    /// (3 Dec 2026, Frode: the spinner took very long to stop).
+    @State private var asking: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2614,14 +2622,14 @@ struct ContextOnlineSection: View {
                                 Link("Read on Wikipedia", destination: url).font(.callout)
                             }
                         }
-                    } else if !asking {
+                    } else if !asking.contains(ContextOnline.conceptKey) {
                         quiet("Nothing found.")
                     }
                 }
             }
             if ContextOnline.asksWorks(query.kind) {
                 source("Related Works \u{00B7} OpenAlex", key: ContextOnline.worksKey) {
-                    if works.isEmpty, !asking { quiet("Nothing found.") }
+                    if works.isEmpty, !asking.contains(ContextOnline.worksKey) { quiet("Nothing found.") }
                     ForEach(works, id: \.self) { work in
                         VStack(alignment: .leading, spacing: 1) {
                             if let url = work.url {
@@ -2642,7 +2650,7 @@ struct ContextOnlineSection: View {
                 source("Who Else Says This \u{00B7} Semantic Scholar", key: ContextOnline.passagesKey) {
                     if passagesBusy {
                         quiet("Semantic Scholar is busy \u{2014} try again shortly.")
-                    } else if passages.isEmpty, !asking {
+                    } else if passages.isEmpty, !asking.contains(ContextOnline.passagesKey) {
                         quiet("Nothing found.")
                     }
                     ForEach(passages, id: \.self) { passage in
@@ -2668,7 +2676,7 @@ struct ContextOnlineSection: View {
                 Text(name.uppercased())
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                if asking, ContextOnline.isOn(key) { ProgressView().controlSize(.mini) }
+                if asking.contains(key), ContextOnline.isOn(key) { ProgressView().controlSize(.mini) }
             }
             if ContextOnline.isOn(key) {
                 content()
@@ -2684,26 +2692,40 @@ struct ContextOnlineSection: View {
 
     private func ask() async {
         concept = nil; works = []; passages = []; passagesBusy = false
-        asking = true
-        defer { asking = false }
+        let words = query.text
+        let wanted = [ContextOnline.conceptKey, ContextOnline.worksKey, ContextOnline.passagesKey].filter {
+            ContextOnline.isOn($0) && (($0 == ContextOnline.conceptKey && ContextOnline.asksConcept(query.kind))
+                || ($0 == ContextOnline.worksKey && ContextOnline.asksWorks(query.kind))
+                || ($0 == ContextOnline.passagesKey && ContextOnline.asksPassages(query.kind)))
+        }
+        asking = Set(wanted)
+        defer { asking = [] }
         // A selection still settling is not asked about.
         try? await Task.sleep(for: .milliseconds(400))
         if Task.isCancelled { return }
-        let words = query.text
-        if ContextOnline.asksConcept(query.kind), ContextOnline.isOn(ContextOnline.conceptKey) {
-            concept = await ContextOnline.concept(for: words)
-        }
-        if Task.isCancelled { return }
-        if ContextOnline.asksWorks(query.kind), ContextOnline.isOn(ContextOnline.worksKey) {
-            let doi = query.identifierURL?.host() == "doi.org"
-                ? String(query.identifierURL?.path().dropFirst() ?? "") : nil
-            works = await ContextOnline.works(for: words, doi: doi)
-        }
-        if Task.isCancelled { return }
-        if ContextOnline.asksPassages(query.kind), ContextOnline.isOn(ContextOnline.passagesKey) {
-            let answer = await ContextOnline.passages(for: words)
-            passages = answer ?? []
-            passagesBusy = answer == nil
+        let doi = query.identifierURL?.host() == "doi.org"
+            ? String(query.identifierURL?.path().dropFirst() ?? "") : nil
+        // All three at once, each shown the moment it answers.
+        await withTaskGroup(of: Void.self) { group in
+            for key in wanted {
+                group.addTask { @MainActor in
+                    switch key {
+                    case ContextOnline.conceptKey:
+                        let found = await ContextOnline.concept(for: words)
+                        if !Task.isCancelled { concept = found }
+                    case ContextOnline.worksKey:
+                        let found = await ContextOnline.works(for: words, doi: doi)
+                        if !Task.isCancelled { works = found }
+                    default:
+                        let answer = await ContextOnline.passages(for: words)
+                        if !Task.isCancelled {
+                            passages = answer ?? []
+                            passagesBusy = answer == nil
+                        }
+                    }
+                    asking.remove(key)
+                }
+            }
         }
     }
 }

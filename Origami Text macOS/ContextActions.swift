@@ -90,12 +90,18 @@ enum ContextActionBuilder {
                     // the passage, not the book's top (3 Dec 2026).
                     let fragment = OrigamiCitation.landingParagraphID(
                         fragment: nil, quote: trimmed, in: doc.body ?? [])
+                    // The article the words stand in names its own authors.
+                    let authors = fragment.flatMap {
+                        BoundVolume.articleAuthors(atParagraph: $0, in: doc.body ?? [])
+                    }
                     CitationClipboard.write(OrigamiCitation(
                         to: doc.id, fragment: fragment, rel: "cites",
-                        quotedText: trimmed, author: doc.displayAuthor, year: year,
+                        quotedText: trimmed,
+                        author: authors?.joined(separator: ", ") ?? doc.displayAuthor, year: year,
                         bibtex: OrigamiReading.bibTeXEntry(for: doc, fragment: fragment,
                                                            quote: trimmed,
-                                                           sourceFile: filename),
+                                                           sourceFile: filename,
+                                                           author: authors?.joined(separator: " and ")),
                         documentTitle: doc.title,
                         documentFilename: filename))
                 })
