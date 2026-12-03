@@ -948,8 +948,18 @@ struct OrigamiVisionApp: App {
         // A YouTube video a document links to (16 Nov 2026), in a window
         // as large or small as the reader makes it.
         WindowGroup(id: "youtube", for: YouTubeVideo.self) { $video in
-            if let video { VisionYouTubeWindow(video: video) }
+            Group {
+                if let video { VisionYouTubeWindow(video: video) } else { ProgressView() }
+            }
+            // A YouTube link dragged out of a reading into the room (3 Dec
+            // 2026, Frode): the window it makes is told the video this way.
+            .onContinueUserActivity(YouTubeVideo.activityType) { activity in
+                if let link = activity.userInfo?["url"] as? String, let url = URL(string: link) {
+                    video = YouTubeVideo(url: url)
+                }
+            }
         }
+        .handlesExternalEvents(matching: [YouTubeVideo.activityType])
         .defaultSize(width: 1280, height: 720)
         .defaultWindowPlacement { _, _ in
             WindowPlacement(.utilityPanel)
@@ -6590,6 +6600,7 @@ struct VisionReaderView: View {
     @Environment(\.visionReadingInRoom) private var inRoom
     @Environment(\.visionReadingFold) private var fold
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openURL) private var openURL
     let docID: String
     /// The speaker whose statements are being browsed, sheet-presented.
     @State private var browsingSpeaker: SpeakerSelection?
@@ -6639,6 +6650,8 @@ struct VisionReaderView: View {
     @State private var openStretch: Set<String> = []
     @State private var citationTarget: CitationTarget?
     @State private var noteTarget: NoteTarget?
+    /// A YouTube link tapped: Play Now or Open in Safari (3 Dec 2026).
+    @State private var youTubeChoice: YouTubeChoice?
     /// The long-pressed paragraph whose verb bar floats over the page,
     /// and whether its Highlight kinds row stands open.
     @State private var verbParagraph: LiquidDoc.Paragraph?
@@ -6823,6 +6836,16 @@ struct VisionReaderView: View {
                         footBar(doc, proxy: nil)
                     }
                 }
+            }
+            // A YouTube link tapped (3 Dec 2026, Frode): play it here, or Safari.
+            .confirmationDialog("YouTube Video", isPresented: Binding(get: { youTubeChoice != nil },
+                                                                      set: { if !$0 { youTubeChoice = nil } }),
+                                titleVisibility: .visible, presenting: youTubeChoice) { choice in
+                Button("Play Now") { openWindow(id: "youtube", value: choice.video) }
+                Button("Open in Safari") { openURL(choice.link) }
+                Button("Cancel", role: .cancel) {}
+            } message: { choice in
+                Text(choice.link.absoluteString)
             }
             // The selected reading — the desk — stands on solid paper,
             // not the room's glass, whatever the reading view. The
@@ -8037,9 +8060,10 @@ struct VisionReaderView: View {
             return true
         }
         // A YouTube link (16 Nov 2026, Frode): the video in a resizable
-        // window here, not Safari.
+        // window here — or Safari, the reader's choice (3 Dec 2026, Frode:
+        // "have choice to open in Safari or play now").
         if let video = YouTubeVideo(url: url) {
-            openWindow(id: "youtube", value: video)
+            youTubeChoice = YouTubeChoice(video: video, link: url)
             return true
         }
         // A book's own sound or film (16 Nov 2026): played in a window of
@@ -10117,6 +10141,19 @@ struct YouTubeVideo: Codable, Hashable {
     let id: String
     var start: Int?
 
+    /// The activity a video window answers to — a YouTube link dragged out
+    /// of a reading carries it, so letting go in the room makes the window
+    /// (3 Dec 2026). In Info.plist's NSUserActivityTypes.
+    static let activityType = "info.futuretextlab.origamitext.youtube"
+
+    static func activity(for url: URL) -> NSUserActivity {
+        let activity = NSUserActivity(activityType: activityType)
+        activity.title = "YouTube"
+        activity.userInfo = ["url": url.absoluteString]
+        activity.targetContentIdentifier = url.absoluteString
+        return activity
+    }
+
     init?(url: URL) {
         guard let host = url.host?.lowercased() else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
@@ -10176,6 +10213,39 @@ struct YouTubeVideo: Codable, Hashable {
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
         referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>
         """
+    }
+}
+
+/// A tapped YouTube link, waiting for Play Now or Open in Safari.
+struct YouTubeChoice {
+    let video: YouTubeVideo
+    let link: URL
+}
+
+/// A YouTube link dragged out of a reading (3 Dec 2026, Frode): the video,
+/// as something a window opens from where it is let go — and its link for
+/// anywhere else.
+@MainActor
+final class YouTubeTextDrag: NSObject, UITextDragDelegate {
+    static let shared = YouTubeTextDrag()
+
+    func textDraggableView(_ textDraggableView: UIView & UITextDraggable,
+                           itemsForDrag dragRequest: UITextDragRequest) -> [UIDragItem] {
+        guard let textView = textDraggableView as? UITextView else { return dragRequest.suggestedItems }
+        let start = textView.offset(from: textView.beginningOfDocument, to: dragRequest.dragRange.start)
+        let end = textView.offset(from: textView.beginningOfDocument, to: dragRequest.dragRange.end)
+        let range = NSRange(location: start, length: max(end - start, 1))
+        var found: URL?
+        if NSMaxRange(range) <= textView.textStorage.length {
+            textView.textStorage.enumerateAttribute(.link, in: range) { value, _, stop in
+                let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
+                if let url, YouTubeVideo(url: url) != nil { found = url; stop.pointee = true }
+            }
+        }
+        guard let url = found else { return dragRequest.suggestedItems }
+        let provider = NSItemProvider(object: url as NSURL)
+        provider.registerObject(YouTubeVideo.activity(for: url), visibility: .all)
+        return [UIDragItem(itemProvider: provider)]
     }
 }
 
@@ -10437,6 +10507,8 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = false
         view.delegate = context.coordinator
+        // A YouTube link dragged out makes its video's window (3 Dec 2026).
+        view.textDragDelegate = YouTubeTextDrag.shared
         // The verb bar's summons, riding beside the text view's own
         // selection gestures rather than losing to them.
         let longPress = UILongPressGestureRecognizer(
