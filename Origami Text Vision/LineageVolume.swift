@@ -144,12 +144,19 @@ final class LineageScene {
 
     /// The web's size in the volume, in metres, and how far the shelf
     /// stands in front of the cited works.
-    static let width: Float = 1.5
-    static let height: Float = 0.78
+    /// Twice its first size (4 Dec 2026, Frode: "the model itself twice as
+    /// large"): 3 m wide, its depth doubled with it.
+    static let width: Float = 3.0
+    static let height: Float = 1.56
     private static let points: CGFloat = 1000
-    private static let shelfZ: Float = 0.14
-    private static let citedBack: Float = -0.2
-    private static let citedFront: Float = 0.06
+    private static let shelfZ: Float = 0.28
+    private static let citedBack: Float = -0.4
+    private static let citedFront: Float = 0.12
+    /// A dot's size by how often the shelf cites its work (4 Dec 2026,
+    /// Frode): the most cited 3 cm across, the least 6 mm, between them by
+    /// the square root of the count, so the middle stays readable.
+    private static let largestRadius: Float = 0.015
+    private static let smallestRadius: Float = 0.003
 
     private var shownToken = -1
     private var shownSelection: Int?? = .none
@@ -208,12 +215,15 @@ final class LineageScene {
                 // The more the shelf cites a work, the nearer it stands; a
                 // little spread so a column's works do not hide one another.
                 let share = sqrt(min(Float(node.weight) / maxWeight, 1))
-                let spread = (Float(Self.stableHash(node.id) % 1000) / 1000 - 0.5) * 0.06
+                let spread = (Float(Self.stableHash(node.id) % 1000) / 1000 - 0.5) * 0.12
                 z = Self.citedBack + (Self.citedFront - Self.citedBack) * share + spread
             }
             return SIMD3<Float>(x, y, z)
         }
-        radii = graph.nodes.map { max(Float(layout.radii[$0.index]) * metre * 1.6, 0.004) }
+        radii = graph.nodes.map { node in
+            let share = sqrt(min(Float(node.weight) / maxWeight, 1))
+            return Self.smallestRadius + (Self.largestRadius - Self.smallestRadius) * share
+        }
 
         // The dots, one mesh per size in millimetres.
         var meshes: [Int: MeshResource] = [:]
@@ -225,7 +235,7 @@ final class LineageScene {
             let dot = ModelEntity(mesh: mesh, materials: [Self.restingMaterial(onShelf: node.onShelf)])
             dot.position = places[node.index]
             dot.components.set(LineageNodeComponent(index: node.index))
-            dot.components.set(CollisionComponent(shapes: [.generateSphere(radius: max(radius, 0.012))]))
+            dot.components.set(CollisionComponent(shapes: [.generateSphere(radius: max(radius, 0.015))]))
             dot.components.set(InputTargetComponent())
             dot.components.set(HoverEffectComponent())
             root.addChild(dot)
@@ -234,7 +244,7 @@ final class LineageScene {
 
         // The resting web: every citation a faint curve.
         let all = graph.edges.map { (source: $0.source, target: $0.target) }
-        if let mesh = ribbons(all, width: 0.0012) {
+        if let mesh = ribbons(all, width: 0.0024) {
             var material = UnlitMaterial(color: Self.color(LineageStyle.graphiteDark))
             material.blending = .transparent(opacity: .init(floatLiteral: 0.22))
             let entity = ModelEntity(mesh: mesh, materials: [material])
@@ -247,16 +257,16 @@ final class LineageScene {
         for year in graph.years {
             guard let px = layout.xForYear[year] else { continue }
             let x = (Float(px) - Float(size.width) / 2) * metre
-            guard x - lastX >= 0.045 else { continue }
+            guard x - lastX >= 0.09 else { continue }
             lastX = x
             let text = MeshResource.generateText(String(year), extrusionDepth: 0.0005,
-                                                 font: .systemFont(ofSize: 0.016),
+                                                 font: .systemFont(ofSize: 0.032),
                                                  alignment: .center)
             var material = UnlitMaterial(color: Self.color(LineageStyle.inkDark))
             material.blending = .transparent(opacity: .init(floatLiteral: 0.7))
             let label = ModelEntity(mesh: text, materials: [material])
             let bounds = text.bounds
-            label.position = [x - bounds.center.x, -Self.height / 2 - 0.01, Self.shelfZ]
+            label.position = [x - bounds.center.x, -Self.height / 2 - 0.02, Self.shelfZ]
             years.addChild(label)
         }
     }
@@ -295,7 +305,7 @@ final class LineageScene {
                 let edges = trace.edges.filter { $0.direction == direction && $0.depth == depth }
                     .map { (source: $0.source, target: $0.target) }
                 guard !edges.isEmpty,
-                      let mesh = ribbons(edges, width: 0.0035 * Float(LineageStyle.edgeWidth[depth]))
+                      let mesh = ribbons(edges, width: 0.007 * Float(LineageStyle.edgeWidth[depth]))
                 else { continue }
                 var material = UnlitMaterial(color: Self.color(direction < 0 ? LineageStyle.roots : LineageStyle.influence))
                 material.blending = .transparent(opacity: .init(floatLiteral: Float(LineageStyle.edgeAlpha[depth])))
@@ -324,9 +334,9 @@ final class LineageScene {
             // a little in the middle so the curves part in depth.
             let dx = a.x - b.x
             let mid = (a.y + b.y) / 2
-            let bow = (mid > 0 ? 1 : -1) * min(abs(dx) * 0.12, 0.09)
-            let c1 = SIMD3<Float>(a.x - dx * 0.42, a.y + bow, a.z + 0.02)
-            let c2 = SIMD3<Float>(b.x + dx * 0.42, b.y + bow, b.z + 0.02)
+            let bow = (mid > 0 ? 1 : -1) * min(abs(dx) * 0.12, 0.18)
+            let c1 = SIMD3<Float>(a.x - dx * 0.42, a.y + bow, a.z + 0.04)
+            let c2 = SIMD3<Float>(b.x + dx * 0.42, b.y + bow, b.z + 0.04)
             var previous = a
             for step in 1...steps {
                 let t = Float(step) / Float(steps)

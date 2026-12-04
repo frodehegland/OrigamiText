@@ -95,6 +95,8 @@ struct VisionFigureView: View {
                 .padding(.bottom, 36)
         } else if let asset, let image = visionFigureImage(for: asset), let url = asset.linkURL {
             let video = YouTubeVideo(url: url)
+            // A video file at a web address — a Dropbox link (4 Dec 2026).
+            let file = video == nil ? DirectVideo.url(from: url) : nil
             // A figure made from a view (ORIGAMI-FIGURE-LINKS-SPEC): the
             // pinch opens its link, untouched, outside the app —
             // Interatlas when it holds the link, Safari's page otherwise.
@@ -107,7 +109,7 @@ struct VisionFigureView: View {
                 .frame(maxHeight: 440)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .bottomTrailing) {
-                    Text(video.map { "\u{25B6} Play \($0.siteName)" } ?? asset.linkActionTitle)
+                    Text(video.map { "\u{25B6} Play \($0.siteName)" } ?? (file != nil ? "\u{25B6} Play Video" : asset.linkActionTitle))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -120,7 +122,24 @@ struct VisionFigureView: View {
                 .hoverEffect()
                 .onTapGesture(count: 2) { showImage(asset) }
                 .onTapGesture {
-                    if showsActions { showsActions = false } else if video != nil { playing = true } else { openURL(url) }
+                    if showsActions {
+                        showsActions = false
+                    } else if let file {
+                        // Apple's player in a window of its own: a spatial
+                        // video in stereo, for every reader (4 Dec 2026).
+                        openWindow(id: "media", value: file)
+                    } else if let video, video.isVimeo, inRoom {
+                        // In the room a reading is a flat panel, and a video
+                        // played in it shows one eye: Vimeo opens in a window
+                        // of its own, where Apple's player shows a spatial
+                        // video in stereo (4 Dec 2026, Frode: "stereo video from
+                        // vimeo does not look spatial-3d").
+                        openWindow(id: "youtube", value: video)
+                    } else if video != nil {
+                        playing = true
+                    } else {
+                        openURL(url)
+                    }
                 }
                 .onLongPressGesture { showsActions = true }
                 .overlay(alignment: .top) {
@@ -476,6 +495,8 @@ struct VisionSpatialFigureView: View {
                     model.figureGeometry.note(figure: paragraphID, frame: frame)
                 }
                 .gesture(pullGesture)
+                // Pinch, hold a moment, and pull — never taken by the page.
+                .highPriorityGesture(holdThenPull)
                 // The page scrolls, and a scroll view is entitled to
                 // claim a drag; a tap is the same act by another route,
                 // so the model is never unreachable. Neither is a
@@ -485,7 +506,7 @@ struct VisionSpatialFigureView: View {
                 .help(canPull
                       ? (isStanding
                          ? "Touch to bring the model back into the page"
-                         : "Pinch and pull the model into the room (or double-tap)")
+                         : "Pinch, hold a moment, and pull the model into the room (or double-tap)")
                       : "This model cannot be shown in space")
                 .accessibilityAction(named: isStanding
                                      ? "Bring the model back into the page"
@@ -563,6 +584,34 @@ struct VisionSpatialFigureView: View {
     /// The pull that means it: less is a glance at the picture.
     private static let pullThreshold: CGFloat = 40
 
+    /// Pinch and hold, then pull (4 Dec 2026, Frode: "it needs to be possible
+    /// to drag out a 3d model, not only double pinch"): the page's scroll
+    /// view is entitled to a drag, and took it, so a pull on the picture
+    /// went to the page. A moment's hold first says this is not a scroll —
+    /// the hold-then-drag outranks the scroll (`highPriorityGesture`), while
+    /// a quick drag still scrolls the page as ever. Past a short travel the
+    /// object follows the hand, as the plain pull does.
+    private var holdThenPull: some Gesture {
+        LongPressGesture(minimumDuration: 0.25)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard canPull, !isStanding, case .second(true, let drag?) = value else { return }
+                let travel = max(abs(drag.translation.width), abs(drag.translation.height))
+                lift = min(max(travel / 3, 8), 40)
+                guard pulled || travel > Self.pullThreshold / 2 else { return }
+                pulled = true
+                pull(travel: drag.translation)
+            }
+            .onEnded { value in
+                withAnimation(.spring(duration: 0.4)) { lift = 0 }
+                guard case .second(true, let drag?) = value, pulled else { pulled = false; return }
+                pulled = false
+                model.modelPull = VisionModel.ModelPull(
+                    docID: doc.id, paragraphID: paragraphID,
+                    travel: drag.translation, released: true)
+            }
+    }
+
     /// Asks the room for the object, and keeps asking as the hand moves.
     /// The page keeps its picture — greyed while the object is out.
     private func pull(travel: CGSize = .zero) {
@@ -589,8 +638,29 @@ struct VisionModelFactsPanel: View {
     let figure: LiquidDoc.SpatialFigure
     let modelURL: URL
     let onClose: () -> Void
+    /// Turning the model by hand (4 Dec 2026, Frode: better than the
+    /// default, "where it is too easy to just spin in the wrong axis"):
+    /// steps round its upright, upright again, and whether a hand may tip
+    /// it as well. Nil hides the row.
+    var turning: ModelTurning? = nil
 
     @State private var extractURL: URL?
+    @State private var freeTurn = false
+
+    /// What the panel's turn row asks of the model in the room.
+    struct ModelTurning {
+        let turn: (Float) -> Void
+        let upright: () -> Void
+        let setFree: (Bool) -> Void
+        /// A step larger or smaller; nil, back to the size it came out at.
+        var scale: (Float?) -> Void = { _ in }
+        /// Rest it on a table, or stand it against a wall; false when the
+        /// headset knows none.
+        var onTable: () -> Bool = { false }
+        var onWall: () -> Bool = { false }
+    }
+    /// Said when the headset knew no table or wall to rest it on.
+    @State private var placeNote: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -599,13 +669,61 @@ struct VisionModelFactsPanel: View {
                     .font(.headline)
                     .lineLimit(3)
                 Spacer(minLength: 12)
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark")
+                // Put Back (4 Dec 2026, Frode): the model home into its page.
+                Button("Put Back", systemImage: "arrow.uturn.backward") { onClose() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Send the model back into the page")
+            }
+            Text("Double-tap the model to hide this")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            if let turning {
+                // Turned round its upright by a hand's twist, or a step at a
+                // time here; Upright stands it straight and facing the
+                // reader; Turn Freely lets a hand tip it too.
+                HStack(spacing: 8) {
+                    Button { turning.turn(45) } label: { Image(systemName: "arrow.counterclockwise") }
+                        .help("Turn it 45° to the left")
+                    Button { turning.turn(-45) } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Turn it 45° to the right")
+                    Button("Upright") {
+                        freeTurn = false
+                        turning.setFree(false)
+                        turning.upright()
+                    }
+                    .help("Stand it straight, facing you")
+                    Toggle("Turn Freely", isOn: $freeTurn)
+                        .toggleStyle(.button)
+                        .help(freeTurn ? "A hand turns it every way" : "A hand turns it round its upright only")
+                        .onChange(of: freeTurn) { _, free in turning.setFree(free) }
                 }
-                .buttonStyle(.borderless)
-                .help("Send the model back to the page")
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.caption)
+                // Its size, and where it rests (4 Dec 2026, Frode).
+                HStack(spacing: 8) {
+                    Button { turning.scale(1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                        .help("Smaller")
+                    Button { turning.scale(1.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                        .help("Larger")
+                    Button("1:1") { turning.scale(nil) }
+                        .help("The size it came out of the page at")
+                    Button("On Table", systemImage: "table.furniture") {
+                        placeNote = turning.onTable() ? nil : "No table found — look at one for a moment, then try again."
+                    }
+                    .help("Stand it on the table under it, or the one in front of you")
+                    Button("On Wall", systemImage: "square.split.bottomrightquarter") {
+                        placeNote = turning.onWall() ? nil : "No wall found — look at one for a moment, then try again."
+                    }
+                    .help("Stand it against the nearest wall")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.caption)
+                if let placeNote {
+                    Text(placeNote).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Divider()
             // The file name stands as a label, which is a different
@@ -651,7 +769,7 @@ struct VisionModelFactsPanel: View {
             .controlSize(.small)
             .padding(.top, 2)
         }
-        .frame(width: 300, alignment: .leading)
+        .frame(width: 380, alignment: .leading)
         .padding(16)
         .glassBackgroundEffect()
         .task(id: figure.path) {
@@ -797,7 +915,8 @@ struct OrigamiVisionApp: App {
                 .environment(model)
         }
         .windowStyle(.volumetric)
-        .defaultSize(width: 1.7, height: 1.0, depth: 0.6, in: .meters)
+        // Twice its first size, with the web (4 Dec 2026).
+        .defaultSize(width: 3.4, height: 2.0, depth: 1.2, in: .meters)
 
         WindowGroup(id: "lineage") {
             VisionLineageWindow()
@@ -1659,6 +1778,55 @@ final class VisionModel {
             if parts.isEmpty { parts.append(reference.citedAs ?? reference.bibtex) }
             return ExpandItem(id: "ref:" + reference.id, mark: "Reference \(reference.number ?? index + 1)",
                               text: parts.joined(separator: ". "))
+        }
+    }
+
+    // MARK: Citations Behind (4 Dec 2026, Frode)
+
+    /// The readings whose cited works stand behind the page, further back the
+    /// older — the second way of showing a reading's citations; References,
+    /// under the page, is the first. One or the other.
+    var citationsBehindReadings: Set<String> = []
+
+    /// A reading's cited work, for Citations Behind: its words, its year,
+    /// and the book in the library that is it, when there is one.
+    struct BehindCitation: Identifiable {
+        let id: String
+        let text: String
+        let year: Int?
+        let record: EPUBRecord?
+    }
+
+    /// Every reference of a reading with its year and its library book —
+    /// matched by DOI, else by title, letters and digits alone.
+    func behindCitations(of docID: String) -> [BehindCitation] {
+        func key(_ text: String) -> String {
+            text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+                .map(String.init).joined()
+        }
+        func cleanDOI(_ raw: String) -> String {
+            var doi = raw.lowercased().trimmingCharacters(in: .whitespaces)
+            for prefix in ["https://doi.org/", "http://doi.org/", "doi:"] where doi.hasPrefix(prefix) {
+                doi = String(doi.dropFirst(prefix.count))
+            }
+            return doi
+        }
+        let byDOI = Dictionary(epubRecords.compactMap { record in record.doi.map { (cleanDOI($0), record) } },
+                               uniquingKeysWith: { first, _ in first })
+        let byTitle = Dictionary(epubRecords.map { (key($0.title), $0) }, uniquingKeysWith: { first, _ in first })
+        let references = document(docID)?.references ?? []
+        return expandReferences(of: docID).enumerated().compactMap { index, item in
+            guard references.indices.contains(index) else { return nil }
+            let reference = references[index]
+            let fields = BibTeXParser.first(reference.bibtex)?.fields ?? [:]
+            let year = fields["year"].flatMap { Int($0.filter(\.isNumber).prefix(4)) }
+            var record = fields["doi"].flatMap { byDOI[cleanDOI($0)] }
+            if record == nil, let title = fields["title"].map(BibTeXParser.displayText), !title.isEmpty {
+                record = byTitle[key(title)]
+            }
+            // A reading never stands behind itself.
+            if record?.id == docID { record = nil }
+            return BehindCitation(id: item.id, text: item.text, year: year, record: record)
         }
     }
 
@@ -3924,6 +4092,11 @@ final class VisionModel {
     /// once the panel stands.
     var roomReadingRequest: String?
 
+    /// The documents being opened now (4 Dec 2026, Frode: "on opening a
+    /// document that takes a while to load, show spinner on that
+    /// document"): their cards wear a spinner until the reading stands.
+    var openingDocIDs: Set<String> = []
+
     #if os(visionOS)
     /// A knowledge chandelier asked for from a reading's foot bar (26 Nov
     /// 2026): the room hangs it, or puts it away.
@@ -5505,40 +5678,14 @@ struct VisionVolumeToolbar: View {
     /// panels — what was the bar's Panels menu.
     private var roomMenu: some View {
         Menu {
-            // The physical room the headset finds itself in.
-            Section(PhysicalRooms.shared.currentName.map { "Room: \($0)" } ?? "Room: finding…") {
-                Button("Scan for Room") { PhysicalRooms.shared.scanForRoom() }
-                Button("Which Room Is This?") { PhysicalRooms.shared.askAgain() }
-                Button("New Room Here") { PhysicalRooms.shared.startNewRoomHere() }
-                Button("Show Panels Not Found") { PhysicalRooms.shared.revealMissing() }
-                    .disabled(!PhysicalRooms.shared.isSettled)
-                // The room's panels moved into place as one (30 Nov 2026).
-                Button("Line Up Panels by Hand") { PhysicalRooms.shared.lineUp() }
-                    .disabled(!PhysicalRooms.shared.canLineUp(PhysicalRooms.shared.current))
-                // Opened without panels (19 Nov 2026): they come back here.
-                Toggle("Show Panels", isOn: Binding(
-                    get: { !RoomFrames.shared.panelsOff },
-                    set: { RoomFrames.shared.panelsOff = !$0 }))
-            }
-            // Layouts (18 Nov 2026, Frode): the panels standing — the room's
-            // context — saved, and any saved one brought back at once.
-            Section("Layouts") {
-                Button("Save Layout") { RoomFrames.shared.saveLayout() }
-                    .disabled(RoomFrames.shared.shownHere.isEmpty)
-                ForEach(RoomFrames.shared.layoutsHere) { layout in
-                    Button(layout.name) { RoomFrames.shared.loadLayout(layout.id) }
-                }
-                Menu("Delete Layout") {
-                    ForEach(RoomFrames.shared.layoutsHere) { layout in
-                        Button(layout.name, role: .destructive) { RoomFrames.shared.deleteLayout(layout.id) }
-                    }
-                }
-                .disabled(RoomFrames.shared.layoutsHere.isEmpty)
-            }
+            // Panels first, the room itself last (4 Dec 2026, Frode).
             // Panels (Frames until 18 Nov 2026, Frode): one for each kind —
             // authors, or a kind of concept — ticked while it stands; and
             // the reader's own, named, holding what is stuck to them.
             Section("Panels") {
+                // The main panel first (4 Dec 2026, Frode): the Library, the
+                // window Open with No Room leaves standing.
+                Button("Main Panel", systemImage: "books.vertical") { openWindow(id: "library") }
                 ForEach(RoomFrame.kinds, id: \.self) { kind in
                     Toggle(RoomFrame.title(of: kind), isOn: Binding(
                         get: { RoomFrames.shared.isShown(kind: kind) },
@@ -5569,6 +5716,36 @@ struct VisionVolumeToolbar: View {
                     get: { RoomFrames.shared.isEditingAll },
                     set: { _ in RoomFrames.shared.toggleEditAll() }))
                     .disabled(RoomFrames.shared.shownHere.isEmpty)
+            }
+            // Layouts (18 Nov 2026, Frode): the panels standing — the room's
+            // context — saved, and any saved one brought back at once.
+            Section("Layouts") {
+                Button("Save Layout") { RoomFrames.shared.saveLayout() }
+                    .disabled(RoomFrames.shared.shownHere.isEmpty)
+                ForEach(RoomFrames.shared.layoutsHere) { layout in
+                    Button(layout.name) { RoomFrames.shared.loadLayout(layout.id) }
+                }
+                Menu("Delete Layout") {
+                    ForEach(RoomFrames.shared.layoutsHere) { layout in
+                        Button(layout.name, role: .destructive) { RoomFrames.shared.deleteLayout(layout.id) }
+                    }
+                }
+                .disabled(RoomFrames.shared.layoutsHere.isEmpty)
+            }
+            // The physical room the headset finds itself in.
+            Section(PhysicalRooms.shared.currentName.map { "Room: \($0)" } ?? "Room: finding…") {
+                Button("Scan for Room") { PhysicalRooms.shared.scanForRoom() }
+                Button("Which Room Is This?") { PhysicalRooms.shared.askAgain() }
+                Button("New Room Here") { PhysicalRooms.shared.startNewRoomHere() }
+                Button("Show Panels Not Found") { PhysicalRooms.shared.revealMissing() }
+                    .disabled(!PhysicalRooms.shared.isSettled)
+                // The room's panels moved into place as one (30 Nov 2026).
+                Button("Line Up Panels by Hand") { PhysicalRooms.shared.lineUp() }
+                    .disabled(!PhysicalRooms.shared.canLineUp(PhysicalRooms.shared.current))
+                // Opened without panels (19 Nov 2026): they come back here.
+                Toggle("Show Panels", isOn: Binding(
+                    get: { !RoomFrames.shared.panelsOff },
+                    set: { RoomFrames.shared.panelsOff = !$0 }))
             }
         } label: {
             Text("Room")
@@ -6970,7 +7147,26 @@ struct VisionReaderView: View {
     }
 
     var body: some View {
-        if let doc = model.document(docID) {
+        if model.openingDocIDs.contains(docID) {
+            // Opening (4 Dec 2026, Frode: a spinner on the document while it
+            // loads): plain paper and a spinner first, drawn at once; the
+            // pages, which take a while to lay out, a moment after.
+            VStack(spacing: 18) {
+                ProgressView().controlSize(.large)
+                Text(model.record(forDocID: docID)?.title ?? model.document(docID)?.title ?? "Opening")
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .foregroundStyle(Color.black.opacity(0.7))
+            }
+            .padding(40)
+            .frame(width: 640, height: 820)
+            .background(Color(red: 0.97, green: 0.95, blue: 0.90), in: RoundedRectangle(cornerRadius: 24))
+            .task(id: docID) {
+                try? await Task.sleep(for: .milliseconds(120))
+                model.openingDocIDs.remove(docID)
+            }
+        } else if let doc = model.document(docID) {
             Group {
                 switch mode {
                 case .faithful:
@@ -8257,6 +8453,12 @@ struct VisionReaderView: View {
         // "have choice to open in Safari or play now").
         if let video = YouTubeVideo(url: url) {
             youTubeChoice = YouTubeChoice(video: video, link: url)
+            return true
+        }
+        // A video file at a web address — a Dropbox link (4 Dec 2026): Apple's
+        // player in a window of its own, a spatial video in stereo.
+        if let file = DirectVideo.url(from: url) {
+            openWindow(id: "media", value: file)
             return true
         }
         // A book's own sound or film (16 Nov 2026): played in a window of
@@ -10622,33 +10824,63 @@ struct VisionYouTubeWindow: View {
 
     /// Vimeo's own stream, when the token opens it (4 Dec 2026): stereo.
     @State private var stream: URL?
+    /// Whether Vimeo has been asked yet: until then neither player plays,
+    /// so the web player never sounds on under Apple's (4 Dec 2026).
+    @State private var asked = false
+    /// Why a Vimeo video plays flat, when it does.
+    @State private var flatBecause: String?
 
     var body: some View {
         Group {
-            if let stream, !onYouTubePage {
+            if video.isVimeo, !asked {
+                ProgressView("Asking Vimeo for the video\u{2026}")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+            } else if let stream, !onYouTubePage {
+                // Apple's player in a window of its own: a spatial video in
+                // stereo, as Author plays it.
                 NativeVideoPlayer(url: stream, start: video.start)
             } else {
                 WebView(page)
                     .webViewElementFullscreenBehavior(.enabled)
                     .webViewBackForwardNavigationGestures(.disabled)
+                    .onAppear { load() }
             }
         }
-            .task(id: video) { stream = await VimeoAccess.stream(for: video) }
+            .task(id: video) {
+                guard video.isVimeo else { asked = true; return }
+                let hasToken = !VimeoAccess.token.isEmpty
+                stream = await VimeoAccess.stream(for: video)
+                if stream == nil {
+                    flatBecause = hasToken
+                        ? "Flat: Vimeo would not give this video's file to your token (it needs Private and Video Files access, and to be your own video)."
+                        : "Flat: add your Vimeo access token in Settings \u{25B8} Videos to play it in 3D."
+                }
+                asked = true
+            }
             .ignoresSafeArea()
             .ornament(attachmentAnchor: .scene(.bottom)) {
-                HStack(spacing: 14) {
-                    Button(onYouTubePage ? "Player Only" : "\(video.siteName) Page") {
-                        onYouTubePage.toggle()
-                        load()
+                VStack(spacing: 8) {
+                    if let flatBecause {
+                        Text(flatBecause)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 520)
                     }
-                    if let url = video.watchURL {
-                        Link(destination: url) { Label("Open in Safari", systemImage: "safari") }
+                    HStack(spacing: 14) {
+                        Button(onYouTubePage ? "Player Only" : "\(video.siteName) Page") {
+                            onYouTubePage.toggle()
+                            load()
+                        }
+                        if let url = video.watchURL {
+                            Link(destination: url) { Label("Open in Safari", systemImage: "safari") }
+                        }
                     }
                 }
                 .padding(12)
                 .glassBackgroundEffect()
             }
-            .onAppear { load() }
     }
 
     private func load() {
@@ -10663,16 +10895,35 @@ struct VisionYouTubeWindow: View {
 /// A book's own sound or film, playing in a window of its own.
 struct VisionMediaPlayer: View {
     let url: URL
-    @State private var player: AVPlayer?
 
     var body: some View {
-        VideoPlayer(player: player)
-            .onAppear {
-                let made = AVPlayer(url: url)
-                player = made
-                made.play()
-            }
-            .onDisappear { player?.pause() }
+        // Apple's own player (4 Dec 2026): a spatial video — a book's film,
+        // or a video file at a web address such as a Dropbox link — shows
+        // in stereo here, in a window of its own.
+        NativeVideoPlayer(url: url)
+    }
+}
+
+/// A video file at a plain web address (4 Dec 2026, Frode: a spatial video
+/// kept in Dropbox, played in 3D by everyone, no Vimeo token): a link whose
+/// path names a .mov, .mp4 or .m4v file, and a Dropbox share link to one —
+/// made the file's own address (`raw=1`, its key kept) rather than Dropbox's
+/// page for it.
+enum DirectVideo {
+    static let fileExtensions: Set<String> = ["mov", "mp4", "m4v"]
+
+    static func url(from url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+        guard fileExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+        let host = url.host?.lowercased() ?? ""
+        if host == "dropbox.com" || host.hasSuffix(".dropbox.com") {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+            var items = (components.queryItems ?? []).filter { $0.name != "dl" && $0.name != "raw" }
+            items.append(URLQueryItem(name: "raw", value: "1"))
+            components.queryItems = items
+            return components.url
+        }
+        return url
     }
 }
 
@@ -11485,7 +11736,7 @@ struct AsideCardView: View {
 
 /// Carried by the hand: the card's own drag, its travel in the room's
 /// metres (as the reading's grab bar measures it).
-private struct ExpandDrag: ViewModifier {
+struct ExpandDrag: ViewModifier {
     let onDrag: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void
     @Environment(\.physicalMetrics) private var metrics
 
@@ -11646,6 +11897,28 @@ struct ExpandTextCard: View {
         .contentShape(RoundedRectangle(cornerRadius: 16))
         .hoverEffect(.highlight)
         .modifier(ExpandDrag(onDrag: onDrag))
+    }
+}
+
+/// A cited work behind the page that is not in the library (4 Dec 2026,
+/// Frode: "simply text on grey background with some transparency"): its
+/// author, year and title on a translucent grey card, carried by hand.
+struct BehindCitationCard: View {
+    let text: String
+    static let size = CGSize(width: 280, height: 120)
+    let onDrag: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 15))
+            .foregroundStyle(.white)
+            .lineLimit(5)
+            .padding(14)
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+            .background(Color(white: 0.35).opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .hoverEffect(.highlight)
+            .modifier(ExpandDrag(onDrag: onDrag))
     }
 }
 

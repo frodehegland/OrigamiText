@@ -584,6 +584,18 @@ final class RoomFrames {
     /// on so it can be carried where it is wanted.
     func toggle(kind: String) {
         standInFocus()
+        if PhysicalRooms.shared.noRoom, let frame = here.first(where: { $0.kind == kind }),
+           !PhysicalRooms.shared.shouldShow(frame.id) {
+            // No room: a saved panel is brought before the reader, ready to
+            // be placed (4 Dec 2026).
+            update(frame.id) { $0.hidden = nil }
+            PhysicalRooms.shared.madeNow(frame.id)
+            standBeforeReader([frame.id])
+            arrangingIDs.insert(frame.id)
+            showAll()
+            membersChanged()
+            return
+        }
         if let frame = here.first(where: { $0.kind == kind }) {
             update(frame.id) { $0.hidden = $0.isShown ? true : nil }
             if !(self.frame(frame.id)?.isShown ?? false) { arrangingIDs.remove(frame.id) }
@@ -1011,7 +1023,8 @@ final class RoomFrames {
     /// The question floats before the reader while the room is not known,
     /// and goes when it is.
     private func layQuestion() {
-        let asking = !panelsOff && (!PhysicalRooms.shared.isSettled || PhysicalRooms.shared.scanning)
+        let asking = !panelsOff && !PhysicalRooms.shared.noRoom
+            && (!PhysicalRooms.shared.isSettled || PhysicalRooms.shared.scanning)
         // Kept in view while it waits: turned away from, or walked away
         // from, it comes round again before the reader.
         if asking, questionShown, let entity = question, let head = headPose() {
@@ -3398,6 +3411,7 @@ final class PhysicalRooms {
         refreshing = false
         scanning = true
         assumed = false
+        noRoom = false
         RoomLog.write("tracking started (run \(thisRun)); \(rooms.count) rooms, \(owners.count) frame anchors, \(legacy.count) old room anchors")
         // Old anchors let go after the fresh start: removed once the session
         // can take them.
@@ -3436,10 +3450,33 @@ final class PhysicalRooms {
     /// they are (4 Dec 2026).
     private(set) var assumed = false
 
+    /// Open with No Room (4 Dec 2026, Frode): this opening stands in no
+    /// known room — none looked for, the card gone, every saved panel out of
+    /// sight; only the main window. A panel put up or brought back meanwhile
+    /// comes before the reader in Edit & Move, to be placed by hand, and
+    /// lasts this opening. A room recognised later does not take over.
+    private(set) var noRoom = false
+
+    func openWithNoRoom() {
+        RoomLog.write("opened with no room")
+        noRoom = true
+        assumed = false
+        scanning = false
+        // Panels already shown as the room was being found go out of sight
+        // too: only what is put up from now on stands.
+        seenThisOpening = []
+        revealed = []
+        endLineUp()
+        phase = .asking
+        RoomFrames.shared.roomChanged()
+    }
+
     /// The reader says which room this is: its frames are looked for.
     func choose(_ room: UUID) {
         guard rooms.contains(where: { $0.id == room }) else { return }
         assumed = false
+        // A room chosen ends Open with No Room (4 Dec 2026).
+        noRoom = false
         RoomLog.write("reader chose \(name(room))")
         scanning = true
         // One of its frames already found: it is here.
@@ -3458,6 +3495,7 @@ final class PhysicalRooms {
     /// The reader says this is a room not yet known: it starts here, every
     /// frame standing where it is now and anchored there.
     func startNewRoom(named given: String) {
+        noRoom = false
         let trimmed = given.trimmingCharacters(in: .whitespacesAndNewlines)
         let room = Room(id: UUID(), name: trimmed.isEmpty ? "Room \(rooms.count + 1)" : trimmed, created: Date())
         rooms.append(room)
@@ -3491,6 +3529,7 @@ final class PhysicalRooms {
     /// Back to the question.
     func askAgain() {
         assumed = false
+        noRoom = false
         RoomLog.write("asked again")
         endLineUp()
         if refreshing {
@@ -3522,6 +3561,7 @@ final class PhysicalRooms {
     /// Scan for Room (19 Nov 2026, Frode): look for the room again — the
     /// one whose panels the headset has found, or, none found, ask.
     func scanForRoom() {
+        noRoom = false
         RoomLog.write("scan for room asked")
         run += 1
         let thisRun = run
@@ -3633,6 +3673,9 @@ final class PhysicalRooms {
         if !wasTracked { RoomLog.write("found \(owner.frame) in \(name(owner.room))") }
         // Counted after the room is settled or the frame placed below.
         defer { if !wasTracked { countFound() } }
+        // Opened with no room: what the headset recognises is noted, never
+        // taken up (4 Dec 2026).
+        guard !noRoom else { return }
         switch phase {
         case .finding, .asking:
             settle(owner.room, why: "recognised by \(owner.frame)")
@@ -4343,6 +4386,14 @@ struct RoomQuestionView: View {
                 .font(.system(size: 20, weight: .semibold))
                 .help("This is not \(rooms.currentName ?? "the room") — choose the room you are in")
         }
+        .safeAreaInset(edge: .bottom, spacing: 22) {
+            // Another row (4 Dec 2026, Frode): no room at all — centred, set
+            // a little apart below the buttons above.
+            Button("Open with No Room") { rooms.openWithNoRoom() }
+                .font(.system(size: 20, weight: .semibold))
+                .help("Look for no room: only the main window; panels you put up come before you, ready to place")
+                .frame(maxWidth: .infinity)
+        }
         .padding(22)
         .frame(width: 640, alignment: .leading)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28))
@@ -4520,13 +4571,22 @@ struct RoomQuestionView: View {
             // Open Without Panels (19 Nov 2026, Frode): the room as it is,
             // nothing on its walls; Panels ▸ Show Panels brings them back.
             // Centred, a clear button, set apart below the rest (19 Nov 2026).
-            Button("Open Without Panels") { RoomFrames.shared.panelsOff = true }
-                .font(.system(size: 22, weight: .semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 28)
-                .padding(.bottom, 32)
+            VStack(spacing: 14) {
+                Button("Open Without Panels") { RoomFrames.shared.panelsOff = true }
+                    .font(.system(size: 22, weight: .semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                // Another row (4 Dec 2026, Frode): no room at all — only the
+                // main window, and panels placed by hand as they are put up.
+                Button("Open with No Room") { PhysicalRooms.shared.openWithNoRoom() }
+                    .font(.system(size: 22, weight: .semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .help("Look for no room: only the main window; panels you put up come before you, ready to place")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 28)
+            .padding(.bottom, 32)
         }
         .padding(32)
         .frame(width: 640, alignment: .leading)

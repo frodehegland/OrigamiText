@@ -3100,7 +3100,8 @@ struct EPUBMapView: View {
                 words: model.readerSelectedWords, request: model.selectionRelationRequest,
                 concepts: model.selectedConcepts, connected: model.connectedReadings,
                 aside: model.asideCards, pages: readerSpreadPages,
-                expanded: model.expandedReadings.union(model.referencedReadings.map { "refs:" + $0 }),
+                expanded: model.expandedReadings.union(model.referencedReadings.map { "refs:" + $0 })
+                    .union(model.citationsBehindReadings.map { "behind:" + $0 }),
                 onWords: { computeSelectionRelations() },
                 onRequest: { performSelectionRelationRequest() },
                 onConcepts: { showSelectedConceptLines() },
@@ -3119,6 +3120,8 @@ struct EPUBMapView: View {
                         readerPanels.setExpanded(docID: docID,
                                                  images: model.expandedReadings.contains(docID),
                                                  references: model.referencedReadings.contains(docID))
+                        readerPanels.setCitationsBehind(docID: docID,
+                                                        on: model.citationsBehindReadings.contains(docID))
                     }
                 }))
             // A piece corrected, or a zone shown or put away: the room
@@ -3432,6 +3435,9 @@ struct EPUBMapView: View {
                         if let id = connectorSpindles.connectorID(for: value.entity) {
                             model.editingConnectorID = id
                             openWindow(id: "connector")
+                        } else if let id = spatialModels.id(owning: value.entity) {
+                            // A 3D object: its information panel, shown or put away.
+                            spatialModels.togglePanel(id: id)
                         } else if dustSeed.owns(value.entity) {
                             dustSeed.dissolve()
                         }
@@ -4376,6 +4382,38 @@ struct EPUBMapView: View {
                 }
                 return (pictures, texts)
             }
+            // Citations Behind (4 Dec 2026, Frode): a cited work the reader
+            // has wears the room's own look — the face it has on the map —
+            // and any other is its words on translucent grey; the older, the
+            // further behind the page.
+            readerPanels.behindCards = { [model] docID in
+                let citations = model.behindCitations(of: docID)
+                let years = citations.compactMap(\.year)
+                let newest = years.max() ?? 0, oldest = years.min() ?? 0
+                let span = Float(max(newest - oldest, 1))
+                return citations.map { citation in
+                    // Unknown year: the middle distance.
+                    let age = citation.year.map { Float(newest - $0) / span } ?? 0.5
+                    if let record = citation.record {
+                        var item = items.first(where: { $0.id == record.id }) ?? EPUBMapItem(
+                            id: record.id, title: record.title, author: record.author,
+                            kind: .article, position: nil, citedIDs: [], isPinned: false, abstract: "")
+                        item.look = model.roomCardLook
+                        item.isSelected = false
+                        let face = ReaderPanels.ExpandCard(id: citation.id, size: CGSize(width: 140, height: 110)) { actions in
+                            AnyView(cardFace(for: item, withAbstract: false)
+                                .modifier(ExpandDrag(onDrag: actions.drag)))
+                        }
+                        // The map's faces are drawn at the crisp factor and
+                        // shrunk, as the map does.
+                        return (face, age, 1.36 / Float(Self.crisp))
+                    }
+                    let card = ReaderPanels.ExpandCard(id: citation.id, size: BehindCitationCard.size) { actions in
+                        AnyView(BehindCitationCard(text: citation.text, onDrag: actions.drag))
+                    }
+                    return (card, age, 1)
+                }
+            }
             readerPanels.isScaling = { [model] docID in model.scalingReadings.contains(docID) }
             // A reading laid flat rests on the table under it (18 Nov 2026).
             readerPanels.tableBelow = { [roomSurfaces] place in
@@ -4447,6 +4485,11 @@ struct EPUBMapView: View {
             model.openDocIDs.removeAll()
             model.openDocCitations.removeAll()
             spatialModels.install(in: content)
+            // A model's resting places and its reader (4 Dec 2026).
+            spatialModels.tableBelow = { [roomSurfaces] place in roomSurfaces.tableTop(under: place) }
+            spatialModels.tableSpot = { [roomSurfaces] head, forward in roomSurfaces.tableSpot(before: head, facing: forward) }
+            spatialModels.wallNear = { place, reach in RoomFrames.shared.wallNear(place, reach) }
+            spatialModels.headPose = { [faceTurner] in faceTurner.headPose() }
             citationLines.install(in: content)
             transpoint.install(in: content)
             selectedCitationLines.install(in: content)
@@ -5800,6 +5843,9 @@ struct EPUBMapView: View {
                 rootView: cardFace(for: item, withAbstract: !back)
                     // A presented concept gives its place to its definition.
                     .opacity(item.isPresented ? 0 : 1)
+                    // Opening: a spinner on the card till its reading stands
+                    // (4 Dec 2026, Frode).
+                    .overlay { CardOpeningSpinner(docID: item.id, scale: Self.crisp).environment(model) }
                     // As the chips do: the face never takes the pinch —
                     // the holder's collision does, and the concept
                     // buttons beneath keep their own taps.
@@ -12352,7 +12398,28 @@ struct EPUBMapView: View {
             model.openArticles(of: record)
             return
         }
-        openReading(docID: item.id, title: item.title, unfolding: true)
+        openReadingWithSpinner(docID: item.id, title: item.title, unfolding: true)
+    }
+
+    /// A reading opened from its card with a spinner on the card meanwhile
+    /// (4 Dec 2026, Frode): the spinner is drawn first, and the reading —
+    /// whose pages take a while to lay out — is built just after, so the
+    /// wait is seen on the document asked for. The reading takes the
+    /// spinner away once it stands (`VisionReaderView`); a long wait
+    /// gives up on it after fifteen seconds.
+    private func openReadingWithSpinner(docID: String, title: String,
+                                        toReader: Bool = false, unfolding: Bool = false) {
+        guard !model.openDocIDs.contains(docID) else {
+            openReading(docID: docID, title: title, toReader: toReader, unfolding: unfolding)
+            return
+        }
+        model.openingDocIDs.insert(docID)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            openReading(docID: docID, title: title, toReader: toReader, unfolding: unfolding)
+            try? await Task.sleep(for: .seconds(15))
+            model.openingDocIDs.remove(docID)
+        }
     }
 
     /// Open, or fold: a card chosen and unfolded shows its abstract and,
@@ -12409,6 +12476,7 @@ struct EPUBMapView: View {
         model.scalingReadings.remove(docID)
         model.expandedReadings.remove(docID)
         model.referencedReadings.remove(docID)
+        model.citationsBehindReadings.remove(docID)
         // Its endnotes and pictures go with it.
         model.endnoteShelves[docID] = nil
         model.picturesShown.remove(docID)
@@ -13008,9 +13076,17 @@ struct EPUBMapView: View {
             behind: placeOnPage(pull.docID,
                                 picture - SIMD3<Float>(0, 0, Self.modelHidesBehind)),
             facts: AnyView(
-                VisionModelFactsPanel(figure: figure, modelURL: file) {
+                VisionModelFactsPanel(figure: figure, modelURL: file, onClose: {
                     returnModel(paragraphID: pull.paragraphID, docID: pull.docID)
-                }))
+                }, turning: .init(
+                    turn: { [spatialModels] degrees in spatialModels.turn(id: id, degrees: degrees) },
+                    upright: { [spatialModels, faceTurner] in
+                        spatialModels.standUpright(id: id, facing: faceTurner.headPose()?.position)
+                    },
+                    setFree: { [spatialModels] free in spatialModels.setFreeTurn(id: id, free) },
+                    scale: { [spatialModels] factor in spatialModels.scale(id: id, by: factor) },
+                    onTable: { [spatialModels] in spatialModels.snapToTable(id: id) },
+                    onWall: { [spatialModels] in spatialModels.snapToWall(id: id) }))))
 
         // The hand's travel in metres, by the page's own measure — and
         // every offset in the page's own space, so the pull is the same
@@ -13190,7 +13266,9 @@ struct EPUBMapView: View {
         let title = model.record(forDocID: docID)?.title
             ?? model.document(docID)?.title ?? ""
         // Chosen from the shelf, or handed to the app as a file: the
-        // reader never saw a card for it, so it comes to them.
+        // reader never saw a card for it, so it comes to them — a spinner
+        // on its page first while its pages lay out (4 Dec 2026).
+        if !model.openDocIDs.contains(docID) { model.openingDocIDs.insert(docID) }
         openReading(docID: docID, title: title, toReader: true)
         // Opened by a link (30 Nov 2026): its view and its paragraph.
         if let pending = model.pendingViews.removeValue(forKey: docID) {
@@ -15264,6 +15342,8 @@ struct ReaderPadBar: View {
                         model.referencedReadings.remove(docID)
                     } else {
                         model.endnoteShelves[docID] = nil
+                        // One way of showing the citations at a time.
+                        model.citationsBehindReadings.remove(docID)
                         model.referencedReadings.insert(docID)
                     }
                 } label: { PadBarIcon(symbol: "quote.opening", title: "References", isOn: referencing) }
@@ -15274,6 +15354,26 @@ struct ReaderPadBar: View {
                           ? (referencing ? "Put the citations and endnotes away"
                                          : "References — every citation and endnote under the document, each one movable")
                           : "This document has no citations or endnotes")
+                // Citations Behind (4 Dec 2026, Frode): the cited works stand
+                // behind the page, the older the further back — layers going
+                // back, the icon says. One way of showing them at a time.
+                let behind = model.citationsBehindReadings.contains(docID)
+                let hasCitations = !(model.document(docID)?.references ?? []).isEmpty
+                Button {
+                    if behind {
+                        model.citationsBehindReadings.remove(docID)
+                    } else {
+                        model.referencedReadings.remove(docID)
+                        model.citationsBehindReadings.insert(docID)
+                    }
+                } label: { PadBarIcon(symbol: "square.3.layers.3d.down.backward", title: "Citations Behind", isOn: behind) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .disabled(!hasCitations)
+                    .opacity(hasCitations ? 1 : 0.4)
+                    .help(hasCitations
+                          ? (behind ? "Put the cited works away"
+                                    : "Citations Behind — every cited work behind the document, the older the further back")
+                          : "This document cites nothing")
                 separator
                 Button {
                     model.readingDeskDocID = focusing ? nil : docID
@@ -15702,9 +15802,79 @@ final class SpatialModels {
     private var models: [String: Entity] = [:]
     private var panels: [String: Entity] = [:]
     private var homes: [String: SIMD3<Float>] = [:]
+    /// What the hands hold, by id, for turning it from its panel.
+    private var holders: [String: Entity] = [:]
+    /// The models a hand may tip as well as turn (Turn Freely).
+    private var freeTurn: Set<String> = []
+    private var turnSubscriptions: [String: EventSubscription] = [:]
 
     func install(in content: RealityViewContent) {
         self.content = content
+    }
+
+    // MARK: Turning (4 Dec 2026, Frode: "better interactions for how to move
+    // and rotate it … better than the default where it is too easy to just
+    // spin in the wrong axis")
+
+    /// The turn round the room's upright alone that is nearest a turn: the
+    /// way it faces across the floor, kept; any tip or roll, gone.
+    private static func upright(_ turn: simd_quatf) -> simd_quatf {
+        var facing = turn.act(SIMD3<Float>(0, 0, 1))
+        facing.y = 0
+        if simd_length(facing) < 1e-3 {
+            // Facing straight up or down: read the turn off its side instead.
+            var side = turn.act(SIMD3<Float>(1, 0, 0))
+            side.y = 0
+            guard simd_length(side) > 1e-3 else { return simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)) }
+            let angle = atan2(-side.z, side.x)
+            return simd_quatf(angle: angle, axis: SIMD3<Float>(0, 1, 0))
+        }
+        return simd_quatf(angle: atan2(facing.x, facing.z), axis: SIMD3<Float>(0, 1, 0))
+    }
+
+    /// The hands' turn kept upright: after every move the hands make, the
+    /// model is stood straight again, keeping only its turn round the
+    /// room's upright — a turntable. A twist of the wrist turns it; it can
+    /// never tip over by accident. Turn Freely lets it go.
+    private func keepUpright(_ holder: Entity, id: String) {
+        guard let content else { return }
+        turnSubscriptions[id] = content.subscribe(to: ManipulationEvents.DidUpdateTransform.self, on: holder) {
+            [weak self, weak holder] _ in
+            guard let self, let holder, !self.freeTurn.contains(id) else { return }
+            let now = holder.orientation(relativeTo: nil)
+            let straight = Self.upright(now)
+            if abs(simd_dot(now.vector, straight.vector)) < 0.99999 {
+                holder.setOrientation(straight, relativeTo: nil)
+            }
+        }
+    }
+
+    /// A step round the upright, from the panel: positive turns it left.
+    func turn(id: String, degrees: Float) {
+        guard let holder = holders[id] else { return }
+        let step = simd_quatf(angle: degrees * .pi / 180, axis: SIMD3<Float>(0, 1, 0))
+        let target = step * holder.orientation(relativeTo: nil)
+        var transform = holder.transform
+        transform.rotation = (holder.parent.map { $0.orientation(relativeTo: nil).inverse } ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)) * target
+        holder.move(to: transform, relativeTo: holder.parent, duration: 0.25, timingFunction: .easeInOut)
+    }
+
+    /// Upright again, facing the reader across the floor.
+    func standUpright(id: String, facing head: SIMD3<Float>?) {
+        guard let holder = holders[id] else { return }
+        var toward = (head ?? holder.position(relativeTo: nil) + SIMD3<Float>(0, 0, 1)) - holder.position(relativeTo: nil)
+        toward.y = 0
+        let turn = simd_length(toward) > 1e-3
+            ? simd_quatf(angle: atan2(toward.x, toward.z), axis: SIMD3<Float>(0, 1, 0))
+            : simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+        var transform = holder.transform
+        transform.rotation = (holder.parent.map { $0.orientation(relativeTo: nil).inverse } ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)) * turn
+        holder.move(to: transform, relativeTo: holder.parent, duration: 0.3, timingFunction: .easeInOut)
+    }
+
+    /// Whether a hand may tip it as well as turn it.
+    func setFreeTurn(id: String, _ free: Bool) {
+        if free { freeTurn.insert(id) } else { freeTurn.remove(id) }
     }
 
     /// No model stands larger than this in a reading room, on any axis.
@@ -15817,8 +15987,15 @@ final class SpatialModels {
                 // A reader who puts an object down means to put it
                 // down; the default springs it back to where it began.
                 manipulation.releaseBehavior = .stay
+                // Put down, it stays put — no glide or spin carrying on
+                // after the hand has let go (4 Dec 2026).
+                manipulation.dynamics.inertia = .zero
                 holder.components.set(manipulation)
             }
+            // Upright, turned only round the room's vertical, unless the
+            // reader asks for Turn Freely (4 Dec 2026).
+            self.holders[id] = holder
+            self.keepUpright(holder, id: id)
 
             // It waits hidden behind the picture, at its own full size.
             // It does not grow from nothing, because a thing that grows
@@ -15828,9 +16005,11 @@ final class SpatialModels {
             models[id] = entity
             entity.components.set(OpacityComponent(opacity: 0))
 
-            // The facts wait with it, and fade up once it is through.
-            panel.components.set(OpacityComponent(opacity: 0))
-            panel.isEnabled = true
+            // The facts wait hidden: a double tap on the model shows them
+            // (4 Dec 2026, Frode: "only show the information pane for a 3D
+            // object when it is double tapped").
+            panel.components.set(OpacityComponent(opacity: 1))
+            panel.isEnabled = self.panelShown.contains(id)
         }
     }
 
@@ -15850,9 +16029,6 @@ final class SpatialModels {
         // Eased, so the first millimetres do not flash it into being.
         let opacity = shown * shown * (3 - 2 * shown)
         models[id]?.components.set(OpacityComponent(opacity: opacity))
-        if let panel = panels[id] {
-            panel.components.set(OpacityComponent(opacity: max(shown - 0.5, 0) * 2))
-        }
     }
 
     /// Lets an object stand where the hand left it, or — if it never
@@ -15896,9 +16072,115 @@ final class SpatialModels {
         models[id] = nil
         panels[id] = nil
         homes[id] = nil
+        holders[id] = nil
+        freeTurn.remove(id)
+        panelShown.remove(id)
+        turnSubscriptions.removeValue(forKey: id)?.cancel()
     }
 
     var standingIDs: Set<String> { Set(roots.keys) }
+
+    // MARK: Its panel, its size, and where it rests (4 Dec 2026, Frode:
+    // "only show the information pane for a 3D object when it is double
+    // tapped and include Put Back as command and add option for scale as
+    // well as add the ability to snap to table or wall")
+
+    /// The models whose panel stands, shown by a double tap.
+    private var panelShown: Set<String> = []
+    /// The room's surfaces and the reader, set by the room.
+    var tableBelow: (SIMD3<Float>) -> Float? = { _ in nil }
+    var tableSpot: (_ head: SIMD3<Float>, _ forward: SIMD3<Float>) -> SIMD3<Float>? = { _, _ in nil }
+    var wallNear: (SIMD3<Float>, Float) -> (position: SIMD3<Float>, orientation: simd_quatf)? = { _, _ in nil }
+    var headPose: () -> (position: SIMD3<Float>, forward: SIMD3<Float>)? = { nil }
+
+    /// The standing model an entity belongs to — the hands' holder or
+    /// anything inside it.
+    func id(owning entity: Entity) -> String? {
+        var current: Entity? = entity
+        while let here = current {
+            if let id = holders.first(where: { $0.value === here })?.key { return id }
+            current = here.parent
+        }
+        return nil
+    }
+
+    /// A double tap: the panel stands beside the model where it is now, on
+    /// the reader's right of it and facing them — or, standing, goes.
+    func togglePanel(id: String) {
+        guard let panel = panels[id], let holder = holders[id] else { return }
+        if panelShown.remove(id) != nil {
+            panel.isEnabled = false
+            return
+        }
+        panelShown.insert(id)
+        let bounds = holder.visualBounds(relativeTo: nil)
+        var toHead = (headPose()?.position ?? bounds.center + SIMD3<Float>(0, 0, 1)) - bounds.center
+        toHead.y = 0
+        toHead = simd_length(toHead) > 1e-3 ? simd_normalize(toHead) : SIMD3<Float>(0, 0, 1)
+        let right = simd_cross(SIMD3<Float>(0, 1, 0), toHead)
+        panel.setPosition(bounds.center + right * (bounds.extents.x / 2 + 0.2), relativeTo: nil)
+        panel.setOrientation(simd_quatf(angle: atan2(toHead.x, toHead.z), axis: SIMD3<Float>(0, 1, 0)), relativeTo: nil)
+        panel.components.set(OpacityComponent(opacity: 1))
+        panel.isEnabled = true
+    }
+
+    /// Larger or smaller by a step, or (nil) back to the size it came out at.
+    func scale(id: String, by factor: Float?) {
+        guard let holder = holders[id] else { return }
+        var transform = holder.transform
+        let now = transform.scale.x
+        let next = factor.map { min(max(now * $0, 0.1), 10) } ?? 1
+        transform.scale = SIMD3<Float>(repeating: next)
+        holder.move(to: transform, relativeTo: holder.parent, duration: 0.2, timingFunction: .easeInOut)
+    }
+
+    /// Moves the holder so its middle stands at a world point, eased.
+    private func moveHolder(_ holder: Entity, by delta: SIMD3<Float>) {
+        guard let parent = holder.parent else { return }
+        var transform = holder.transform
+        transform.translation = parent.convert(position: holder.position(relativeTo: nil) + delta, from: nil)
+        holder.move(to: transform, relativeTo: parent, duration: 0.3, timingFunction: .easeInOut)
+    }
+
+    /// Stood upright on the table under it — or, none under it, the table
+    /// before the reader — its foot on the top. False when no table is known.
+    func snapToTable(id: String) -> Bool {
+        guard let holder = holders[id] else { return false }
+        holder.setOrientation(Self.upright(holder.orientation(relativeTo: nil)), relativeTo: nil)
+        let bounds = holder.visualBounds(relativeTo: nil)
+        var spot = bounds.center
+        let top: Float
+        if let y = tableBelow(bounds.center) {
+            top = y
+        } else if let head = headPose(), let found = tableSpot(head.position, head.forward) {
+            spot = found
+            top = found.y
+        } else {
+            return false
+        }
+        moveHolder(holder, by: SIMD3<Float>(spot.x - bounds.center.x, top + 0.002 - bounds.min.y, spot.z - bounds.center.z))
+        return true
+    }
+
+    /// Stood against the nearest wall, upright and facing out of it, a
+    /// centimetre off it — as a picture card snaps to a wall. False when no
+    /// wall is known.
+    func snapToWall(id: String) -> Bool {
+        guard let holder = holders[id] else { return false }
+        let centre = holder.visualBounds(relativeTo: nil).center
+        guard let wall = wallNear(centre, 50) else { return false }
+        var out = wall.orientation.act(SIMD3<Float>(0, 0, 1))
+        out.y = 0
+        guard simd_length(out) > 1e-3 else { return false }
+        out = simd_normalize(out)
+        holder.setOrientation(simd_quatf(angle: atan2(out.x, out.z), axis: SIMD3<Float>(0, 1, 0)), relativeTo: nil)
+        let bounds = holder.visualBounds(relativeTo: nil)
+        let halfDepth = (abs(out.x) * bounds.extents.x + abs(out.z) * bounds.extents.z) / 2
+        var target = wall.position + out * (halfDepth + 0.01)
+        target.y = bounds.center.y
+        moveHolder(holder, by: target - bounds.center)
+        return true
+    }
 }
 
 /// The in-situ readers: each a full reading standing in the room where
@@ -16148,6 +16430,8 @@ final class ReaderPanels {
         }
         padBarEntity.position = SIMD3<Float>(0, Self.padBarY, 0.002)
         root.addChild(padBarEntity)
+        // Kept so Curved can read where the bar's top really stands.
+        padBars[docID] = padBarEntity
         // The grab row under the bar (30 Nov 2026, Frode's sketch, after
         // visionOS's window bar): the grab bar between two outline dots that
         // open into ✕ and the pose arrow under a look. One SwiftUI view, so
@@ -16417,6 +16701,12 @@ final class ReaderPanels {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, let ring = self.rings[docID], let root = self.roots[docID] else { return }
                 guard self.dragStart[docID] == nil, let head = self.headPose() else { continue }
+                // The bar's top in the reading, read off the bar itself — the
+                // bar stands at the foot of its taller attachment — so neither
+                // an unmeasured page nor a guess sets it (4 Dec 2026).
+                let barTop = self.padBars[docID].map {
+                    $0.position.y - Float(ReaderPadBar.height / 1360) / 2 + Self.padBarHeight
+                } ?? barTop
                 let here = root.position(relativeTo: nil)
                 // The page the bar stands by: the nearest across the floor.
                 let pages = ring.children.compactMap { page -> BoundingBox? in
@@ -16489,6 +16779,9 @@ final class ReaderPanels {
     /// in metres) and the pages' own scale, so the spacing holds at any
     /// radius.
     private var ringPitch: [String: (length: Float, scale: Float)] = [:]
+    /// Each reading's bar, so Curved keeps it under the pages by where it
+    /// really stands (4 Dec 2026).
+    private var padBars: [String: Entity] = [:]
 
     /// How near and far the bar may bring the ring's pages.
     static let ringRadiusRange: ClosedRange<Float> = 0.6...3
@@ -16529,9 +16822,11 @@ final class ReaderPanels {
         ringAnchor[docID] = nil
         ringPitch[docID] = nil
         ringBarReturn[docID] = nil
+        padBars[docID] = nil
         expanded[docID + "|pulled"] = nil
         expanded[docID + "|images"] = nil
         expanded[docID + "|references"] = nil
+        expanded[docID + "|behind"] = nil
         strips[docID] = nil
         stripMoved.remove(docID)
         stripStart[docID] = nil
@@ -16915,6 +17210,49 @@ final class ReaderPanels {
         } else {
             // Below the bar and the grab row under the page.
             lay(cards.below, from: bounds.min.y - 0.13, upward: false, limit: max(pageWidth, 2.0))
+        }
+        expanded[key] = made
+    }
+
+    // MARK: Citations Behind (4 Dec 2026, Frode)
+
+    /// A reading's cited works for Citations Behind: each one's card, how old
+    /// it is among them (0 the newest, 1 the oldest), and the scale its
+    /// entity stands at (a library book's map face is drawn large and shrunk).
+    var behindCards: (_ docID: String) -> [(card: ExpandCard, age: Float, scale: Float)] = { _ in [] }
+
+    /// Citations Behind on or off for a reading: its cited works stand behind
+    /// the page, in rows across a breadth a little wider than the page, each
+    /// further back the older it is — the newest a hand's breadth behind, the
+    /// oldest a metre and a half — so a glance past the page reads how far
+    /// back its sources go. Each is carried like any Expand card.
+    func setCitationsBehind(docID: String, on: Bool) {
+        let key = docID + "|behind"
+        guard let root = roots[docID] else { return }
+        if !on {
+            expanded.removeValue(forKey: key)?.forEach { $0.removeFromParent() }
+            return
+        }
+        guard expanded[key] == nil else { return }
+        let bounds = (pages[docID] ?? root).visualBounds(relativeTo: root)
+        let pageWidth = bounds.min.x.isFinite ? max(bounds.max.x - bounds.min.x, 0.5) : 0.6
+        let top = bounds.max.y.isFinite ? bounds.max.y : 0.3
+        let cards = behindCards(docID).sorted { $0.age < $1.age }
+        guard !cards.isEmpty else { return }
+        // A grid a third wider than the page, newest first; depth tells age.
+        let columns = max(1, Int((pageWidth * 1.35 / 0.24).rounded(.down)))
+        let spanX = pageWidth * 1.35
+        var made: [Entity] = []
+        for (index, entry) in cards.enumerated() {
+            let column = index % columns, row = index / columns
+            let x = columns == 1 ? 0 : (Float(column) / Float(columns - 1) - 0.5) * spanX
+            let y = top - 0.08 - Float(row % 5) * 0.16
+            let z = -(0.1 + entry.age * 1.4)
+            let entity = makeExpandEntity(entry.card, key: key)
+            entity.position = [x, y, z]
+            entity.scale = SIMD3<Float>(repeating: entry.scale)
+            root.addChild(entity)
+            made.append(entity)
         }
         expanded[key] = made
     }
@@ -22127,6 +22465,29 @@ enum FadingLine {
 /// Knowledge Space's: the name, medium weight, white on a semi-transparent
 /// dark grey capsule with a fine outline — the outline in the concept's
 /// kind colour when it has one — and the accent while chosen.
+/// A card's spinner while its reading is being opened (4 Dec 2026, Frode:
+/// "on opening a document that takes a while to load, show spinner on that
+/// document"): a large spinner on a dark disc over the card's middle, drawn
+/// only while the document is among `openingDocIDs`.
+struct CardOpeningSpinner: View {
+    @Environment(VisionModel.self) private var model
+    let docID: String
+    /// The face's crisp factor, so the spinner is the card's size.
+    var scale: CGFloat = 1
+
+    var body: some View {
+        if model.openingDocIDs.contains(docID) {
+            ProgressView()
+                .controlSize(.large)
+                .scaleEffect(scale * 0.6)
+                .frame(width: 40 * scale, height: 40 * scale)
+                .background(Circle().fill(Color.black.opacity(0.55)))
+                .allowsHitTesting(false)
+                .accessibilityLabel("Opening")
+        }
+    }
+}
+
 struct ConceptPill: View {
     let name: String
     var colour: Color? = nil

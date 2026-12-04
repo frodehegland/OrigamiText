@@ -106,6 +106,13 @@ enum VimeoAccess {
     /// open; told it is a QuickTime movie, it opens, stereo track and all.
     static func asset(_ url: URL) -> AVURLAsset {
         let isOriginal = url.path.contains("/download/") || url.query?.contains("source=1") == true
+        // Dropbox serves a shared file as plain bytes, too (4 Dec 2026): told
+        // what it is by its own extension, AVFoundation opens it.
+        let host = url.host?.lowercased() ?? ""
+        if host.hasSuffix("dropbox.com") || host.hasSuffix("dropboxusercontent.com") {
+            let type = url.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
+            return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: type])
+        }
         return AVURLAsset(url: url, options: isOriginal ? [AVURLAssetOverrideMIMETypeKey: "video/quicktime"] : nil)
     }
 
