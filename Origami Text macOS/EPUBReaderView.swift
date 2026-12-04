@@ -2353,6 +2353,9 @@ struct EPUBReaderView: NSViewRepresentable {
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(source: figureLinkScript,
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // Every 3D model live over its picture (4 Dec 2026).
+        controller.addUserScript(WKUserScript(source: modelPlacesScript,
+                                              injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(source: citationScript,
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(source: citationAnchorScript,
@@ -2942,6 +2945,74 @@ struct EPUBReaderView: NSViewRepresentable {
         var rightToLeft = false
         weak var webView: ReaderWebView?
 
+        // MARK: 3D models, live (4 Dec 2026, Frode: "any 3d model needs to
+        // remain interactive and live")
+
+        /// The layer over the page that holds the live models, clipped to it.
+        private var modelLayer: ModelOverlayLayer?
+        /// Each live model, by its figure's id and file.
+        private var modelViews: [String: LiveModelOverlayView] = [:]
+        /// The models that have stood live — a page reloaded under one
+        /// has its flat picture hidden again.
+        private var liveModelKeys: Set<String> = []
+
+        private func hidePoster(_ id: String) {
+            let quoted = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+            webView?.evaluateJavaScript("window.origamiModelLive && window.origamiModelLive('\(quoted)')")
+        }
+
+        /// A page's model figures, as it reports them: each a live RealityKit
+        /// view laid exactly over its picture, following the page as it
+        /// scrolls; a figure gone takes its model with it.
+        func placeModels(_ items: [[String: Any]]) {
+            guard let webView else { return }
+            if items.isEmpty, modelViews.isEmpty { return }
+            let layer = modelLayer ?? {
+                let made = ModelOverlayLayer(frame: webView.bounds)
+                made.autoresizingMask = [.width, .height]
+                webView.addSubview(made)
+                modelLayer = made
+                return made
+            }()
+            let zoom = webView.pageZoom
+            var seen = Set<String>()
+            for item in items {
+                guard let src = item["src"] as? String, let url = URL(string: src), url.isFileURL else { continue }
+                let key = (item["id"] as? String ?? "") + "|" + src
+                seen.insert(key)
+                func number(_ name: String) -> CGFloat { CGFloat((item[name] as? NSNumber)?.doubleValue ?? 0) }
+                let frame = NSRect(x: number("x") * zoom, y: number("y") * zoom,
+                                   width: number("w") * zoom, height: number("h") * zoom)
+                let view = modelViews[key] ?? {
+                    let extent = (item["extent"] as? String)?.split(separator: " ").compactMap { Double($0) }
+                    let id = item["id"] as? String ?? ""
+                    let made = LiveModelOverlayView(rootView: LiveModelView(
+                        file: url, upAxis: item["up"] as? String ?? "Y",
+                        extent: extent?.count == 3 ? extent : nil,
+                        onLive: { [weak self] in
+                            // The flat picture under the live model goes, its
+                            // place kept so the page does not move.
+                            self?.liveModelKeys.insert(key)
+                            self?.hidePoster(id)
+                        }))
+                    made.page = webView
+                    layer.addSubview(made)
+                    modelViews[key] = made
+                    return made
+                }()
+                if view.frame != frame { view.frame = frame }
+                // A page reloaded under a live model shows its picture again.
+                if liveModelKeys.contains(key), (item["hidden"] as? Bool) != true {
+                    hidePoster(item["id"] as? String ?? "")
+                }
+            }
+            for (key, view) in modelViews where !seen.contains(key) {
+                view.removeFromSuperview()
+                modelViews[key] = nil
+                liveModelKeys.remove(key)
+            }
+        }
+
         func userContentController(_ controller: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
@@ -3008,6 +3079,10 @@ struct EPUBReaderView: NSViewRepresentable {
                 onFigureLink(url)
             case "currentHeading":
                 onCurrentHeading(body["id"] as? String ?? "")
+            case "models":
+                // Where each 3D model's figure stands in the page now: a
+                // live model over each (4 Dec 2026).
+                placeModels(body["items"] as? [[String: Any]] ?? [])
             case "figurelinkhover":
                 // Which linked figure is under the pointer — what the
                 // context menu's Open, Show Image and Show Reference
@@ -3799,6 +3874,64 @@ struct EPUBReaderView: NSViewRepresentable {
     /// scheme. The click waits out a double-click, which keeps the
     /// figure window; hovering tells Swift which figure the context
     /// menu (Show Image, Show Reference) is about.
+    /// Where each 3D model's figure stands (4 Dec 2026): every element with
+    /// `data-model-src` (Author's model figures — the poster `<img>`, or the
+    /// carrier where there is none) reported to Swift, its file and its box
+    /// in the page's view, whenever the page scrolls, resizes or changes —
+    /// once a frame at most, and only when something moved. Swift lays a
+    /// live model over each.
+    private static let modelPlacesScript = #"""
+    (function(){
+      var bridge = window.webkit && window.webkit.messageHandlers
+        && window.webkit.messageHandlers.origami;
+      if (!bridge) return;
+      var last = null;
+      // A model live over its figure: the flat picture hidden, its place
+      // kept (4 Dec 2026).
+      window.origamiModelLive = function(id){
+        document.querySelectorAll('[data-model-src]').forEach(function(el, i){
+          if ((el.getAttribute('data-model-id') || ('model-' + i)) === id) {
+            el.style.visibility = 'hidden';
+          }
+        });
+      };
+      function report(){
+        var items = [];
+        document.querySelectorAll('[data-model-src]').forEach(function(el, i){
+          var r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) return;
+          var src = el.getAttribute('data-model-src');
+          var url;
+          try { url = new URL(src, document.baseURI).href; } catch (err) { return; }
+          items.push({id: el.getAttribute('data-model-id') || ('model-' + i), src: url,
+            up: el.getAttribute('data-model-up') || 'Y',
+            extent: el.getAttribute('data-model-extent') || '',
+            hidden: el.style.visibility === 'hidden',
+            x: r.left, y: r.top, w: r.width, h: r.height});
+        });
+        var key = JSON.stringify(items);
+        if (key === last) return;
+        last = key;
+        bridge.postMessage({event: 'models', items: items});
+      }
+      var pending = false;
+      function soon(){
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(function(){ pending = false; report(); });
+      }
+      window.addEventListener('scroll', soon, {passive: true, capture: true});
+      window.addEventListener('resize', soon);
+      new MutationObserver(soon).observe(document.documentElement,
+        {subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open']});
+      document.querySelectorAll('img[data-model-src]').forEach(function(img){
+        img.addEventListener('load', soon);
+      });
+      setInterval(report, 1000);
+      report();
+    })();
+    """#
+
     private static let figureLinkScript = """
     (function(){
       var bridge = window.webkit && window.webkit.messageHandlers

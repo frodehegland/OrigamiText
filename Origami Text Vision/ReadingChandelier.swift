@@ -493,9 +493,10 @@ private struct PendantGround: ViewModifier {
                 .contentShape(.hoverEffect, shape)
                 .hoverEffect(.highlight)
         } else {
+            // A concept: solid #2A2A2A under white words (3 Dec 2026, Frode:
+            // a background and high-contrast text), not grey glass.
             content
-                .background(Capsule().fill(Color(white: 0.35).opacity(0.75)))
-                .glassBackgroundEffect(in: Capsule())
+                .background(Capsule().fill(Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255)))
                 .contentShape(.hoverEffect, Capsule())
                 .hoverEffect(.highlight)
         }

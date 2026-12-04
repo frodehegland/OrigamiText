@@ -3397,6 +3397,7 @@ final class PhysicalRooms {
         endLineUp()
         refreshing = false
         scanning = true
+        assumed = false
         RoomLog.write("tracking started (run \(thisRun)); \(rooms.count) rooms, \(owners.count) frame anchors, \(legacy.count) old room anchors")
         // Old anchors let go after the fresh start: removed once the session
         // can take them.
@@ -3406,6 +3407,18 @@ final class PhysicalRooms {
             // No room known: nothing to find — the reader names this one.
             phase = .asking
             RoomFrames.shared.roomChanged()
+            return
+        }
+        // Not asked every time (4 Dec 2026, Frode: "does it need to ask which
+        // room the user is in every time?"): the room last stood in is taken
+        // as this one at once, and looked for by its anchors and its walls
+        // straight away — no five seconds of waiting, no question. An anchor
+        // of another room found meanwhile settles that room instead; the
+        // small card offers Other Room for the rare time it is wrong.
+        if let likely = recentRooms.first?.id {
+            RoomLog.write("assuming \(name(likely)), the room last stood in")
+            choose(likely)
+            assumed = true
             return
         }
         phase = .finding
@@ -3418,9 +3431,15 @@ final class PhysicalRooms {
         }
     }
 
+    /// The room was taken as the one last stood in, not chosen by the reader:
+    /// the card stays small, and walls that fit one way only are taken as
+    /// they are (4 Dec 2026).
+    private(set) var assumed = false
+
     /// The reader says which room this is: its frames are looked for.
     func choose(_ room: UUID) {
         guard rooms.contains(where: { $0.id == room }) else { return }
+        assumed = false
         RoomLog.write("reader chose \(name(room))")
         scanning = true
         // One of its frames already found: it is here.
@@ -3471,6 +3490,7 @@ final class PhysicalRooms {
 
     /// Back to the question.
     func askAgain() {
+        assumed = false
         RoomLog.write("asked again")
         endLineUp()
         if refreshing {
@@ -3818,6 +3838,9 @@ final class PhysicalRooms {
                 RoomLog.write("\(self.name(room)) fitted by its walls (\(fits.count) way\(fits.count == 1 ? "" : "s"))")
                 if self.phase == .looking(room) { self.settle(room, why: "fitted by its walls") }
                 self.adoptOrigin(best, for: room, source: .walls)
+                // The room assumed, its walls fitting one way only: taken as
+                // they are, nothing asked — an anchor found later corrects it.
+                if self.assumed, fits.count == 1 { self.stopScanning() }
                 return
             }
             guard self.run == thisRun, !self.hasOrigin else { return }
@@ -4288,6 +4311,44 @@ struct RoomQuestionView: View {
 
     var body: some View {
         let rooms = PhysicalRooms.shared
+        if rooms.assumed, !rooms.wallsFailed, !rooms.refreshing, !rooms.liningUp,
+           rooms.current != nil {
+            assumedCard(rooms)
+        } else {
+            fullCard(rooms)
+        }
+    }
+
+    /// The room taken as the one last stood in (4 Dec 2026, Frode: speed this
+    /// up, make it more efficient): a small card while its panels are found —
+    /// nothing to answer unless it is the wrong room.
+    private func assumedCard(_ rooms: PhysicalRooms) -> some View {
+        HStack(spacing: 16) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Finding \(rooms.currentName ?? "the room")\u{2026}")
+                    .font(.system(size: 24, weight: .semibold))
+                Text(rooms.expectedHere == 0
+                     ? "Look around the room."
+                     : "\(rooms.foundHere) of \(rooms.expectedHere) panels in place")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            // Right Room first, then Other… (4 Dec 2026, Frode).
+            Button("Right Room") { rooms.skipScan() }
+                .font(.system(size: 20, weight: .semibold))
+                .help("Stop scanning — panels not found yet appear in their places as they are found")
+            Button("Other\u{2026}") { rooms.askAgain() }
+                .font(.system(size: 20, weight: .semibold))
+                .help("This is not \(rooms.currentName ?? "the room") — choose the room you are in")
+        }
+        .padding(22)
+        .frame(width: 640, alignment: .leading)
+        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28))
+    }
+
+    private func fullCard(_ rooms: PhysicalRooms) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             switch rooms.phase {
             case .finding, .asking:

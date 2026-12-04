@@ -8145,8 +8145,23 @@ struct OrigamiModelView: View {
         }
     }
 
+    /// USD and Reality models live in RealityKit's own view (4 Dec 2026,
+    /// Frode: every 3D model interactive and live) — model-viewer reads glTF
+    /// only, so a USDZ stood an empty stage there.
+    private var isAppleModel: Bool {
+        ["usdz", "usd", "usda", "usdc", "reality"].contains((path as NSString).pathExtension.lowercased())
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if isAppleModel {
+                LiveModelView(file: doc.fileURL.appendingPathComponent(path))
+                    .frame(height: 460)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                Text("3D — drag to turn, pinch to zoom")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else {
             switch stage {
             case .success(let page):
                 ModelStageWebView(page: page,
@@ -8164,11 +8179,12 @@ struct OrigamiModelView: View {
             case nil:
                 posterView
             }
+            }
             if !alt.isEmpty {
                 Text(alt).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: path) { stage = buildStage() }
+        .task(id: path) { if !isAppleModel { stage = buildStage() } }
     }
 
     /// The poster asset, while the stage builds or where it cannot.

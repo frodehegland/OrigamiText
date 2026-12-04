@@ -308,6 +308,8 @@ struct EPUBMapView: View {
     /// Where the fist has carried the whole space — applied to every
     /// seed so newly raised cards land in the moved space.
     @State private var spaceShift = SIMD3<Float>.zero
+    /// The journals already brought before the reader this session.
+    @State private var journalsBroughtBefore: Set<String> = []
 
     /// The fist: close either hand to grab the whole space and carry
     /// it; open the hand to set it down.
@@ -3064,6 +3066,14 @@ struct EPUBMapView: View {
                 keywordMatchCache = [:]
                 keywordModes = [:]
                 reload()
+                bringJournalBeforeReader()
+                // The head not yet tracked as the room opens: asked again.
+                Task { @MainActor in
+                    for _ in 0..<2 {
+                        try? await Task.sleep(for: .milliseconds(800))
+                        bringJournalBeforeReader()
+                    }
+                }
                 syncVolumeBar()
                 // Another journal, another set of shared views.
                 sharedViews = [:]
@@ -3114,6 +3124,12 @@ struct EPUBMapView: View {
             // A piece corrected, or a zone shown or put away: the room
             // stands its cards again.
             .onChange(of: model.volumeStamp) { reload() }
+            // The bar's 3D icon (3 Dec 2026): a reading's objects stood in
+            // the room, or sent back into its page.
+            .onChange(of: model.objectsShown) { old, new in
+                for docID in new.subtracting(old) { standObjects(of: docID, show: true) }
+                for docID in old.subtracting(new) { standObjects(of: docID, show: false) }
+            }
             // Hyperbolic and Traversal (1 Dec 2026) answered together: one
             // gives way to the other without the room coming back between.
             .onChange(of: [model.hyperbolicRoom, model.traversalRoom]) { old, new in
@@ -4554,6 +4570,9 @@ struct EPUBMapView: View {
                         // Its face hangs back on a spring, and catches up.
                         spaceJelly.carry(entity, by: delta)
                     }
+                    // The open readings go too (3 Dec 2026, Frode): a
+                    // document fully open moves with the fists.
+                    if part != .citations { readerPanels.carryAll(by: delta) }
                     return delta
                 },
                 release: { carried, part in
@@ -7641,7 +7660,7 @@ struct EPUBMapView: View {
     /// card opened fully into its reading (18 Nov 2026, Frode; was Unfold,
     /// at the row's left).
     private func readButton(for item: EPUBMapItem) -> some View {
-        Button("Zoom Out to Unfold") { performCardVerb("unfold", on: item.id) }
+        Button("Unfold") { performCardVerb("unfold", on: item.id) }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .font(.caption)
@@ -11883,6 +11902,37 @@ struct EPUBMapView: View {
         reload()
     }
 
+    /// A journal opened the first time this session stands before the
+    /// reader, never behind their head (3 Dec 2026, Frode): when the middle
+    /// of its articles lies behind or well to the side of where they face,
+    /// or within arm's length, the whole space slides — the fist-carry's
+    /// own commit — until it stands 1.3 m before them at its own height.
+    /// Translation only, as Align to Room: the cards all face along +z, so
+    /// the wall stands along −z of the reader (along their gaze when that
+    /// is near −z); one facing the other way turns round to it.
+    private func bringJournalBeforeReader() {
+        guard let venue = model.openJournalVenue, !journalsBroughtBefore.contains(venue),
+              let head = faceTurner.headPose() else { return }
+        let papers = items.filter { $0.kind == .article && !$0.isGhost && liftedCards[$0.id] == nil }
+            .compactMap(\.position)
+        guard !papers.isEmpty else { return }
+        journalsBroughtBefore.insert(venue)
+        let centre = papers.reduce(SIMD3<Float>.zero, +) / Float(papers.count)
+        var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        var toWall = centre - head.position
+        toWall.y = 0
+        let distance = simd_length(toWall)
+        let ahead = distance > 0.01 ? simd_dot(toWall / distance, forward) : -1
+        // Already before them, at a fair distance: left where it is.
+        guard ahead < 0.5 || distance < 0.7 else { return }
+        let along = simd_dot(forward, SIMD3<Float>(0, 0, -1)) > 0.5 ? forward : SIMD3<Float>(0, 0, -1)
+        var target = head.position + along * 1.3
+        target.y = centre.y
+        commitSpaceShift(target - centre)
+        reload()
+    }
+
     /// The fist set the space down: fold the carry into every item,
     /// every placement, and the seed shift — so reloads, new raises
     /// and the engine's own bookkeeping all live in the moved space.
@@ -12942,9 +12992,12 @@ struct EPUBMapView: View {
         guard let doc = model.document(pull.docID),
               let paragraph = doc.body?.first(where: { $0.id == pull.paragraphID }),
               let figure = LiquidDoc.modelReference(in: paragraph.text),
-              figure.isNativelyRenderable else { return }
-        let url = doc.fileURL.appendingPathComponent(figure.path)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+              ShowableModel.canShow(figure),
+              let file = ShowableModel.file(for: figure, in: doc) else { return }
+        // A .glb stands as the USDZ made from it (3 Dec 2026): while that
+        // is being made the pull waits, and is taken up again once it is.
+        guard let url = ShowableModel.url(for: figure, in: doc, ready: { [self] in pullModel() })
+        else { return }
         let id = Self.spatialModelID(pull.docID, pull.paragraphID)
 
         // The picture's own place on the page, and the object waiting
@@ -12955,7 +13008,7 @@ struct EPUBMapView: View {
             behind: placeOnPage(pull.docID,
                                 picture - SIMD3<Float>(0, 0, Self.modelHidesBehind)),
             facts: AnyView(
-                VisionModelFactsPanel(figure: figure, modelURL: url) {
+                VisionModelFactsPanel(figure: figure, modelURL: file) {
                     returnModel(paragraphID: pull.paragraphID, docID: pull.docID)
                 }))
 
@@ -13000,6 +13053,29 @@ struct EPUBMapView: View {
               let size = model.figureGeometry.size(ofPage: docID),
               size.width > 1 else { return 1 / Self.pagePointsPerMetre }
         return metres / Float(size.width)
+    }
+
+    /// Every 3D object of a reading stood in the room, each coming through
+    /// its own picture as a whole pull would bring it — a little further
+    /// out each, so none stands in another — or every one sent back. A .glb
+    /// waits for its USDZ, then comes (3 Dec 2026, Frode).
+    private func standObjects(of docID: String, show: Bool) {
+        guard let doc = model.document(docID) else { return }
+        for (index, object) in model.objects(of: docID).enumerated() {
+            let standing = model.standingModels.contains(object.paragraphID)
+            guard show else {
+                if standing { returnModel(paragraphID: object.paragraphID, docID: docID) }
+                continue
+            }
+            guard !standing else { continue }
+            let stand: () -> Void = { [self] in
+                model.modelPull = VisionModel.ModelPull(
+                    docID: docID, paragraphID: object.paragraphID,
+                    travel: CGSize(width: 260 + 220 * CGFloat(index), height: 0), released: true)
+                pullModel()
+            }
+            if ShowableModel.url(for: object.figure, in: doc, ready: stand) != nil { stand() }
+        }
     }
 
     /// A picture touched to bring its object home.
@@ -15091,6 +15167,7 @@ struct ReaderPadBar: View {
     /// once as the bar stands (the media are found by reading its text).
     @State private var hasImages = true
     @State private var hasReferences = true
+    @State private var hasObjects = false
 
     /// The attachment's height: the bar at its foot, room above it for the
     /// Find and Ask panel — so the bar stays put as the panel opens.
@@ -15104,6 +15181,7 @@ struct ReaderPadBar: View {
         .frame(height: Self.height, alignment: .bottom)
         .task(id: docID) {
             hasImages = !model.expandPictures(of: docID).isEmpty
+            hasObjects = !model.objects(of: docID).isEmpty
             hasReferences = !model.endnotes(of: docID).isEmpty
                 || !(model.document(docID)?.references ?? []).isEmpty
         }
@@ -15147,7 +15225,8 @@ struct ReaderPadBar: View {
                 separator
                 // Images and References (1 Dec 2026, Frode — Expand, made
                 // two): the pictures over the paper, the citations and
-                // endnotes under it, each a card to move.
+                // endnotes under it, each a card to move. Icons since 3 Dec
+                // 2026 (Frode): pictures, and a quote mark for references.
                 let imaging = model.expandedReadings.contains(docID)
                 Button {
                     if imaging {
@@ -15157,13 +15236,27 @@ struct ReaderPadBar: View {
                         model.picturesShown.remove(docID)
                         model.expandedReadings.insert(docID)
                     }
-                } label: { PadBarWord(title: "Images", isOn: imaging) }
+                } label: { PadBarIcon(symbol: "photo.on.rectangle", title: "Images", isOn: imaging) }
                     .buttonStyle(.plain).modifier(PadBarHover())
                     .disabled(!hasImages)
                     .opacity(hasImages ? 1 : 0.4)
                     .help(hasImages
                           ? (imaging ? "Put the pictures away" : "Images — every picture over the document, each one movable")
                           : "This document has no pictures")
+                // 3D objects (3 Dec 2026, Frode): beside Images, every 3D
+                // object the document carries stood in the room, each one
+                // the hands can take — or all sent back into the page.
+                let objecting = model.objectsShown.contains(docID)
+                Button {
+                    if objecting { model.objectsShown.remove(docID) } else { model.objectsShown.insert(docID) }
+                } label: { PadBarIcon(symbol: "cube", title: "3D Objects", isOn: objecting) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .disabled(!hasObjects)
+                    .opacity(hasObjects ? 1 : 0.4)
+                    .help(hasObjects
+                          ? (objecting ? "Send the 3D objects back into the page"
+                                       : "3D Objects — every object in the document stood in the room, each one movable")
+                          : "This document has no 3D objects")
                 separator
                 let referencing = model.referencedReadings.contains(docID)
                 Button {
@@ -15173,7 +15266,7 @@ struct ReaderPadBar: View {
                         model.endnoteShelves[docID] = nil
                         model.referencedReadings.insert(docID)
                     }
-                } label: { PadBarWord(title: "References", isOn: referencing) }
+                } label: { PadBarIcon(symbol: "quote.opening", title: "References", isOn: referencing) }
                     .buttonStyle(.plain).modifier(PadBarHover())
                     .disabled(!hasReferences)
                     .opacity(hasReferences ? 1 : 0.4)
@@ -16249,6 +16342,7 @@ final class ReaderPanels {
             ringStart[docID] = nil
             ringTurns[docID] = nil
             ringAnchor[docID] = nil
+            ringPitch[docID] = nil
             pages[docID]?.isEnabled = true
             return
         }
@@ -16265,6 +16359,11 @@ final class ReaderPanels {
         let shift = forward * (Self.ringRadius - Self.ringBarGap - ahead)
         root.position += shift
         ringBarReturn[docID] = -shift
+        // Where the bar's top stands in the reading, measured while the flat
+        // page still shows: just under the page's foot.
+        let barTop = pages[docID].map {
+            $0.visualBounds(recursive: false, relativeTo: root).min.y - Self.padBarGap
+        }
         let ring = Entity()
         ring.name = "curved." + docID
         ring.position = head.position - SIMD3<Float>(0, 0.1, 0)
@@ -16289,9 +16388,66 @@ final class ReaderPanels {
         content.add(ring)
         rings[docID] = ring
         ringTurns[docID] = turns
+        ringPitch[docID] = (width + 0.04 * scale, scale)
         ringAnchor[docID] = (root.position, ring.position.y, forward)
         pages[docID]?.isEnabled = false
         followRing(docID: docID)
+        // A reading opened straight into Curved has no measured page yet: the
+        // bar's own first place under the page stands in (4 Dec 2026).
+        let top = barTop.flatMap { $0.isFinite ? $0 : nil } ?? (Self.padBarY + Self.padBarHeight / 2)
+        lowerBarToRing(docID: docID, barTop: top)
+    }
+
+    /// The bar under the ring's pages, not in front of them and high up
+    /// (3 Dec 2026, Frode: "the toolbar must align with the bottom of the
+    /// open document"): once the pages have laid out, the reading — its bar
+    /// and grab row — drops (or rises) until the bar's top stands 2 cm under
+    /// the pages' foot. The ring is told it moved, so the pages stay where
+    /// they are; leaving Curved brings the reading back.
+    /// Kept under, not once but while Curved stands (4 Dec 2026, Frode: "the
+    /// toolbar needs to stick under the open document when in curved mode";
+    /// set once on entering, it was left mid-page and behind the pages): four
+    /// times a second, unless the grab bar is in hand, the reading — its bar
+    /// and grab row — stands under the ring's page nearest it, the bar's top
+    /// 2 cm below that page's foot and 6 cm before its face, turned to the
+    /// reader. The ring is told each move, so its pages stay where they are.
+    private func lowerBarToRing(docID: String, barTop: Float) {
+        Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, let ring = self.rings[docID], let root = self.roots[docID] else { return }
+                guard self.dragStart[docID] == nil, let head = self.headPose() else { continue }
+                let here = root.position(relativeTo: nil)
+                // The page the bar stands by: the nearest across the floor.
+                let pages = ring.children.compactMap { page -> BoundingBox? in
+                    let bounds = page.visualBounds(recursive: false, relativeTo: nil)
+                    return bounds.min.y.isFinite && bounds.extents.y > 0.01 ? bounds : nil
+                }
+                func across(_ box: BoundingBox) -> Float {
+                    simd_length(SIMD2<Float>(box.center.x - here.x, box.center.z - here.z))
+                }
+                guard let page = pages.min(by: { across($0) < across($1) }) else { continue }
+                var toHead = head.position - page.center
+                toHead.y = 0
+                guard simd_length(toHead) > 0.05 else { continue }
+                toHead = simd_normalize(toHead)
+                var target = page.center + toHead * 0.06
+                target.y = page.min.y - 0.02 - root.scale(relativeTo: nil).y * barTop
+                let delta = target - here
+                if simd_length(delta) > 0.004 {
+                    root.setPosition(target, relativeTo: nil)
+                    if var anchor = self.ringAnchor[docID] {
+                        anchor.bar += delta
+                        self.ringAnchor[docID] = anchor
+                    }
+                    if let back = self.ringBarReturn[docID] { self.ringBarReturn[docID] = back - delta }
+                }
+                // Facing the reader, leaning as the reading's pose leans it.
+                let turn = Self.yaw(facing: toHead)
+                self.yaws[docID] = turn
+                root.orientation = simd_mul(turn, simd_quatf(angle: self.lean(docID), axis: SIMD3<Float>(1, 0, 0)))
+            }
+        }
     }
 
     /// The ring after the reading's bar (1 Dec 2026, Frode): as high as the
@@ -16307,11 +16463,32 @@ final class ReaderPanels {
         let radius = min(max(Self.ringRadius + simd_dot(moved, anchor.forward), Self.ringRadiusRange.lowerBound),
                          Self.ringRadiusRange.upperBound)
         let tilt = simd_quatf(angle: lean(docID), axis: SIMD3<Float>(1, 0, 0))
-        for (page, turn) in zip(ring.children, turns) {
+        // The pages keep their spacing along the ring whatever its radius
+        // (3 Dec 2026, Frode: pulled nearer they overlapped, pushed away
+        // they parted) — each page's angle remade for this radius; a circle
+        // too small to hold them all shrinks the pages to fit it.
+        let count = ring.children.count
+        let pitch = ringPitch[docID]
+        var places = turns
+        var pageScale = pitch?.scale
+        if let pitch, count > 0 {
+            let fit = min(1, 2 * .pi * radius / (Float(count) * pitch.length))
+            let step = pitch.length * fit / radius
+            places = (0..<count).map { index in
+                simd_quatf(angle: -(Float(index) - Float(count - 1) / 2) * step, axis: SIMD3<Float>(0, 1, 0))
+            }
+            pageScale = pitch.scale * fit
+        }
+        for (page, turn) in zip(ring.children, places) {
             page.position = turn.act(SIMD3<Float>(0, 0, -radius))
             page.orientation = simd_mul(turn, tilt)
+            if let pageScale { page.scale = SIMD3<Float>(repeating: pageScale) }
         }
     }
+    /// Each ring's page pitch along the ring (a page's width and its gap,
+    /// in metres) and the pages' own scale, so the spacing holds at any
+    /// radius.
+    private var ringPitch: [String: (length: Float, scale: Float)] = [:]
 
     /// How near and far the bar may bring the ring's pages.
     static let ringRadiusRange: ClosedRange<Float> = 0.6...3
@@ -16350,6 +16527,7 @@ final class ReaderPanels {
         ringStart[docID] = nil
         ringTurns[docID] = nil
         ringAnchor[docID] = nil
+        ringPitch[docID] = nil
         ringBarReturn[docID] = nil
         expanded[docID + "|pulled"] = nil
         expanded[docID + "|images"] = nil
@@ -16851,6 +17029,26 @@ final class ReaderPanels {
     /// The grab row's own drag (30 Nov 2026, as Author's RowGrabOutline):
     /// the hand's travel and place in the room's metres. The reading goes
     /// with it and turns to the reader as when carried by the old bar.
+    /// Every open reading carried with the room by the two fists (3 Dec
+    /// 2026, Frode: "when a document is fully open, the fist in one hand
+    /// then fist in another to move should work") — its page, bar and
+    /// notes, a Curved ring with them, and where it flies home to on
+    /// closing, which moves with the cards.
+    func carryAll(by delta: SIMD3<Float>) {
+        guard delta != .zero else { return }
+        for (docID, root) in roots {
+            root.position += delta
+            if let origin = origins[docID] { origins[docID] = origin + delta }
+        }
+        for (docID, ring) in rings {
+            ring.position += delta
+            if var anchor = ringAnchor[docID] {
+                anchor.bar += delta
+                ringAnchor[docID] = anchor
+            }
+        }
+    }
+
     func carry(docID: String, travel: SIMD3<Float>, hand: SIMD3<Float>, ended: Bool) {
         guard let root = roots[docID] else { return }
         // Curved: the grab bar turns the ring; the reading's bar stays.
@@ -21963,18 +22161,22 @@ struct ConceptPill: View {
             .padding(.leading, (face == nil ? (small ? 9 : 11) : 4) * scale)
             .padding(.trailing, (small ? 9 : 11) * scale)
             .padding(.vertical, (small ? 4 : 5) * scale)
+        // A solid ground and white words, chosen or not (3 Dec 2026, Frode:
+        // "concepts … need to have a background and high contrast text"):
+        // the concept pill's #2A2A2A (XR colour plan), white on it about
+        // 14:1, edged in its kind's colour. The room no longer shows through.
+        let ground = Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255)
         Group {
             if selected {
-                // Chosen: the words alone, on a 3D glass pill made in
-                // RealityKit behind them, its outline inside the glass
-                // halfway back (`EPUBMapView.conceptGlass`, 16 Nov 2026).
+                // Chosen: on the 3D glass pill made in RealityKit behind
+                // (`EPUBMapView.conceptGlass`, 16 Nov 2026), the ground under
+                // the words.
                 words
+                    .background { Capsule().fill(ground) }
             } else {
-                // At rest: its outline alone, the ground 1 % — the room
-                // seen through it.
                 words
                     .background {
-                        Capsule().fill(Color.white.opacity(0.01))
+                        Capsule().fill(ground)
                         Capsule().strokeBorder((colour ?? .white).opacity(colour == nil ? 0.6 : 0.9),
                                                lineWidth: line)
                     }

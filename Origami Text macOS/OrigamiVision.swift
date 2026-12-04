@@ -62,9 +62,39 @@ struct VisionFigureView: View {
     /// The long press's actions, drawn on the figure itself — no
     /// presented menu can appear on a RealityKit attachment.
     @State private var showsActions = false
+    /// A video's picture playing in the page (3 Dec 2026, Frode).
+    @State private var playing = false
 
     var body: some View {
-        if let asset, let image = visionFigureImage(for: asset), let url = asset.linkURL {
+        if let asset, let image = visionFigureImage(for: asset), let url = asset.linkURL,
+           let video = YouTubeVideo(url: url), playing {
+            // Author's embedded video, playing where its picture stood, at
+            // the picture's shape; scrolls with the words.
+            VisionInlineVideo(video: video)
+                .aspectRatio(image.size.width / max(image.size.height, 1), contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .frame(maxHeight: 440)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .bottom) {
+                    HStack(spacing: 8) {
+                        Button("Play in a Window", systemImage: "macwindow") {
+                            playing = false
+                            openWindow(id: "youtube", value: video)
+                        }
+                        Button("Open in Safari", systemImage: "safari") {
+                            playing = false
+                            if let page = video.watchURL { UIApplication.shared.open(page) }
+                        }
+                        Button("Stop", systemImage: "stop.fill") { playing = false }
+                    }
+                    .labelStyle(.iconOnly)
+                    .padding(6)
+                    .glassBackgroundEffect(in: Capsule())
+                    .offset(y: 30)
+                }
+                .padding(.bottom, 36)
+        } else if let asset, let image = visionFigureImage(for: asset), let url = asset.linkURL {
+            let video = YouTubeVideo(url: url)
             // A figure made from a view (ORIGAMI-FIGURE-LINKS-SPEC): the
             // pinch opens its link, untouched, outside the app —
             // Interatlas when it holds the link, Safari's page otherwise.
@@ -77,7 +107,7 @@ struct VisionFigureView: View {
                 .frame(maxHeight: 440)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .bottomTrailing) {
-                    Text(asset.linkActionTitle)
+                    Text(video.map { "\u{25B6} Play \($0.siteName)" } ?? asset.linkActionTitle)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -90,11 +120,11 @@ struct VisionFigureView: View {
                 .hoverEffect()
                 .onTapGesture(count: 2) { showImage(asset) }
                 .onTapGesture {
-                    if showsActions { showsActions = false } else { openURL(url) }
+                    if showsActions { showsActions = false } else if video != nil { playing = true } else { openURL(url) }
                 }
                 .onLongPressGesture { showsActions = true }
                 .overlay(alignment: .top) {
-                    if showsActions { linkActions(asset, url: url) }
+                    if showsActions { linkActions(asset, url: url, video: video) }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(alt.isEmpty ? (asset.alt ?? "Figure") : alt)
@@ -147,11 +177,26 @@ struct VisionFigureView: View {
     }
 
     /// A linked figure's long-press actions, as a small glass bar.
-    private func linkActions(_ asset: LiquidDoc.Asset, url: URL) -> some View {
+    private func linkActions(_ asset: LiquidDoc.Asset, url: URL, video: YouTubeVideo? = nil) -> some View {
         HStack(spacing: 8) {
-            Button(asset.linkActionTitle) {
-                showsActions = false
-                openURL(url)
+            if let video {
+                Button("Play Here") {
+                    showsActions = false
+                    playing = true
+                }
+                Button("Play in a Window") {
+                    showsActions = false
+                    openWindow(id: "youtube", value: video)
+                }
+                Button("Open in Safari") {
+                    showsActions = false
+                    if let page = video.watchURL { UIApplication.shared.open(page) }
+                }
+            } else {
+                Button(asset.linkActionTitle) {
+                    showsActions = false
+                    openURL(url)
+                }
             }
             if !docID.isEmpty {
                 Button("Show Image") {
@@ -360,7 +405,8 @@ struct VisionSpatialFigureView: View {
 
     /// Whether this figure can leave the page at all.
     private var canPull: Bool {
-        modelURL != nil && figure.isNativelyRenderable
+        // A .glb too (3 Dec 2026): the headset makes it a USDZ to stand.
+        modelURL != nil && ShowableModel.canShow(figure)
     }
 
     var body: some View {
@@ -388,6 +434,8 @@ struct VisionSpatialFigureView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A .glb's USDZ made while the page is read, so a pull meets it ready.
+        .task(id: figure.path) { ShowableModel.prepare(figure, in: doc) }
     }
 
     /// The poster exactly as the package carries it — and the way the
@@ -741,6 +789,16 @@ struct OrigamiVisionApp: App {
         // Lineage — the shelf's citation web: every book and every
         // work their references name, years as columns, citations as
         // arcs. Opened from the shelf panel's web button.
+        // Lineage in 3D (3 Dec 2026, Frode: "in 3D, not flat anymore"): the
+        // same web stood in a volume — what the shelf's Lineage button opens;
+        // the flat window is its Flat View.
+        WindowGroup(id: "lineage3d") {
+            VisionLineageVolume()
+                .environment(model)
+        }
+        .windowStyle(.volumetric)
+        .defaultSize(width: 1.7, height: 1.0, depth: 0.6, in: .meters)
+
         WindowGroup(id: "lineage") {
             VisionLineageWindow()
                 .environment(model)
@@ -3935,6 +3993,16 @@ final class VisionModel {
     /// plainly that this one is elsewhere, and the picture is the way to
     /// call it back.
     var standingModels: Set<String> = []
+    /// The readings whose 3D objects all stand in the room (3 Dec 2026,
+    /// Frode): the bar's 3D icon under the page, beside Images.
+    var objectsShown: Set<String> = []
+
+    /// A reading's 3D objects, each with the paragraph that carries it.
+    func objects(of docID: String) -> [(figure: LiquidDoc.SpatialFigure, paragraphID: String)] {
+        media(of: docID).compactMap { piece in
+            if case .object(let figure, let paragraphID, _) = piece { (figure, paragraphID) } else { nil }
+        }
+    }
 
     /// A picture touched to bring its object home again.
     var modelReturn: String?
@@ -4903,6 +4971,11 @@ struct VisionOpeningView: View {
     @State private var openingVenue: String?
 
     private enum Shelf: Hashable { case articles, journals }
+    /// The articles' order (3 Dec 2026, Frode: "must allow list by date
+    /// added so user can find newer documents easily"): by title, or the
+    /// newest on the shelf first, under the day each came.
+    private enum ArticleOrder: String { case title, added }
+    @AppStorage("visionLibraryArticleOrder") private var articleOrderRaw = ArticleOrder.title.rawValue
 
     var body: some View {
         Group {
@@ -4937,11 +5010,11 @@ struct VisionOpeningView: View {
                         }
                         .help("Open an EPUB from Files")
                         Button {
-                            openWindow(id: "lineage")
+                            openWindow(id: "lineage3d")
                         } label: {
                             Image(systemName: "point.3.filled.connected.trianglepath.dotted")
                         }
-                        .help("Lineage — the shelf's citation web")
+                        .help("Lineage — the shelf's citation web, in 3D")
                         // The folder stands here always, not only in the
                         // empty state: once a single book is on the
                         // shelf the empty view is gone, and with it the
@@ -5140,11 +5213,11 @@ struct VisionOpeningView: View {
     }
 
     /// Articles: every article on the shelf, alphabetically by title.
-    /// Just Added (16 Nov 2026, Frode): every document that arrived on this
-    /// headset in the last ten minutes, newest first, above both tabs — a
-    /// new paper is otherwise hard to find among the shelf's hundreds. It
-    /// looks again every half minute, so each leaves as it turns ten
-    /// minutes old; with none, it is not there at all.
+    /// Recently Added (16 Nov 2026, Frode, as Just Added; seven days since
+    /// 4 Dec 2026): every document that arrived on this headset in the last
+    /// week, newest first, above both tabs — a new paper is otherwise hard
+    /// to find among the shelf's hundreds. It looks again every half minute,
+    /// so each leaves as it turns a week old; with none, it is not there.
     @ViewBuilder private var justAddedSection: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let fresh = model.epubRecords
@@ -5152,7 +5225,7 @@ struct VisionOpeningView: View {
                 .sorted { $0.openedAt > $1.openedAt }
             if !fresh.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("JUST ADDED")
+                    Text("RECENTLY ADDED \u{00B7} \(fresh.count) IN THE LAST 7 DAYS")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 24)
@@ -5167,24 +5240,34 @@ struct VisionOpeningView: View {
                         })
                         .badge(Text(Self.ago(record.openedAt, now: context.date)))
                     }
-                    .frame(height: min(CGFloat(fresh.count) * 66 + 20, 230))
+                    // Room for about six, the rest a scroll away.
+                    .frame(height: min(CGFloat(fresh.count) * 66 + 20, 420))
                 }
                 Divider()
             }
         }
     }
 
-    /// How long a document counts as just added: ten minutes.
-    private static let justAddedWindow: TimeInterval = 600
+    /// How long a document counts as just added: seven days (4 Dec 2026,
+    /// Frode: "access more articles, particularly ones recently added";
+    /// was ten minutes).
+    private static let justAddedWindow: TimeInterval = 7 * 24 * 3600
 
     private static func ago(_ date: Date, now: Date) -> String {
         let minutes = Int(now.timeIntervalSince(date) / 60)
-        return minutes < 1 ? "now" : "\(minutes) min"
+        if minutes < 1 { return "now" }
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours) h" }
+        let days = hours / 24
+        return days == 1 ? "1 day" : "\(days) days"
     }
 
     @ViewBuilder private var articlesList: some View {
+        let byAdded = articleOrderRaw == ArticleOrder.added.rawValue
         let records = model.epubRecords.sorted {
-            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            if byAdded, $0.openedAt != $1.openedAt { return $0.openedAt > $1.openedAt }
+            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
         }
         if records.isEmpty {
             ContentUnavailableView {
@@ -5201,7 +5284,40 @@ struct VisionOpeningView: View {
                 Button("Choose Folder…") { choosingFolder = true }
             }
         } else {
-            List(records) { record in
+            Picker("Order", selection: $articleOrderRaw) {
+                Text("Title").tag(ArticleOrder.title.rawValue)
+                Text("Date Added").tag(ArticleOrder.added.rawValue)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 320)
+            .padding(.horizontal)
+            .padding(.bottom, 4)
+            if byAdded {
+                // Newest first, under the day each came onto the shelf.
+                let days = Dictionary(grouping: records) { Calendar.current.startOfDay(for: $0.openedAt) }
+                List {
+                    ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                        Section(Self.dayTitle(day)) {
+                            ForEach(days[day] ?? []) { record in shelfRow(record) }
+                        }
+                    }
+                }
+            } else {
+                List(records) { record in shelfRow(record) }
+            }
+        }
+    }
+
+    /// "Today", "Yesterday", else the day itself.
+    private static func dayTitle(_ day: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return "Today" }
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        return day.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func shelfRow(_ record: EPUBRecord) -> some View {
                 VisionShelfRow(record: record, open: {
                     // Opened exactly as a journal's article is: its Map
                     // up, and the reading standing in the room on the
@@ -5216,8 +5332,6 @@ struct VisionOpeningView: View {
                     model.openArticles(of: record)
                     dismissWindow(id: "library")
                 })
-            }
-        }
     }
 }
 
@@ -6535,6 +6649,8 @@ struct VisionSettingsView: View {
                 } footer: {
                     Text("Asked only when a context panel opens, and sent only the selected words.")
                 }
+                // A Vimeo spatial video in stereo (4 Dec 2026).
+                VimeoSettingsSection()
                 Section("Community Folder") {
                     LabeledContent("Folder",
                                    value: model.index.folderURL?.lastPathComponent ?? "Not set")
@@ -8448,13 +8564,13 @@ struct VisionReaderView: View {
 
     /// The panel leaves the reading for a window the reader can place
     /// anywhere in the room.
-    /// Where the words' card stands by the open menu.
-    private enum CardRoom { case above, right, left }
     /// The card's room, in the reading's points: its width, and the height
     /// kept clear above the menu for it.
     private static let asideCardRoom = CGSize(width: 340, height: 240)
     /// The menu's width, about.
     private static let dotMenuWidth: CGFloat = 240
+    /// The open menu's measured width, so its card stands just right of it.
+    @State private var dotMenuMeasuredWidth: CGFloat = Self.dotMenuWidth
 
     private func tearOffContext(_ target: VisionContextTarget) {
         openWindow(id: "context", value: target)
@@ -8469,25 +8585,19 @@ struct VisionReaderView: View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
             if dotMenuOpen, let dot = dotSelection {
-                // The words' information stays with the full menu (30 Nov
-                // 2026, Frode) — above it where the page has room, else
-                // beside it on the side with room; never cut off by the
-                // page's edge.
-                // To the menu's left (1 Dec 2026, Frode), never over it —
-                // to its right only when the page has no room on the left.
-                let menuX = dotAnchor.x + 26
-                let room: CardRoom = menuX - 10 - Self.asideCardRoom.width >= 0 ? .left : .right
+                // The words' information off to the menu's right, its top
+                // level with the menu's, never in front of it (3 Dec 2026,
+                // Frode; was its left, 1 Dec, which on the headset drew it
+                // over the menu).
                 dotMenu(dot, doc: doc)
-                    .overlay(alignment: room == .right ? .topTrailing : .topLeading) {
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dotMenuMeasuredWidth = $0 }
+                    .overlay(alignment: .topTrailing) {
                         if let card = model.asideCard(docID: docID, concept: model.selectedConcepts[docID]?.first,
                                                       wiki: dotWiki, side: 1) {
-                            let face = AsideCardView(card: card, onAside: { setAside(card, side: 1) })
+                            AsideCardView(card: card, onAside: { setAside(card, side: 1) })
                                 .frame(width: Self.asideCardRoom.width)
-                            switch room {
-                            case .above: face.alignmentGuide(.top) { $0[.bottom] + 10 }
-                            case .right: face.alignmentGuide(.trailing) { $0[.leading] - 10 }
-                            case .left: face.alignmentGuide(.leading) { $0[.trailing] + 10 }
-                            }
+                                .fixedSize(horizontal: false, vertical: true)
+                                .offset(x: Self.asideCardRoom.width + 10)
                         }
                     }
                     // A pinch on the menu is not a pinch elsewhere.
@@ -8504,11 +8614,9 @@ struct VisionReaderView: View {
                 // a pinch opens the menu and the card had hidden it.
                 // Dragged sideways, or its Aside pinched, it goes to stand
                 // beside the reading.
+                // Where it stands by the open menu: off to its right.
                 let width = Self.asideCardRoom.width
-                let menuX = dotAnchor.x + 26
-                let left = menuX - 10 - width >= 0
-                let x = left ? menuX - 10 - width
-                    : min(menuX + Self.dotMenuWidth + 10, max(size.width - width - 8, 8))
+                let x = dotAnchor.x + 26 + dotMenuMeasuredWidth + 10
                 AsideCardView(card: card, onAside: { setAside(card, side: 1) })
                     .frame(width: width, height: 0, alignment: .top)
                     .offset(x: x + dotDrag.width, y: dotAnchor.y - 6)
@@ -9229,9 +9337,13 @@ struct VisionReaderView: View {
     private func citationItem(_ doc: LiquidDoc, paragraph: LiquidDoc.Paragraph,
                               selected: String) -> [String: Any] {
         let record = model.epubRecords.first { $0.id == docID }
+        // The article the words stand in names its own authors — the
+        // byline under the nearest heading above (3 Dec 2026, as the Mac).
+        let authors = BoundVolume.articleAuthors(atParagraph: paragraph.id, in: doc.body ?? [])
         let payload = OrigamiReading.authorCitationPayload(
             for: paragraph, in: doc, quote: selected,
-            sourceFile: record?.originalFilename, doi: record?.doi)
+            sourceFile: record?.originalFilename, doi: record?.doi,
+            author: authors?.joined(separator: " and "))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
         let year = doc.date?.yearText
@@ -9239,7 +9351,7 @@ struct VisionReaderView: View {
         let citation = OrigamiCitation(
             to: doc.id, fragment: paragraph.id, rel: "cites",
             quotedText: payload.content,
-            author: doc.displayAuthor, year: year,
+            author: authors?.joined(separator: ", ") ?? doc.displayAuthor, year: year,
             bibtex: payload.bibtex,
             documentTitle: doc.title,
             documentFilename: record?.originalFilename)
@@ -10464,6 +10576,41 @@ final class YouTubeTextDrag: NSObject, UITextDragDelegate {
     }
 }
 
+/// A video playing in the page, where its picture stood (3 Dec 2026,
+/// Frode): the site's embed player on a page of its own with the site's
+/// origin, as the video window plays it.
+struct VisionInlineVideo: View {
+    let video: YouTubeVideo
+    @State private var page = WebPage()
+    /// Vimeo's own stream, when the token opens it (4 Dec 2026): Apple's
+    /// player, a spatial video in stereo — the web player is flat.
+    @State private var stream: URL?
+    @State private var asked = false
+
+    var body: some View {
+        Group {
+            if let stream {
+                NativeVideoPlayer(url: stream, start: video.start)
+            } else if video.isVimeo, !asked {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+            } else {
+                WebView(page)
+                    .webViewElementFullscreenBehavior(.enabled)
+                    .webViewBackForwardNavigationGestures(.disabled)
+                    .onAppear {
+                        if let origin = video.embedOrigin { page.load(html: video.embedPage, baseURL: origin) }
+                    }
+            }
+        }
+        .task(id: video) {
+            stream = await VimeoAccess.stream(for: video)
+            asked = true
+        }
+    }
+}
+
 /// A YouTube video in a resizable window of its own (16 Nov 2026, Frode),
 /// so a document's video plays without leaving Origami Text — for a
 /// presentation above all. The embed player first; if YouTube will not
@@ -10473,10 +10620,20 @@ struct VisionYouTubeWindow: View {
     @State private var page = WebPage()
     @State private var onYouTubePage = false
 
+    /// Vimeo's own stream, when the token opens it (4 Dec 2026): stereo.
+    @State private var stream: URL?
+
     var body: some View {
-        WebView(page)
-            .webViewElementFullscreenBehavior(.enabled)
-            .webViewBackForwardNavigationGestures(.disabled)
+        Group {
+            if let stream, !onYouTubePage {
+                NativeVideoPlayer(url: stream, start: video.start)
+            } else {
+                WebView(page)
+                    .webViewElementFullscreenBehavior(.enabled)
+                    .webViewBackForwardNavigationGestures(.disabled)
+            }
+        }
+            .task(id: video) { stream = await VimeoAccess.stream(for: video) }
             .ignoresSafeArea()
             .ornament(attachmentAnchor: .scene(.bottom)) {
                 HStack(spacing: 14) {
@@ -11868,44 +12025,81 @@ private struct VisionNotePanel: View {
     let onCancel: () -> Void
     let onSave: () -> Void
 
+    /// Speaking the note (3 Dec 2026, Frode: the note must let the reader
+    /// speak it, speech to text, as before): the words arrive as they are
+    /// heard, after whatever is written — the spatial notes' dictation.
+    @State private var dictation = SpatialNoteDictation()
+
+    /// The note's paper: a solid yellow, dark ink on it (3 Dec 2026, Frode:
+    /// "the dialog is now black, no yellow"; solid still, never glass, 18 Nov).
+    private static let paper = Color(red: 1.0, green: 0.90, blue: 0.42)
+    private static let ink = Color(red: 0.13, green: 0.12, blue: 0.08)
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(title)
                     .font(.headline)
                 Spacer()
-                Button(action: onCancel) {
+                Button {
+                    dictation.stop()
+                    onCancel()
+                } label: {
                     Image(systemName: "xmark")
                 }
                 .buttonBorderShape(.circle)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            Divider()
+            Divider().overlay(Self.ink.opacity(0.25))
             VStack(alignment: .leading, spacing: 10) {
                 Text("\u{201C}\(quote)\u{201D}")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Self.ink.opacity(0.7))
                     .lineLimit(2)
                 TextEditor(text: $draft)
                     .font(AppFonts.body(17))
+                    .foregroundStyle(Self.ink)
                     .scrollContentBackground(.hidden)
-                    .background(.quaternary.opacity(0.5),
+                    .background(Color.white.opacity(0.45),
                                 in: RoundedRectangle(cornerRadius: 12))
-                Button("Save", action: onSave)
+                if let trouble = dictation.trouble {
+                    Text(trouble)
+                        .font(.caption)
+                        .foregroundStyle(Self.ink.opacity(0.7))
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        if dictation.isListening {
+                            dictation.stop()
+                        } else {
+                            dictation.start(appendingTo: draft) { draft = $0 }
+                        }
+                    } label: {
+                        Label(dictation.isListening ? "Stop" : "Speak",
+                              systemImage: dictation.isListening ? "stop.circle.fill" : "mic.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(dictation.isListening ? .red : Self.ink)
+                    .help(dictation.isListening ? "Stop listening" : "Speak the note — your words are written as you say them")
+                    Spacer()
+                    Button("Save") {
+                        dictation.stop()
+                        onSave()
+                    }
                     .buttonStyle(.borderedProminent)
+                    .tint(Self.ink)
                     .disabled(!allowsEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
             .padding(16)
         }
-        .frame(width: 460, height: 340)
-        // Solid, never glass (18 Nov 2026, Frode): the page behind must not
-        // show through while writing. Dark type on it whatever the
-        // reading's theme, as the paragraph verbs' panel.
-        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 24))
-        .environment(\.colorScheme, .dark)
+        .frame(width: 460, height: 380)
+        .foregroundStyle(Self.ink)
+        .background(Self.paper, in: RoundedRectangle(cornerRadius: 24))
+        .environment(\.colorScheme, .light)
         .shadow(radius: 12)
+        .onDisappear { dictation.stop() }
     }
 }
 
