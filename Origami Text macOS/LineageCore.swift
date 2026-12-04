@@ -32,7 +32,11 @@ nonisolated struct LineagePaper: Sendable, Hashable {
         records.map { record in
             let doc = docs[record.id]
             let iso = record.dateISO ?? doc?.date?.isoString
+            // A paper with no date of its own stands at the year it came to
+            // the shelf (4 Dec 2026, Frode: "show dots for the latest papers,
+            // not only papers cited") — it was dropped from the web before.
             let year = iso.flatMap { Int($0.prefix(4)) }
+                ?? Calendar.current.component(.year, from: record.openedAt)
             return LineagePaper(
                 id: record.id,
                 title: record.title,

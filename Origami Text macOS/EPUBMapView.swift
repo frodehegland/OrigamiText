@@ -316,6 +316,8 @@ struct EPUBMapView: View {
     @State private var fistGrab = FistGrab()
     /// The carried space's give: each card's face springs after its place.
     @State private var spaceJelly = SpaceJelly()
+    /// Objects ▸ Bounce (4 Dec 2026): the papers hop to what the room hears.
+    @State private var roomBounce = RoomBounce()
     /// The chits a closed fist offers: what it should carry.
     @State private var fistChooser = FistChooser()
     /// How far in depth the fist may carry the citations or the papers
@@ -2275,13 +2277,17 @@ struct EPUBMapView: View {
         // simply ignores its show, title and active calls.
         // Every chip is away for now (1 Nov 2026, `armChipsWorn`): the
         // menu still installs, so its hand tracking serves the rest.
-        .filter { EPUBMapView.armChipsWorn && $0.underside }
+        .filter { EPUBMapView.armChipsWorn && $0.underside && $0.id != EPUBMapView.documentsChipID }
         // The one chit worn while the others rest (9 Nov 2026): Hide
         // Toolbar / Show Toolbar, on the left forearm (Swap Arms moves it).
         + [ArmMenu.Chip(id: EPUBMapView.toolbarChipID, title: "Hide Toolbar", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside),
            // Deselect (30 Nov 2026, Frode): beside it, always worn.
            ArmMenu.Chip(id: EPUBMapView.deselectChipID, title: "Deselect", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
+           // Documents back on the left arm (4 Dec 2026, Frode: "put
+           // Documents on the left arm again"), always worn, after them.
+           ArmMenu.Chip(id: EPUBMapView.documentsChipID, title: "Documents", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside)]
         // Floating's own (30 Nov 2026), standing only while it does.
         + EPUBMapView.floatingChips,
@@ -2344,6 +2350,44 @@ struct EPUBMapView: View {
         } else {
             guard let before = toolbarBeforeReading else { return }
             toolbarBeforeReading = nil
+            model.toolbarHidden = before
+        }
+        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+        syncVolumeBar()
+    }
+
+    /// A dataset asked for as a cube (4 Dec 2026): read from its reading's
+    /// package and stood a metre before the reader, a little below the eyes.
+    private func openDataCube() {
+        guard let request = model.datasetRequest else { return }
+        model.datasetRequest = nil
+        guard let doc = model.document(request.docID),
+              let paragraph = doc.body?.first(where: { $0.id == request.paragraphID }),
+              let figure = LiquidDoc.datasetReference(in: paragraph.text) else { return }
+        let url = doc.fileURL.appendingPathComponent(figure.path)
+        let head = faceTurner.headPose()
+        var forward = head?.forward ?? [0, 0, -1]
+        forward.y = 0
+        forward = simd_length(forward) > 1e-3 ? simd_normalize(forward) : [0, 0, -1]
+        let place = (head?.position ?? [0, 1.5, 0]) + forward * 1.1 + SIMD3<Float>(0, -0.2, 0)
+        DataCubes.shared.open(id: figure.datasetID ?? (request.docID + "#" + request.paragraphID),
+                              figure: figure, url: url, at: place, toward: head?.position)
+    }
+
+    /// Whether the toolbar was hidden before the 3D Lineage stood.
+    @State private var toolbarBeforeLineage: Bool?
+
+    /// The 3D Lineage clears the room (4 Dec 2026, Frode): the bar steps
+    /// aside while it stands — the room itself fades (`RoomUnlessLineage`)
+    /// — and comes back as it stood.
+    private func lineageClearsToolbar(_ shown: Bool) {
+        if shown {
+            guard toolbarBeforeLineage == nil else { return }
+            toolbarBeforeLineage = model.toolbarHidden
+            model.toolbarHidden = true
+        } else {
+            guard let before = toolbarBeforeLineage else { return }
+            toolbarBeforeLineage = nil
             model.toolbarHidden = before
         }
         armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
@@ -3177,6 +3221,11 @@ struct EPUBMapView: View {
             .onChange(of: armMenuInverted) {
                 armMenu.setInverted(armMenuInverted)
             }
+            .onChange(of: model.bounce) { roomBounce.isOn = model.bounce }
+            .onChange(of: model.lineageShown) { lineageClearsToolbar(model.lineageShown) }
+            .onChange(of: model.datasetRequest) { openDataCube() }
+            // The microphone never listens for a room no longer shown.
+            .onDisappear { roomBounce.isOn = false }
             .onChange(of: model.openDocIDs) {
                 readingClearsToolbar(!model.openDocIDs.isEmpty)
                 reload()
@@ -4327,6 +4376,8 @@ struct EPUBMapView: View {
             // known, not scanned at the moment of the drop.
             roomSurfaces.install()
             installFrames(in: content)
+            // Datasets' cubes (4 Dec 2026).
+            content.add(DataCubes.shared.root)
             // The room's main axis for a shaken reading (16 Nov 2026): the
             // normal of its largest wall found.
             // Pin and Set Aside under a reading, as on the closed card.
@@ -4366,7 +4417,8 @@ struct EPUBMapView: View {
                     AnyView(ExpandPictureCard(docID: docID, asset: asset, onDrag: actions.drag,
                                               onScale: actions.scale, onSnap: actions.snap,
                                               onResize: actions.resize,
-                                              onClose: actions.close).environment(model))
+                                              onClose: actions.close,
+                                              onResizeFrame: actions.resizeFrame).environment(model))
                 }
             }
             readerPanels.pictureCard = { [model] docID, assetID in
@@ -4415,6 +4467,17 @@ struct EPUBMapView: View {
                 }
             }
             readerPanels.isScaling = { [model] docID in model.scalingReadings.contains(docID) }
+            // Done ends Scale (4 Dec 2026, Frode: "add a 'Done' button
+            // between the bottom two resize spheres").
+            readerPanels.scaleDone = { [model] docID in
+                AnyView(Button {
+                    model.scalingReadings.remove(docID)
+                } label: {
+                    VisionReaderView.contrastPill("Done")
+                }
+                .buttonStyle(.plain)
+                .help("Finish scaling"))
+            }
             // A reading laid flat rests on the table under it (18 Nov 2026).
             readerPanels.tableBelow = { [roomSurfaces] place in
                 roomSurfaces.tableTop(under: place)
@@ -4546,7 +4609,9 @@ struct EPUBMapView: View {
             chandelier.headPose = { [faceTurner] in faceTurner.headPose() }
             chandelier.install(in: content)
             roomChandelier.install(in: content)
-            cardTick.faceShift = { [spaceJelly] node in spaceJelly.faceShift(node) }
+            cardTick.faceShift = { [spaceJelly, roomBounce] node in
+                spaceJelly.faceShift(node) ?? roomBounce.faceShift(node)
+            }
             cardTick.stillOpen = { id in
                 items.first(where: { $0.id == id }).map { $0.isSelected && $0.showsAbstract } ?? false
             }
@@ -4563,6 +4628,15 @@ struct EPUBMapView: View {
             deskAnchor = desk
             fistChooser.install(in: content)
             spaceJelly.install(in: content)
+            spaceJelly.restingOffset = { [roomBounce] body in roomBounce.restingOffset(body) }
+            roomBounce.paused = { [spaceJelly] in spaceJelly.isMoving }
+            roomBounce.onUnavailable = { model.bounce = false }
+            roomBounce.onRefused = { model.bounceMicRefused = true }
+            roomBounce.relativeScale = { [cardSizes] id in
+                model.sizeByLength ? cardSizes.targetScale[id] : nil
+            }
+            roomBounce.install(in: content)
+            roomBounce.isOn = model.bounce
             fistGrab.install(
                 in: content,
                 grip: { palm in
@@ -10760,6 +10834,7 @@ struct EPUBMapView: View {
                 ?? String(id.split(separator: ":", maxSplits: 1).last ?? Substring(id))
         }
         frames.venue = model.openJournalVenue ?? RoomFrames.sharedVenue
+        frames.model = model
         frames.install(in: content)
     }
 
@@ -10806,8 +10881,19 @@ struct EPUBMapView: View {
         // What the panels hold is theirs alone: no frame of a kind gathers
         // it, nor raises another of it (18 Nov 2026, Frode).
         let onPanels = frames.panelMembers.union(frames.panelLoose)
+        // The media panels' papers (4 Dec 2026): those standing in the room,
+        // then the open readings.
+        var papers: [String] = []
+        var seenPapers = Set<String>()
+        for item in items where item.kind == .article && !item.isGhost && seenPapers.insert(item.id).inserted {
+            papers.append(item.id)
+        }
+        for docID in model.openDocIDs.sorted() where seenPapers.insert(docID).inserted { papers.append(docID) }
+        if frames.mediaDocIDs != papers { frames.mediaDocIDs = papers }
         for frame in frames.shownHere {
             laidFrames.insert(frame.id)
+            // A media panel draws its own pieces; it gathers no concepts.
+            if frame.isMedia { continue }
             if frame.isPanel {
                 layPanel(frame, people: people, selected: selected)
                 continue
@@ -13086,7 +13172,8 @@ struct EPUBMapView: View {
                     setFree: { [spatialModels] free in spatialModels.setFreeTurn(id: id, free) },
                     scale: { [spatialModels] factor in spatialModels.scale(id: id, by: factor) },
                     onTable: { [spatialModels] in spatialModels.snapToTable(id: id) },
-                    onWall: { [spatialModels] in spatialModels.snapToWall(id: id) }))))
+                    onWall: { [spatialModels] in spatialModels.snapToWall(id: id) },
+                    hide: { [spatialModels] in spatialModels.hidePanel(id: id) }))))
 
         // The hand's travel in metres, by the page's own measure — and
         // every offset in the page's own space, so the pull is the same
@@ -16106,6 +16193,12 @@ final class SpatialModels {
 
     /// A double tap: the panel stands beside the model where it is now, on
     /// the reader's right of it and facing them — or, standing, goes.
+    /// The panel closed by its own ✕, as a second double tap would.
+    func hidePanel(id: String) {
+        guard panelShown.contains(id) else { return }
+        togglePanel(id: id)
+    }
+
     func togglePanel(id: String) {
         guard let panel = panels[id], let holder = holders[id] else { return }
         if panelShown.remove(id) != nil {
@@ -16309,6 +16402,8 @@ final class ReaderPanels {
     var padGrabRow: (_ docID: String, _ width: CGFloat, _ onClose: @escaping () -> Void,
                      _ onDrag: @escaping (SIMD3<Float>, SIMD3<Float>, Bool) -> Void) -> AnyView? = { _, _, _, _ in nil }
     var padTypeRow: () -> AnyView? = { nil }
+    /// Done between the page's two lower handles while Scale is on.
+    var scaleDone: (_ docID: String) -> AnyView? = { _ in nil }
     var isScaling: (_ docID: String) -> Bool = { _ in false }
 
     /// The table under a place, as the room's plane detection finds it:
@@ -16470,12 +16565,18 @@ final class ReaderPanels {
         }
         typeRow.isEnabled = false
         root.addChild(typeRow)
+        let scaleDoneEntity = Entity()
+        if let view = scaleDone(docID) {
+            scaleDoneEntity.components.set(ViewAttachmentComponent(rootView: view))
+        }
+        scaleDoneEntity.isEnabled = false
+        root.addChild(scaleDoneEntity)
         // One whole document wide (15 Nov 2026, Frode): the bar follows
         // the page's measured width and foot — which change with the view
         // (the Horizontal pages, the margin) — checked twice a second while
         // the reading stands.
         Task { @MainActor [weak self, weak bar, weak page, weak strip, weak stripHandle, weak shelf,
-                           weak padBarEntity, weak typeRow] in
+                           weak padBarEntity, weak typeRow, weak scaleDoneEntity] in
             var grabWidthNow = Self.grabWidth
             while let bar, let page, bar.parent != nil {
                 if let holder = bar.parent, let padBarEntity, let typeRow {
@@ -16514,6 +16615,11 @@ final class ReaderPanels {
                         }
                         typeRow.isEnabled = scaling
                         typeRow.position = [0, bounds.max.y + 0.012 + Self.typeRowHeight / 2, 0.004]
+                        // Done, midway between the two lower handles.
+                        if let scaleDoneEntity {
+                            scaleDoneEntity.isEnabled = scaling
+                            scaleDoneEntity.position = [(bounds.min.x + bounds.max.x) / 2, bounds.min.y, 0.012]
+                        }
                     }
                 }
                 if let strip, let holder = bar.parent {
@@ -17135,6 +17241,8 @@ final class ReaderPanels {
         let resize: (SIMD3<Float>, Bool) -> Void
         /// Its ✕: this card alone put away.
         let close: () -> Void
+        /// The frame handle dragged: every card of its set resized together.
+        var resizeFrame: (SIMD3<Float>, Bool) -> Void = { _, _ in }
     }
     private var resizeStart: [ObjectIdentifier: Float] = [:]
 
@@ -17287,6 +17395,10 @@ final class ReaderPanels {
                 guard let self, let entity else { return }
                 entity.removeFromParent()
                 self.expanded[key]?.removeAll { $0 === entity }
+            },
+            resizeFrame: { [weak self, weak entity] travel, ended in
+                guard let self, let entity else { return }
+                self.resizeFrame(of: key, holding: entity, travel: travel, ended: ended)
             })
         entity.components.set(ViewAttachmentComponent(rootView: card.view(actions)))
         return entity
@@ -17348,6 +17460,82 @@ final class ReaderPanels {
         let factor = max(0.2, 1 + (local.x - local.y) / 0.25)
         entity.scale = SIMD3<Float>(repeating: min(max(start * factor, 0.3), 5))
         if ended { resizeStart[key] = nil }
+    }
+
+    /// The frame of a set's cards as a resize began: its anchor (the foot's
+    /// middle, where the rows rise from) and each card's place and scale.
+    private var frameStart: [String: (anchor: SIMD3<Float>, cards: [(Entity, SIMD3<Float>, Float)])] = [:]
+    /// The frame drawn round the set while it is resized.
+    private var frameOutline: Entity?
+
+    /// The frame handle carried (4 Dec 2026, Frode: "a resize frame, which
+    /// lets the user easily resize the frame in which all the images are,
+    /// which they will also scale to fit"): every card of the set that
+    /// still stands on the reading grows or shrinks together about the
+    /// frame's foot, places and sizes alike, so they keep their rows; a
+    /// light outline shows the frame meanwhile. Right and down grows, as
+    /// the picture's own handle; 40 cm of travel doubles it.
+    private func resizeFrame(of key: String, holding entity: Entity, travel: SIMD3<Float>, ended: Bool) {
+        guard let reading = entity.parent else { return }
+        if frameStart[key] == nil {
+            let cards = (expanded[key] ?? []).filter { $0.parent === reading }
+            guard !cards.isEmpty else { return }
+            var low = SIMD3<Float>(repeating: .infinity), high = SIMD3<Float>(repeating: -.infinity)
+            for card in cards {
+                let box = card.visualBounds(relativeTo: reading)
+                guard box.min.x.isFinite else { continue }
+                low = simd_min(low, box.min)
+                high = simd_max(high, box.max)
+            }
+            guard low.x.isFinite else { return }
+            let anchor = SIMD3<Float>((low.x + high.x) / 2, low.y, 0)
+            frameStart[key] = (anchor, cards.map { ($0, $0.position, $0.scale.x) })
+        }
+        guard let start = frameStart[key] else { return }
+        let local = reading.convert(direction: travel, from: nil)
+        let factor = min(max(1 + (local.x - local.y) / 0.4, 0.25), 4)
+        for (card, place, scale) in start.cards where card.parent === reading {
+            let grown = min(max(scale * factor, 0.2), 6)
+            let ratio = grown / scale
+            var moved = start.anchor + (place - start.anchor) * ratio
+            moved.z = place.z
+            card.position = moved
+            card.scale = SIMD3<Float>(repeating: grown)
+        }
+        outlineFrame(start.cards.map(\.0), in: reading, show: !ended)
+        if ended { frameStart[key] = nil }
+    }
+
+    /// A thin light rectangle round the set's cards, while resizing.
+    private func outlineFrame(_ cards: [Entity], in reading: Entity, show: Bool) {
+        frameOutline?.removeFromParent()
+        frameOutline = nil
+        guard show else { return }
+        var low = SIMD3<Float>(repeating: .infinity), high = SIMD3<Float>(repeating: -.infinity)
+        for card in cards where card.parent === reading {
+            let box = card.visualBounds(relativeTo: reading)
+            guard box.min.x.isFinite else { continue }
+            low = simd_min(low, box.min)
+            high = simd_max(high, box.max)
+        }
+        guard low.x.isFinite else { return }
+        let pad: Float = 0.015, bar: Float = 0.002
+        let w = high.x - low.x + 2 * pad, h = high.y - low.y + 2 * pad
+        let middle = SIMD3<Float>((low.x + high.x) / 2, (low.y + high.y) / 2, 0.004)
+        var material = UnlitMaterial(color: .white)
+        material.blending = .transparent(opacity: .init(floatLiteral: 0.7))
+        let outline = Entity()
+        for (size, at) in [(SIMD3<Float>(w, bar, bar), SIMD3<Float>(0, h / 2, 0)),
+                           (SIMD3<Float>(w, bar, bar), SIMD3<Float>(0, -h / 2, 0)),
+                           (SIMD3<Float>(bar, h, bar), SIMD3<Float>(-w / 2, 0, 0)),
+                           (SIMD3<Float>(bar, h, bar), SIMD3<Float>(w / 2, 0, 0))] {
+            let edge = ModelEntity(mesh: .generateBox(size: size), materials: [material])
+            edge.position = at
+            outline.addChild(edge)
+        }
+        outline.position = middle
+        reading.addChild(outline)
+        frameOutline = outline
     }
 
     /// Snap to Wall (30 Nov 2026, Frode): the card flat on the nearest wall
@@ -21752,6 +21940,12 @@ final class SpaceJelly {
     /// critically damped, in about a tenth of a second, without overshoot.
     private var calm = false
 
+    /// Bounce's hop a body wears now (4 Dec 2026), so a carry's home is
+    /// its place without it.
+    var restingOffset: ((Entity) -> SIMD3<Float>)?
+    /// Whether any face hangs off its place now.
+    var isMoving: Bool { !springs.isEmpty }
+
     /// The fist has let go.
     func letGo() { calm = true }
     /// A fist has taken hold again.
@@ -21782,7 +21976,7 @@ final class SpaceJelly {
         if springs[key] == nil {
             let distance = grip.map { simd_distance($0, node.position(relativeTo: nil)) } ?? 1
             let t = min(1, distance / 2)
-            springs[key] = Spring(body: body, base: body.position,
+            springs[key] = Spring(body: body, base: body.position - (restingOffset?(body) ?? .zero),
                                   omega: Self.nearOmega + (Self.farOmega - Self.nearOmega) * t)
         }
         // In the card's own frame: a card turned to the reader trails along

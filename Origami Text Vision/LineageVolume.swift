@@ -24,9 +24,26 @@ struct LineageNodeComponent: Component {
     let index: Int
 }
 
+/// The room, faded away while the 3D Lineage stands (4 Dec 2026, Frode:
+/// "on showing lineage hide everything else") and back when it closes.
+struct RoomUnlessLineage<Room: View>: View {
+    @Environment(VisionModel.self) private var model
+    @ViewBuilder let room: () -> Room
+
+    var body: some View {
+        room()
+            .opacity(model.lineageShown ? 0 : 1)
+            .allowsHitTesting(!model.lineageShown)
+            .animation(.easeInOut(duration: 0.4), value: model.lineageShown)
+    }
+}
+
 struct VisionLineageVolume: View {
     @Environment(VisionModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    /// Points to metres, to fit the web inside the volume it was given.
+    @Environment(\.physicalMetrics) private var metrics
 
     @State private var graph: LineageGraph?
     /// Bumped each time the graph is rebuilt, so the scene knows to lay it
@@ -36,16 +53,47 @@ struct VisionLineageVolume: View {
     @State private var scene = LineageScene()
 
     var body: some View {
+        GeometryReader3D { proxy in
+            lineage(fitting: SIMD2<Float>(Float(metrics.convert(proxy.size.width, to: .meters)),
+                                          Float(metrics.convert(proxy.size.height, to: .meters))))
+        }
+    }
+
+    /// The web, scaled to the volume visionOS actually gave (4 Dec 2026,
+    /// Frode: "the lineage is now cropped, it only goes between 2004
+    /// roughly and 2023") — the 3.4 m asked for is not always granted.
+    @ViewBuilder private func lineage(fitting volume: SIMD2<Float>) -> some View {
         RealityView { content, attachments in
             content.add(scene.root)
             if let card = attachments.entity(for: "card") {
                 scene.attach(card: card)
             }
+            if let close = attachments.entity(for: "close") {
+                scene.attach(close: close)
+            }
         } update: { _, _ in
+            scene.fit(volume)
             if let graph { scene.show(graph, token: graphToken) }
             scene.select(selected)
         } attachments: {
             Attachment(id: "card") { card }
+            // Close, left of the years (4 Dec 2026, Frode): the room and the
+            // Library come back.
+            Attachment(id: "close") {
+                Button {
+                    model.lineageShown = false
+                    openWindow(id: "library")
+                    dismissWindow(id: "lineage3d")
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 28, weight: .semibold))
+                        .frame(width: 64, height: 64)
+                }
+                .buttonBorderShape(.circle)
+                .glassBackgroundEffect(in: Circle())
+                .accessibilityLabel("Close Lineage")
+                .help("Close the Lineage")
+            }
         }
         .gesture(
             SpatialTapGesture()
@@ -65,7 +113,10 @@ struct VisionLineageVolume: View {
                     .glassBackgroundEffect()
             }
         }
-        .ornament(attachmentAnchor: .scene(.bottomFront)) {
+        // Over the top (4 Dec 2026, Frode: "the grab bar doesn't seem to
+        // like being grabbed"): at the foot it lay over the window's own bar
+        // and took the pinches meant for it.
+        .ornament(attachmentAnchor: .scene(.topFront)) {
             HStack(spacing: 16) {
                 if let graph {
                     Text("\(graph.shelfCount) on the shelf \u{00B7} \(graph.nodes.count - graph.shelfCount) cited \u{00B7} \(graph.edges.count) citations")
@@ -79,6 +130,9 @@ struct VisionLineageVolume: View {
             .padding(14)
             .glassBackgroundEffect()
         }
+        // Everything else away while it stands, however it was opened.
+        .onAppear { model.lineageShown = true }
+        .onDisappear { model.lineageShown = false }
         .task(id: model.epubRecords.map(\.id)) {
             let papers = LineagePaper.fromShelf(records: model.epubRecords,
                                                 docs: model.index.byID.mapValues(\.doc))
@@ -114,7 +168,20 @@ struct VisionLineageVolume: View {
                 .font(.caption)
                 HStack {
                     if node.onShelf {
-                        Button("Open") { openWindow(id: "reader", value: node.id) }
+                        // The standard open document in the room (4 Dec
+                        // 2026, Frode: the reader window's toolbar was "a
+                        // strange mess"): the Lineage closes, the room
+                        // returns, and the paper opens there as the
+                        // Library opens it.
+                        Button("Open") {
+                            model.lineageShown = false
+                            if let record = model.epubRecords.first(where: { $0.id == node.id }) {
+                                model.openInRoom(record)
+                            } else {
+                                model.roomReadingRequest = node.id
+                            }
+                            dismissWindow(id: "lineage3d")
+                        }
                     } else {
                         Text("Known from the shelf\u{2019}s references")
                             .font(.caption).foregroundStyle(.tertiary)
@@ -157,6 +224,14 @@ final class LineageScene {
     /// the square root of the count, so the middle stays readable.
     private static let largestRadius: Float = 0.015
     private static let smallestRadius: Float = 0.003
+    /// The shelf's own books are never smaller than this (4 Dec 2026,
+    /// Frode: "show current documents as medium dots though they have of
+    /// course not been cited yet").
+    private static let shelfRadius: Float = 0.009
+    /// The citations' widths, thin (4 Dec 2026, Frode: "the connections
+    /// thinner").
+    private static let restingWidth: Float = 0.0012
+    private static let bloomWidth: Float = 0.0045
 
     private var shownToken = -1
     private var shownSelection: Int?? = .none
@@ -168,12 +243,30 @@ final class LineageScene {
     private let bloom = Entity()
     private let years = Entity()
     private var card: Entity?
-    private var restingWeb: ModelEntity?
+    /// The intro, as the flat view's: years pop in left to right, each
+    /// year's citations following. Played once per window.
+    private var introTask: Task<Void, Never>?
+    private var introPlayed = false
 
     init() {
         root.addChild(web)
         root.addChild(bloom)
         root.addChild(years)
+    }
+
+    /// The whole web scaled down to fit the volume's width and height, with
+    /// room for the close button, the years and the card.
+    func fit(_ volume: SIMD2<Float>) {
+        guard volume.x > 0.1, volume.y > 0.1 else { return }
+        let needed = SIMD2<Float>(Self.width + 0.34, Self.height + 0.3)
+        let scale = min(1, volume.x / needed.x, volume.y / needed.y)
+        if abs(root.scale.x - scale) > 0.001 { root.scale = SIMD3<Float>(repeating: scale) }
+    }
+
+    /// The close button, left of the years along the foot.
+    func attach(close: Entity) {
+        close.position = [-Self.width / 2 - 0.1, -Self.height / 2 - 0.005, Self.shelfZ]
+        root.addChild(close)
     }
 
     func attach(card: Entity) {
@@ -188,6 +281,7 @@ final class LineageScene {
         guard token != shownToken else { return }
         shownToken = token
         shownSelection = .none
+        introTask?.cancel()
         self.graph = graph
         dots.forEach { $0.removeFromParent() }
         dots = []
@@ -222,7 +316,8 @@ final class LineageScene {
         }
         radii = graph.nodes.map { node in
             let share = sqrt(min(Float(node.weight) / maxWeight, 1))
-            return Self.smallestRadius + (Self.largestRadius - Self.smallestRadius) * share
+            let radius = Self.smallestRadius + (Self.largestRadius - Self.smallestRadius) * share
+            return node.onShelf ? max(radius, Self.shelfRadius) : radius
         }
 
         // The dots, one mesh per size in millimetres.
@@ -242,14 +337,24 @@ final class LineageScene {
             dots.append(dot)
         }
 
-        // The resting web: every citation a faint curve.
-        let all = graph.edges.map { (source: $0.source, target: $0.target) }
-        if let mesh = ribbons(all, width: 0.0024) {
+        // The resting web: every citation a faint curve, one mesh per year
+        // of the citing work, so the intro can bring each year's in turn.
+        let rank = Dictionary(uniqueKeysWithValues: graph.years.enumerated().map { ($1, $0) })
+        let byYear = Dictionary(grouping: graph.edges) { rank[graph.nodes[$0.source].year] ?? 0 }
+        var edgeGroups: [(rank: Int, entity: Entity)] = []
+        for (yearRank, edges) in byYear {
+            guard let mesh = ribbons(edges.map { (source: $0.source, target: $0.target) },
+                                     width: Self.restingWidth) else { continue }
             var material = UnlitMaterial(color: Self.color(LineageStyle.graphiteDark))
-            material.blending = .transparent(opacity: .init(floatLiteral: 0.22))
+            material.blending = .transparent(opacity: .init(floatLiteral: 0.3))
             let entity = ModelEntity(mesh: mesh, materials: [material])
             web.addChild(entity)
-            restingWeb = entity
+            edgeGroups.append((yearRank, entity))
+        }
+        if !introPlayed, !UIAccessibility.isReduceMotionEnabled {
+            introPlayed = true
+            playIntro(ranks: graph.nodes.map { rank[$0.year] ?? 0 },
+                      edgeGroups: edgeGroups, years: graph.years.count)
         }
 
         // The years along the foot, as many as can be read.
@@ -282,7 +387,7 @@ final class LineageScene {
             for node in graph.nodes {
                 dots[node.index].model?.materials = [Self.restingMaterial(onShelf: node.onShelf)]
             }
-            restingWeb?.isEnabled = true
+            web.isEnabled = true
             card?.isEnabled = false
             return
         }
@@ -290,22 +395,22 @@ final class LineageScene {
         for node in graph.nodes {
             let material: RealityKit.Material
             if let found = trace.nodes[node.index] {
-                material = Self.bloomMaterial(direction: found.direction, depth: found.depth)
+                material = Self.bloomMaterial(direction: found.direction, depth: found.depth, onShelf: node.onShelf)
             } else {
-                var dim = UnlitMaterial(color: Self.color(LineageStyle.graphiteDark))
-                dim.blending = .transparent(opacity: .init(floatLiteral: Float(LineageStyle.dimmedBaseAlpha)))
-                material = dim
+                material = node.onShelf
+                    ? Self.silver(UIColor(white: 0.6, alpha: 1), opacity: 0.25)
+                    : Self.glass(Self.color(LineageStyle.graphiteDark), opacity: 0.12)
             }
             dots[node.index].model?.materials = [material]
         }
         // The rest of the web steps back while a lineage is shown.
-        restingWeb?.isEnabled = false
+        web.isEnabled = false
         for direction in [-1, 1] {
             for depth in 1...LineageTrace.maxDepth {
                 let edges = trace.edges.filter { $0.direction == direction && $0.depth == depth }
                     .map { (source: $0.source, target: $0.target) }
                 guard !edges.isEmpty,
-                      let mesh = ribbons(edges, width: 0.007 * Float(LineageStyle.edgeWidth[depth]))
+                      let mesh = ribbons(edges, width: Self.bloomWidth * Float(LineageStyle.edgeWidth[depth]))
                 else { continue }
                 var material = UnlitMaterial(color: Self.color(direction < 0 ? LineageStyle.roots : LineageStyle.influence))
                 material.blending = .transparent(opacity: .init(floatLiteral: Float(LineageStyle.edgeAlpha[depth])))
@@ -316,6 +421,48 @@ final class LineageScene {
             card.position = places[index] + SIMD3<Float>(0, radii[index] + 0.09, 0.03)
             card.isEnabled = true
         }
+    }
+
+    // MARK: Intro
+
+    /// The flat view's intro in the room: years 230 ms apart (squeezed past
+    /// eight seconds), each year's dots popping with a little overshoot,
+    /// its citations fading in after.
+    private func playIntro(ranks: [Int], edgeGroups: [(rank: Int, entity: Entity)], years: Int) {
+        introTask?.cancel()
+        let stagger = min(0.23, 8.0 / Double(max(years, 1)))
+        let total = stagger * Double(max(years - 1, 0)) + 0.84
+        let dots = self.dots
+        func apply(_ elapsed: TimeInterval) {
+            for (index, dot) in dots.enumerated() where ranks.indices.contains(index) {
+                let scale = Self.pop((elapsed - stagger * Double(ranks[index])) / 0.38)
+                dot.scale = SIMD3<Float>(repeating: max(scale, 0.0001))
+            }
+            for group in edgeGroups {
+                let progress = (elapsed - stagger * Double(group.rank) - 0.12) / 0.72
+                group.entity.components.set(OpacityComponent(opacity: Float(min(max(progress, 0), 1))))
+            }
+        }
+        apply(0)
+        let start = Date()
+        introTask = Task { @MainActor in
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                apply(elapsed)
+                if elapsed > total + 0.1 { break }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            for dot in dots { dot.scale = .one }
+            for group in edgeGroups { group.entity.components.remove(OpacityComponent.self) }
+        }
+    }
+
+    /// 0 before its start, overshooting past 1 a moment, then 1.
+    private static func pop(_ progress: Double) -> Float {
+        if progress <= 0 { return 0 }
+        if progress >= 1 { return 1 }
+        let c1 = 1.70158, c3 = c1 + 1
+        return Float(1 + c3 * pow(progress - 1, 3) + c1 * pow(progress - 1, 2))
     }
 
     // MARK: Drawing
@@ -361,18 +508,47 @@ final class LineageScene {
         return try? MeshResource.generate(from: [descriptor])
     }
 
+    /// The dots are glass (4 Dec 2026, Frode: "make the spheres in the
+    /// Lineage glass"): clear, glossy, the room seen through them, tinted
+    /// by what they are.
+    /// A paper in the reader's collection is a silver sphere; a work known
+    /// only from the references is glass (4 Dec 2026, Frode).
     private static func restingMaterial(onShelf: Bool) -> RealityKit.Material {
-        SimpleMaterial(color: color(onShelf ? LineageStyle.inkDark : LineageStyle.graphiteDark),
-                       roughness: 0.6, isMetallic: false)
+        onShelf ? silver(UIColor(white: 0.85, alpha: 1))
+                : glass(color(LineageStyle.graphiteDark), opacity: 0.35)
     }
 
-    private static func bloomMaterial(direction: Int, depth: Int) -> RealityKit.Material {
+    private static func bloomMaterial(direction: Int, depth: Int, onShelf: Bool) -> RealityKit.Material {
         if direction == 0 {
-            return UnlitMaterial(color: .white)
+            return onShelf ? silver(.white) : glass(.white, opacity: 0.9)
         }
-        var material = UnlitMaterial(color: color(direction < 0 ? LineageStyle.roots : LineageStyle.influence))
         let alpha = Float(LineageStyle.nodeAlpha[min(depth, LineageStyle.nodeAlpha.count - 1)])
-        if alpha < 1 { material.blending = .transparent(opacity: .init(floatLiteral: alpha)) }
+        let tint = color(direction < 0 ? LineageStyle.roots : LineageStyle.influence)
+        // The collection's own stay silver, tinted by the lineage's colour.
+        return onShelf ? silver(tint, opacity: 0.4 + 0.6 * alpha)
+                       : glass(tint, opacity: 0.25 + 0.6 * alpha)
+    }
+
+    /// Polished metal, as the room's silver sphere.
+    private static func silver(_ tint: UIColor, opacity: Float = 1) -> RealityKit.Material {
+        var material = PhysicallyBasedMaterial()
+        material.baseColor = .init(tint: tint)
+        material.metallic = .init(floatLiteral: 1)
+        material.roughness = .init(floatLiteral: 0.12)
+        material.clearcoat = .init(floatLiteral: 0.6)
+        if opacity < 1 { material.blending = .transparent(opacity: .init(floatLiteral: opacity)) }
+        return material
+    }
+
+    private static func glass(_ tint: UIColor, opacity: Float) -> RealityKit.Material {
+        var material = PhysicallyBasedMaterial()
+        material.baseColor = .init(tint: tint)
+        material.metallic = .init(floatLiteral: 0)
+        material.roughness = .init(floatLiteral: 0.04)
+        material.specular = .init(floatLiteral: 1)
+        material.clearcoat = .init(floatLiteral: 1)
+        material.clearcoatRoughness = .init(floatLiteral: 0.02)
+        material.blending = .transparent(opacity: .init(floatLiteral: opacity))
         return material
     }
 

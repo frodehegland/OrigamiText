@@ -1373,6 +1373,88 @@ remains authoritative, because many HTML-to-text pipelines discard
 omit the block; §8.4's colophon, where present, already tells a human
 reader that the metadata exists.
 
+### 7.13 Datasets
+
+*(4 December 2026.)* A **dataset** is a large table of data published as
+a file — a spreadsheet too big to stand in the page as a §7.6 table. It
+is a `<figure>` whose **carrier** bears every fact about the data in
+`data-dataset-*` attributes; the data file is an ordinary publication
+resource under `datasets/`. The page shows what the data is — its title,
+its dimensions and a preview of its first rows — so any reading system
+shows something true; a conforming reader offers the whole of it (a
+large interactive table on a desktop, a data cube in a headset).
+
+```html
+<figure id="P-6A0E…" class="dataset">
+  <table class="dataset-preview"
+         data-dataset-id="D-6A0E…"
+         data-dataset-src="datasets/dataset1.csv"
+         data-dataset-media-type="text/csv"
+         data-dataset-filename="co2-by-country.csv"
+         data-dataset-bytes="4812331"
+         data-dataset-rows="48213"
+         data-dataset-columns="12"
+         data-dataset-fields='[{"name":"Year","kind":"date"},{"name":"Country","kind":"text"},{"name":"CO2 (Mt)","kind":"number"}]'>
+    <caption>CO₂ by country — 48,213 rows × 12 columns</caption>
+    <thead><tr><th>Year</th><th>Country</th><th>CO2 (Mt)</th>…</tr></thead>
+    <tbody><tr><td>1750</td><td>United Kingdom</td><td>9.35</td>…</tr> …</tbody>
+  </table>
+  <figcaption>CO₂ by country</figcaption>
+</figure>
+```
+
+**The carrier MUST NOT be a hyperlink to the data file**, for the reason
+§7.9 gives (EPUBCheck `RSC-010`). The single normative selector is
+**`[data-dataset-src]`**; a reader MUST NOT rely on the element being a
+`<table>` or on the file-name pattern.
+
+#### 7.13.1 Attributes
+
+| Attribute | Required | Value |
+|---|---|---|
+| `data-dataset-src` | **yes** | path to the data file, relative to the containing document |
+| `data-dataset-id` | **yes** | the dataset's handle, `D-<UUID>`; not an address |
+| `data-dataset-media-type` | **yes** | `text/csv` or `text/tab-separated-values` |
+| `data-dataset-filename` | **yes** | the writer's own file name, XML-escaped |
+| `data-dataset-bytes` | **yes** | decimal integer, the size as published |
+| `data-dataset-rows` | **yes** | data rows, not counting the header row |
+| `data-dataset-columns` | **yes** | the number of columns |
+| `data-dataset-fields` | **yes** | a JSON array, one `{"name", "kind"}` per column, in order; `kind` is `number`, `date` or `text` |
+| `data-dataset-source` | no | DOI or URL where the data comes from |
+
+The `<figure>`'s `id` is its address, as for any block, and is what
+citations resolve to. `data-dataset-id` is `D-<UUID>`, the dataset's own
+handle, kept from the writer's document so it stays the same from one
+export to the next; the two UUIDs need not match.
+
+#### 7.13.2 The data file
+
+UTF-8, RFC 4180: the **first row is the header**, naming each column;
+fields containing the separator, a quote or a line break are quoted,
+quotes doubled. `text/csv` separates with commas,
+`text/tab-separated-values` with tabs. The file travels as the writer
+gave it — a reader extracting it restores `data-dataset-filename`.
+
+A field's `kind` is the writer's reading of the column: `number` when
+every non-empty value is a number (a `.` decimal point; no thousands
+separators), `date` when every one is an ISO 8601 date or a year,
+`text` otherwise. A reader MAY read the column again and SHOULD prefer
+its own reading where the two disagree, saying so.
+
+#### 7.13.3 Read only
+
+A dataset is **published data and is read only**. A reader MUST NOT
+write a changed value back into the package. A reader MAY let the reader
+try values out (*what if*), shown as such and never saved.
+
+#### 7.13.4 The preview
+
+The carrier's table shows the header and **at most ten** data rows, and
+its `<caption>` gives the title and the dimensions, so a reading system
+that knows nothing of datasets still shows what the data is. The preview
+is not the data: a reader MUST read the values from the file.
+
+
 ---
 
 ## 8. Backmatter
@@ -2043,6 +2125,22 @@ carrier governs (§12.4). `units` and `extent` MUST appear together or
 not at all. A `poster` naming no resource in the package is a
 disagreement with the carrier, whose own `src` is what renders: a
 validator reports a warning, and a reader uses the carrier.
+
+### 10.6 Datasets
+
+```json
+"datasets": [
+  { "id": "D-6A0E…", "href": "content/datasets/dataset1.csv",
+    "media-type": "text/csv", "filename": "co2-by-country.csv",
+    "bytes": 4812331, "rows": 48213, "columns": 12,
+    "title": "CO₂ by country",
+    "fields": [ { "name": "Year", "kind": "date" }, … ],
+    "source": "https://ourworldindata.org/co2-emissions" }
+]
+```
+
+A **convenience copy** of §7.13's carrier attributes, joined by
+`id` ↔ `data-dataset-id`; the carrier governs (§12.4).
 
 ---
 

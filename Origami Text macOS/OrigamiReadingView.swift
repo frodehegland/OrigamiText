@@ -3602,7 +3602,11 @@ Button { model.toggleTopOfPile(record) } label: {
             openStretch.contains($0.id) && stretchDisplay == .inline
         } ?? false
         let dim = stretchFocus && closeStretch == nil && !inlineOpenHost
-        if let modelRef = LiquidDoc.modelReference(in: paragraph.text) {
+        if let dataset = LiquidDoc.datasetReference(in: paragraph.text) {
+            // A dataset (4 Dec 2026): its card, opening every row.
+            MacDatasetCard(figure: dataset, doc: doc)
+                .dimmedForStretch(dim)
+        } else if let modelRef = LiquidDoc.modelReference(in: paragraph.text) {
             // A 3D figure: the poster the writer framed, and — on a
             // double-click, as an image opens in its own window — the
             // model itself with what the document states about it.

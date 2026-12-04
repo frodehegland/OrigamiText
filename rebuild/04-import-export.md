@@ -1326,3 +1326,42 @@ These are differences between documents and code, or within the code. The rebuil
 12. **TeX runs have no timeout and ignore exit codes.** A hung `pdflatex` would block the Format run indefinitely.
 13. **Hard-coded contact email** in the User-Agent of CTAN and Crossref requests (`ACMartVersion.swift`, `BibTeX.swift`).
 14. **`stableUUID` emits uppercase hex,** while the profile's examples are lowercase. Both are valid UUID text, but a byte-compatible rebuild must match the uppercase form.
+
+## Datasets (4 Dec 2026)
+
+Frode: "large datasets stored in spreadsheets", carried in the EPUB, shown as a large interactive table on the Mac and as a data cube on visionOS. They are read only; a not-saved what-if override is wanted later.
+
+**The format** (profile §7.13, §10.6). A dataset is a CSV or TSV file under `content/datasets/`, manifested as `text/csv` or `text/tab-separated-values`. On the page it is a `<figure class="dataset">` whose carrier is a preview `<table class="dataset-preview">`: the header, at most 10 rows, and a `<caption>` of the form "title — n rows × m columns". The carrier holds every fact as attributes:
+- `data-dataset-src`, `-id` (`D-<UUID>`), `-media-type`, `-filename`, `-bytes`;
+- `-rows` (data rows, not counting the header) and `-columns`;
+- `-fields` (a JSON array of `{name, kind}`, where kind is number, date or text) and `-source`.
+
+The one selector is `[data-dataset-src]`, and the carrier is never a link to the file. The `origami.json` file repeats the facts under `"datasets"`. The figure's `id` is its address, as for any block.
+
+**Writing it.** AuthorKit (9e70acc) has `OrigamiDocument.Dataset`, `Element.Kind.dataset` and `datasetFiles`. In Author:
+- `LADatasetAttachment` is a folder holding the file as it arrived plus `dataset.json` (`LADatasetSummary`).
+- `LADataset.summarize` is the RFC 4180 reader. A column is a date when every value is an ISO date, or a 4-digit year in a column named year or date.
+- Datasets come in through Insert ▸ Dataset…, a dropped .csv or .tsv, or a paste of more than 200 rows or 20 columns (Insert as Dataset, Insert as Table or Cancel).
+- `OrigamiDocumentAdapter.makeDataset` exports them.
+- `LASafeUnarchiver` must allow `LADatasetAttachment` and its cell. `processAttachments` and `normalizeImageAttachment` must skip folder wrappers, because `regularFileContents` raises on a folder.
+
+**Reading it.**
+- `OrigamiEPUBImporter` turns a figure (or a bare table) carrying `data-dataset-src` into a lone `![title](dataset:path?id=&type=&file=&bytes=&rows=&fields=&source=)` paragraph. The path is joined to the content folder, so `doc.fileURL.appendingPathComponent(path)` finds the file, as for models. The preview rows are not read as a table.
+- `LiquidDoc.DatasetFigure`, `datasetMarker` and `datasetReference(in:)` carry the marker.
+- `DatasetTable.load` reads the file off the main actor: header and rows, plus per-column numbers (dates as decimal years), `range(of:)` and `isNumeric`. It takes 0.18 s for 28,098 × 10 rows and 2 s for 56,269 × 79 on the Mac.
+- `VisionModel.ReadingMedia.dataset` adds datasets to the reading's media row and to the room's media panels (`RoomFrame.datasetsKind`, "Datasets").
+
+**On the Mac** (`DatasetWindow.swift`):
+- The native reading draws `MacDatasetCard` with **Open Dataset**.
+- The EPUB reader's `DatasetWindows.readerScript` adds an **Open Dataset** link under each preview (`origami-dataset://open?file=…&title=…&fields=…`), intercepted in `decidePolicyFor`.
+- The window, one per file, is an `NSTableView` that only builds the cells it shows. A column header sorts (numbers as numbers, blanks last), a field filters rows by words, the foot sums up the clicked or sorted column (count, least, greatest and mean, or distinct values for text), and Copy writes the chosen rows as TSV with the header.
+
+**On visionOS** (`Origami Text Vision/DataCube.swift`):
+- `VisionDatasetCard` has **Open as Data Cube**, which sets `VisionModel.datasetRequest`. `EPUBMapView.openDataCube` answers it, standing the cube 1.1 m before the head and 20 cm lower, facing the reader.
+- `DataCubes.shared.root` is added to the room's content. A cube is a holder with `ManipulationComponent` (stays where it is released, no inertia), a box collision of its side, a frame of 12 edges (1.5 mm, white at 0.45), and one unlit mesh of octahedra (radius side × 0.004, at least 1.8 mm), one per row.
+- Rows are evenly sampled to at most 20,000 (stride rounded up). A row lacking any axis value is skipped.
+- Default axes: a date column across where there is one, then the most complete numeric columns.
+- Attachments:
+  - Edit / Done at the bottom-left front corner, with − / + (×1.25, side 0.2–3 m), ✕, and "n of N rows".
+  - The axis names and ranges along the front foot (X), the front left edge (Y) and the floor's left edge (Z).
+  - While editing, a chooser on each of three sides: the right side for X, the top for Y, the front for Z. Each lists the numeric columns, and choosing one re-plots.

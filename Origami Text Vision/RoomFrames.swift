@@ -107,10 +107,25 @@ struct RoomFrame: Codable, Identifiable, Equatable {
     /// What an unnamed panel is called.
     static let unnamedPanel = "Untitled Panel"
     static let kinds: [String] = [authorsKind] + ConceptKind.allCases.map(\.rawValue)
+    /// Panels of the papers' media (4 Dec 2026, Frode: "a panel for images,
+    /// one for 3D and so on"): each gathers that kind of media from every
+    /// paper standing in the room, and from the open readings.
+    static let imagesKind = "media:images"
+    static let objectsKind = "media:objects"
+    static let videosKind = "media:videos"
+    static let soundsKind = "media:sounds"
+    /// Datasets (4 Dec 2026): each a tile opening its data cube.
+    static let datasetsKind = "media:datasets"
+    static let mediaKinds = [imagesKind, objectsKind, videosKind, soundsKind, datasetsKind]
 
     static func title(of kind: String) -> String {
         switch kind {
         case authorsKind: "Authors"
+        case imagesKind: "Images"
+        case objectsKind: "3D Objects"
+        case videosKind: "Videos"
+        case soundsKind: "Sounds"
+        case datasetsKind: "Datasets"
         case ConceptKind.concept.rawValue: "Concepts"
         case ConceptKind.person.rawValue: "People"
         case ConceptKind.artifact.rawValue: "Artifacts"
@@ -122,6 +137,7 @@ struct RoomFrame: Codable, Identifiable, Equatable {
     }
 
     var isPanel: Bool { kind == Self.panelKind }
+    var isMedia: Bool { Self.mediaKinds.contains(kind) }
 
     var title: String {
         // A panel made a category frame keeps the name it was given.
@@ -190,6 +206,49 @@ final class RoomFrames {
 
         var isWood: Bool { self == .darkWood || self == .midWood || self == .lightWood }
     }
+
+    /// Panels look plainer for now (4 Dec 2026, Frode: "removing options for
+    /// frames and images, only letting users choose background colors"):
+    /// no picture and no border is drawn or offered — a panel's stored
+    /// picture, frame and thickness are kept, ready for the day they return.
+    static let picturesAndFramesOffered = false
+
+    /// A panel's ground: one plain colour, kept in its `picture` as
+    /// "colour:<name>". Anything else — a picture chosen before — stands as
+    /// Dark Grey while pictures are not offered.
+    enum Background: String, CaseIterable, Identifiable {
+        case darkGrey = "Dark Grey"
+        case black = "Black"
+        case darkBrown = "Dark Brown"
+        case midBrown = "Mid-Brown"
+        case lightBrown = "Light Brown"
+        case midGrey = "Mid Grey"
+        case lightGrey = "Light Grey"
+        var id: String { rawValue }
+        var key: String { "colour:" + rawValue }
+
+        var colour: UIColor {
+            switch self {
+            case .darkGrey: UIColor(white: 0.16, alpha: 1)
+            case .black: Style.blackMatte.colour
+            case .darkBrown: Style.darkWood.colour
+            case .midBrown: Style.midWood.colour
+            case .lightBrown: Style.lightWood.colour
+            case .midGrey: Style.midGrey.colour
+            case .lightGrey: Style.lightGrey.colour
+            }
+        }
+
+        static func of(_ frame: RoomFrame) -> Background {
+            guard frame.picture.hasPrefix("colour:") else { return .darkGrey }
+            return Background(rawValue: String(frame.picture.dropFirst("colour:".count))) ?? .darkGrey
+        }
+    }
+
+    /// Concepts stand this much larger in every frame than they once fitted
+    /// (4 Dec 2026, Frode: "show the concepts within them a bit larger"),
+    /// whatever Size of Elements says.
+    static let memberGrowth: Float = 1.3
 
     /// Size of Elements: how large a frame's concepts stand in it, against
     /// how they would fit (30 Nov 2026, Frode).
@@ -628,8 +687,10 @@ final class RoomFrames {
                               SIMD4<Float>(middle, 1))
         let frame = RoomFrame(id: UUID().uuidString, venue: venue, kind: kind,
                               width: Self.newSize.x, height: Self.newSize.y, transform: Self.columns(m),
-                              picture: Self.defaultPicture, frame: Self.defaultStyle.rawValue,
-                              frameThickness: Self.defaultThickness.rawValue, modified: Date())
+                              picture: Self.picturesAndFramesOffered ? Self.defaultPicture : Background.darkGrey.key,
+                              frame: Self.picturesAndFramesOffered ? Self.defaultStyle.rawValue : nil,
+                              frameThickness: Self.picturesAndFramesOffered ? Self.defaultThickness.rawValue : nil,
+                              modified: Date())
         frames.append(frame)
         PhysicalRooms.shared.madeNow(frame.id)
         PhysicalRooms.shared.record(frame)
@@ -1076,7 +1137,7 @@ final class RoomFrames {
     /// The frame (of a kind, in sight, open) a place is over, within
     /// `stickDistance` of its face, whatever its kind.
     func kindFrameID(near position: SIMD3<Float>) -> String? {
-        shownHere.first { !$0.isPanel && frameID(near: position, kind: $0.kind) == $0.id }?.id
+        shownHere.first { !$0.isPanel && !$0.isMedia && frameID(near: position, kind: $0.kind) == $0.id }?.id
     }
 
     /// The frame a concept was filed into by hand, and its kind.
@@ -1689,7 +1750,7 @@ final class RoomFrames {
         // Size of Elements: laid as if the frame were the factor smaller,
         // then all grown by it — larger concepts, fewer to a column, the
         // frame still filled (30 Nov 2026, Frode).
-        let factor = frame.elementSize.flatMap(ElementSize.init(rawValue:))?.factor ?? 1
+        let factor = (frame.elementSize.flatMap(ElementSize.init(rawValue:))?.factor ?? 1) * Self.memberGrowth
         let fitted = Self.columns(widths: widths, height: height,
                                   frameWidth: frame.width / factor, frameHeight: frame.height / factor)
         let placed = (places: fitted.places.map { $0 * factor }, scale: fitted.scale * factor)
@@ -1780,6 +1841,7 @@ final class RoomFrames {
         border(entity, for: frame)
         placeTitle(on: entity, for: frame)
         placeCornerEdit(on: entity, for: frame)
+        placeMedia(on: entity, for: frame)
         let level = frame.transparency.flatMap(Transparency.init(rawValue:)) ?? .opaque
         if level == .opaque {
             entity.components.remove(OpacityComponent.self)
@@ -1790,6 +1852,11 @@ final class RoomFrames {
     }
 
     private func showPicture(_ frame: RoomFrame, on entity: ModelEntity, shown: Bool) {
+        guard Self.picturesAndFramesOffered else {
+            entity.model?.materials = [UnlitMaterial(color: Background.of(frame).colour)]
+            textures[frame.id] = nil
+            return
+        }
         if frame.picture == "grey" {
             entity.model?.materials = [Self.greyMaterial]
             textures[frame.id] = nil
@@ -1851,14 +1918,14 @@ final class RoomFrames {
 
     /// How far a frame's border stands past its edge; nothing, unframed.
     func borderWidth(of frame: RoomFrame) -> Float {
-        guard frame.frame != nil else { return 0 }
+        guard Self.picturesAndFramesOffered, frame.frame != nil else { return 0 }
         return (frame.frameThickness.flatMap(Thickness.init(rawValue:)) ?? Self.defaultThickness).width
     }
 
     /// The border: four bars round the edge, remade only when its style,
     /// thickness, offset or the frame's size change. Wood wears its grain.
     private func border(_ entity: ModelEntity, for frame: RoomFrame) {
-        let style = frame.frame.flatMap(Style.init(rawValue:))
+        let style = Self.picturesAndFramesOffered ? frame.frame.flatMap(Style.init(rawValue:)) : nil
         let thickness = frame.frameThickness.flatMap(Thickness.init(rawValue:)) ?? .medium
         let offset = frame.offsetFrame ?? true
         let key = style.map { "\($0.rawValue)|\(thickness.rawValue)|\(frame.width)|\(frame.height)|\(offset)" } ?? "none"
@@ -2048,6 +2115,73 @@ final class RoomFrames {
     }
 
     /// The title over the frame — or, folded, in its middle — and its menu.
+    /// A media panel's pieces, one attachment over its face — away while it
+    /// is folded or being arranged, so its handles take the pinch.
+    private func placeMedia(on entity: ModelEntity, for frame: RoomFrame) {
+        let existing = entity.findEntity(named: "media")
+        guard frame.isMedia, !frame.isFolded, !arrangingIDs.contains(frame.id) else {
+            existing?.removeFromParent()
+            return
+        }
+        let media = existing ?? {
+            let made = Entity()
+            made.name = "media"
+            made.components.set(ViewAttachmentComponent(rootView: RoomMediaPanel(frameID: frame.id)))
+            entity.addChild(made)
+            return made
+        }()
+        media.position = [0, 0, Self.frontOffset]
+    }
+
+    // MARK: Media panels (4 Dec 2026)
+
+    /// The papers standing in the room and the open readings, set by the
+    /// room on each rebuild: where the media panels find their pieces.
+    var mediaDocIDs: [String] = []
+    /// The app's model, for the papers' media.
+    @ObservationIgnored weak var model: VisionModel?
+    /// Each paper's media, read once per paper.
+    @ObservationIgnored private var mediaCache: [String: [VisionModel.ReadingMedia]] = [:]
+
+    /// One piece of a media panel, with the paper it came from.
+    struct MediaPiece: Identifiable {
+        let docID: String
+        let media: VisionModel.ReadingMedia
+        var id: String { docID + "|" + media.id }
+    }
+
+    /// Every piece of one media kind among the room's papers, in the
+    /// papers' order and each paper's own.
+    func media(kind: String) -> [MediaPiece] {
+        guard let model else { return [] }
+        var pieces: [MediaPiece] = []
+        for docID in mediaDocIDs {
+            let found = mediaCache[docID] ?? model.media(of: docID)
+            // A paper not read in yet has nothing to say: asked again.
+            if !found.isEmpty { mediaCache[docID] = found }
+            for piece in found where Self.mediaKind(of: piece) == kind {
+                pieces.append(MediaPiece(docID: docID, media: piece))
+            }
+        }
+        return pieces
+    }
+
+    /// Which media panel a piece belongs on: a picture that is a video's
+    /// (an online video, or a video file at a web address) is a Video.
+    static func mediaKind(of piece: VisionModel.ReadingMedia) -> String {
+        switch piece {
+        case .picture(let asset):
+            if let url = asset.linkURL, YouTubeVideo(url: url) != nil || DirectVideo.url(from: url) != nil {
+                return RoomFrame.videosKind
+            }
+            return RoomFrame.imagesKind
+        case .object: return RoomFrame.objectsKind
+        case .film: return RoomFrame.videosKind
+        case .sound: return RoomFrame.soundsKind
+        case .dataset: return RoomFrame.datasetsKind
+        }
+    }
+
     private func placeTitle(on entity: ModelEntity, for frame: RoomFrame) {
         let title = entity.findEntity(named: "title") ?? {
             let made = Entity()
@@ -2449,13 +2583,22 @@ struct RoomFrameTitle: View {
         }
     }
 
-    /// The title's ground: the border's colour, dark grey unframed.
+    /// The title's ground: the border's colour, dark grey unframed — or,
+    /// while frames are not offered, the panel's own background.
     private func titleGround(_ frame: RoomFrame?) -> Color {
+        if !RoomFrames.picturesAndFramesOffered {
+            return Color(uiColor: frame.map(RoomFrames.Background.of)?.colour ?? UIColor(white: 0.16, alpha: 1))
+        }
         guard let style = frame?.frame.flatMap(RoomFrames.Style.init(rawValue:)) else { return Color(white: 0.16) }
         return Color(uiColor: style.colour)
     }
 
     private func titleInk(_ frame: RoomFrame?) -> Color {
+        if !RoomFrames.picturesAndFramesOffered {
+            var white: CGFloat = 0
+            (frame.map(RoomFrames.Background.of)?.colour ?? .black).getWhite(&white, alpha: nil)
+            return white > 0.6 ? .black : .white
+        }
         guard let style = frame?.frame.flatMap(RoomFrames.Style.init(rawValue:)) else { return .white }
         var white: CGFloat = 0
         style.colour.getWhite(&white, alpha: nil)
@@ -2780,7 +2923,7 @@ struct RoomFrameCornerMenu: View {
 struct RoomFrameMenu: View {
     let frameID: String
 
-    private enum Page { case main, picture, style, thickness, transparency, size, rename }
+    private enum Page { case main, picture, style, thickness, transparency, size, rename, background }
     @State private var page = Page.main
     @State private var confirmingDelete = false
     @State private var nameDraft = ""
@@ -2814,9 +2957,14 @@ struct RoomFrameMenu: View {
                     }
                     Divider().padding(.vertical, 6)
                 }
-                row("Picture", systemImage: "photo", more: true) { page = .picture }
-                row("Frame Color", systemImage: "square.dashed", more: true) { page = .style }
-                row("Frame Thickness", systemImage: "line.3.horizontal", more: true) { page = .thickness }
+                if RoomFrames.picturesAndFramesOffered {
+                    row("Picture", systemImage: "photo", more: true) { page = .picture }
+                    row("Frame Color", systemImage: "square.dashed", more: true) { page = .style }
+                    row("Frame Thickness", systemImage: "line.3.horizontal", more: true) { page = .thickness }
+                } else {
+                    // Only a colour behind it for now (4 Dec 2026, Frode).
+                    row("Background Color", systemImage: "paintpalette", more: true) { page = .background }
+                }
                 row("Transparency", systemImage: "square.dashed.inset.filled", more: true) { page = .transparency }
                 // Size of Elements (30 Nov 2026, Frode): its concepts larger
                 // or smaller.
@@ -2868,6 +3016,14 @@ struct RoomFrameMenu: View {
                 Divider().padding(.vertical, 6)
                 pick("Offset Frame", on: frame.offsetFrame ?? true) {
                     frames.setOffsetFrame(!(frame.offsetFrame ?? true), for: frameID)
+                }
+            case .background:
+                back
+                let current = RoomFrames.Background.of(frame)
+                ForEach(RoomFrames.Background.allCases) { colour in
+                    pick(colour.rawValue, swatch: Color(uiColor: colour.colour), on: current == colour) {
+                        frames.choose(picture: colour.key, for: frameID)
+                    }
                 }
             case .size:
                 back
@@ -2954,10 +3110,17 @@ struct RoomFrameMenu: View {
         .buttonStyle(.plain)
     }
 
-    private func pick(_ title: String, thumbnail: UIImage? = nil, on: Bool, action: @escaping () -> Void) -> some View {
+    private func pick(_ title: String, thumbnail: UIImage? = nil, swatch: Color? = nil, on: Bool,
+                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: "checkmark").opacity(on ? 1 : 0).frame(width: 34)
+                if let swatch {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(swatch)
+                        .frame(width: 64, height: 40)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.35), lineWidth: 1))
+                }
                 if let thumbnail {
                     Image(uiImage: thumbnail)
                         .resizable()
@@ -3417,6 +3580,13 @@ final class PhysicalRooms {
         // can take them.
         for anchor in retiring { Task { @MainActor in await removeAnchor(anchor) } }
         retiring = []
+        // Open with No Room is the start for now (4 Dec 2026, Frode: "for
+        // some testing"): no room card, nothing looked for. The bar's Room
+        // menu still chooses a room. Set false to ask again.
+        if Self.startsWithNoRoom {
+            openWithNoRoom()
+            return
+        }
         if rooms.isEmpty {
             // No room known: nothing to find — the reader names this one.
             phase = .asking
@@ -3456,6 +3626,8 @@ final class PhysicalRooms {
     /// comes before the reader in Edit & Move, to be placed by hand, and
     /// lasts this opening. A room recognised later does not take over.
     private(set) var noRoom = false
+    /// Every opening starts with No Room, without the room card.
+    static let startsWithNoRoom = true
 
     func openWithNoRoom() {
         RoomLog.write("opened with no room")
@@ -4367,19 +4539,12 @@ struct RoomQuestionView: View {
     /// nothing to answer unless it is the wrong room.
     private func assumedCard(_ rooms: PhysicalRooms) -> some View {
         HStack(spacing: 16) {
+            // No words while looking, only the spinner; the room's own name
+            // is the button that opens it (4 Dec 2026, Frode: "change the
+            // name of the first button to 'Open Library' ... and leave only
+            // spinners when looking").
             ProgressView()
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Finding \(rooms.currentName ?? "the room")\u{2026}")
-                    .font(.system(size: 24, weight: .semibold))
-                Text(rooms.expectedHere == 0
-                     ? "Look around the room."
-                     : "\(rooms.foundHere) of \(rooms.expectedHere) panels in place")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 12)
-            // Right Room first, then Other… (4 Dec 2026, Frode).
-            Button("Right Room") { rooms.skipScan() }
+            Button("Open \(rooms.currentName ?? "Room")") { rooms.skipScan() }
                 .font(.system(size: 20, weight: .semibold))
                 .help("Stop scanning — panels not found yet appear in their places as they are found")
             Button("Other\u{2026}") { rooms.askAgain() }
@@ -4395,7 +4560,7 @@ struct RoomQuestionView: View {
                 .frame(maxWidth: .infinity)
         }
         .padding(22)
-        .frame(width: 640, alignment: .leading)
+        .frame(width: 640, alignment: .center)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28))
     }
 

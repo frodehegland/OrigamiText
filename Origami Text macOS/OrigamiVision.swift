@@ -17,7 +17,8 @@ import os
 /// pressure. (The Mac reading's figureImageCache, for this platform.)
 private let visionFigureCache = NSCache<NSString, UIImage>()
 
-private func visionFigureImage(for asset: LiquidDoc.Asset) -> UIImage? {
+/// Internal: the room's media panels draw from it too (4 Dec 2026).
+func visionFigureImage(for asset: LiquidDoc.Asset) -> UIImage? {
     if let hit = visionFigureCache.object(forKey: asset.id as NSString) { return hit }
     guard let data = asset.data, let image = UIImage(data: data) else { return nil }
     visionFigureCache.setObject(image, forKey: asset.id as NSString)
@@ -658,6 +659,8 @@ struct VisionModelFactsPanel: View {
         /// headset knows none.
         var onTable: () -> Bool = { false }
         var onWall: () -> Bool = { false }
+        /// Closes this panel, the model left where it stands.
+        var hide: (() -> Void)? = nil
     }
     /// Said when the headset knew no table or wall to rest it on.
     @State private var placeNote: String?
@@ -674,6 +677,15 @@ struct VisionModelFactsPanel: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help("Send the model back into the page")
+                // Close (4 Dec 2026, Frode: "needs a close button"): the
+                // panel away, the model left standing in the room.
+                if let hide = turning?.hide {
+                    Button { hide() } label: { Image(systemName: "xmark") }
+                        .buttonBorderShape(.circle)
+                        .controlSize(.small)
+                        .help("Close this panel — the model stays where it is")
+                        .accessibilityLabel("Close")
+                }
             }
             Text("Double-tap the model to hide this")
                 .font(.caption2)
@@ -1041,8 +1053,10 @@ struct OrigamiVisionApp: App {
         // OrigamiSpaceView remains below, one line to swap back if the
         // Map misbehaves on device.)
         ImmersiveSpace(id: "arms") {
-            EPUBMapView()
-                .environment(model)
+            RoomUnlessLineage {
+                EPUBMapView()
+            }
+            .environment(model)
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
 
@@ -1918,9 +1932,12 @@ final class VisionModel {
         case object(LiquidDoc.SpatialFigure, paragraphID: String, poster: LiquidDoc.Asset?)
         case sound(URL, label: String)
         case film(URL, label: String)
+        /// A dataset (4 Dec 2026, profile §7.13).
+        case dataset(LiquidDoc.DatasetFigure, paragraphID: String)
 
         var id: String {
             switch self {
+            case .dataset(_, let paragraphID): "dataset:" + paragraphID
             case .picture(let asset): "picture:" + asset.id
             case .object(_, let paragraphID, _): "object:" + paragraphID
             case .sound(let url, _): "sound:" + url.absoluteString
@@ -1938,7 +1955,9 @@ final class VisionModel {
             pattern: #"\[\x{25B6} Play (audio|video)(?:: ([^\]]*))?\]\(origami-media:([^)]+)\)"#)
         var found: [ReadingMedia] = []
         for paragraph in doc.body ?? [] {
-            if let figure = LiquidDoc.modelReference(in: paragraph.text) {
+            if let dataset = LiquidDoc.datasetReference(in: paragraph.text) {
+                found.append(.dataset(dataset, paragraphID: paragraph.id))
+            } else if let figure = LiquidDoc.modelReference(in: paragraph.text) {
                 let poster = figure.posterID.flatMap { id in doc.assets.first { $0.id == id } }
                 found.append(.object(figure, paragraphID: paragraph.id, poster: poster))
             } else if let image = LiquidDoc.imageReference(in: paragraph.text),
@@ -2690,6 +2709,12 @@ final class VisionModel {
     /// among its plane's papers. Kept across launches.
     /// The bar's Colours (2 Nov 2026): on, the colours unfold beneath the
     /// bar and every node in the room shows its own; off, none does.
+    /// Objects ▸ Bounce (4 Dec 2026, Frode): the papers hop to what the
+    /// room hears. For this session only — the microphone is never asked
+    /// for at launch.
+    var bounce = false
+    /// Bounce found the microphone refused: the bar offers Settings.
+    var bounceMicRefused = false
     var coloursShown = UserDefaults.standard.bool(forKey: "visionColoursShown") {
         didSet {
             UserDefaults.standard.set(coloursShown, forKey: "visionColoursShown")
@@ -2806,6 +2831,10 @@ final class VisionModel {
     /// 2026) — its window closed until Show Toolbar. Each session begins
     /// with the bar shown.
     var toolbarHidden = false
+    /// The 3D Lineage stands (4 Dec 2026, Frode: "on showing lineage hide
+    /// everything else"): the room, its readings and panels fade away and
+    /// the bar steps aside until it closes.
+    var lineageShown = false
     var sizeByLength = UserDefaults.standard.bool(forKey: "visionSizeByLength") {
         didSet {
             UserDefaults.standard.set(sizeByLength, forKey: "visionSizeByLength")
@@ -4180,6 +4209,14 @@ final class VisionModel {
     /// A picture touched to bring its object home again.
     var modelReturn: String?
 
+    /// A dataset asked for as a data cube in the room (4 Dec 2026): which
+    /// document, and which paragraph's dataset. Cleared by the room.
+    struct DatasetRequest: Equatable {
+        let docID: String
+        let paragraphID: String
+    }
+    var datasetRequest: DatasetRequest?
+
     @ObservationIgnored let figureGeometry = FigureGeometry()
 
     /// Imports every EPUB in the community folder — new arrivals unpack
@@ -5184,6 +5221,8 @@ struct VisionOpeningView: View {
                         .help("Open an EPUB from Files")
                         Button {
                             openWindow(id: "lineage3d")
+                            // Everything else away while it stands (4 Dec 2026).
+                            dismissWindow(id: "library")
                         } label: {
                             Image(systemName: "point.3.filled.connected.trianglepath.dotted")
                         }
@@ -5205,7 +5244,8 @@ struct VisionOpeningView: View {
                     if case .unreachable(let path) = model.folderStatus {
                         folderLostNote(path: path)
                     }
-                    justAddedSection
+                    // Under Articles only (4 Dec 2026, Frode).
+                    if shelf == .articles { justAddedSection }
                     switch shelf {
                     case .articles: articlesList
                     case .journals: journalsList
@@ -5388,7 +5428,8 @@ struct VisionOpeningView: View {
     /// Articles: every article on the shelf, alphabetically by title.
     /// Recently Added (16 Nov 2026, Frode, as Just Added; seven days since
     /// 4 Dec 2026): every document that arrived on this headset in the last
-    /// week, newest first, above both tabs — a new paper is otherwise hard
+    /// week, newest first, above the Articles tab only (4 Dec 2026, Frode:
+    /// not under Journals) — a new paper is otherwise hard
     /// to find among the shelf's hundreds. It looks again every half minute,
     /// so each leaves as it turns a week old; with none, it is not there.
     @ViewBuilder private var justAddedSection: some View {
@@ -5691,6 +5732,14 @@ struct VisionVolumeToolbar: View {
                         get: { RoomFrames.shared.isShown(kind: kind) },
                         set: { _ in RoomFrames.shared.toggle(kind: kind) }))
                 }
+                // The papers' media, a panel for each (4 Dec 2026, Frode).
+                Divider()
+                ForEach(RoomFrame.mediaKinds, id: \.self) { kind in
+                    Toggle(RoomFrame.title(of: kind), isOn: Binding(
+                        get: { RoomFrames.shared.isShown(kind: kind) },
+                        set: { _ in RoomFrames.shared.toggle(kind: kind) }))
+                }
+                Divider()
                 Button("New Panel") { RoomFrames.shared.putUpPanel() }
                 ForEach(RoomFrames.shared.panelsHere) { panel in
                     Toggle(panel.title, isOn: Binding(
@@ -5988,8 +6037,28 @@ struct VisionVolumeToolbar: View {
                     Label("Set Aside", systemImage: "tray")
                 }
                 .disabled(asideIDs.isEmpty)
+                // Bounce (4 Dec 2026, Frode): at the foot, a special effect —
+                // the papers hop up to 2 cm to the music the room hears.
+                Divider()
+                Toggle(isOn: Binding(get: { model.bounce }, set: { model.bounce = $0 })) {
+                    Label("Bounce", systemImage: "music.note")
+                }
             } label: {
                 Text("Objects")
+            }
+            // A refused microphone is often a slip (4 Dec 2026, Frode): the
+            // system asks only once, so the way to allow it is offered here.
+            .alert("Bounce Needs the Microphone",
+                   isPresented: Binding(get: { model.bounceMicRefused },
+                                        set: { model.bounceMicRefused = $0 })) {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("Not Now", role: .cancel) {}
+            } message: {
+                Text("The microphone was not allowed, and visionOS asks only once. Turn on Microphone in Origami Text's settings, then choose Bounce again. Only how loud the room is is measured — nothing is recorded or kept.")
             }
             .help("The papers' shape: cards, spheres, coloured titles, blobs, covers, Fast plates, or solid spheres that bounce off the room")
             // While on, each is ringed as well as filled (4 Nov 2026), so a
@@ -8188,6 +8257,8 @@ struct VisionReaderView: View {
     /// its pipe-text, a code block with its fences showing, and a rule
     /// as the three literal characters.
     private enum VisionBlock {
+        /// A dataset (4 Dec 2026): its card, opening the data cube.
+        case dataset(LiquidDoc.DatasetFigure)
         case model(LiquidDoc.SpatialFigure)
         case image(id: String, alt: String)
         case table(LiquidDoc.Table)
@@ -8201,6 +8272,9 @@ struct VisionReaderView: View {
 
     private func block(of paragraph: LiquidDoc.Paragraph,
                        doc: LiquidDoc) -> VisionBlock? {
+        if let dataset = LiquidDoc.datasetReference(in: paragraph.text) {
+            return .dataset(dataset)
+        }
         if let spatial = LiquidDoc.modelReference(in: paragraph.text) {
             return .model(spatial)
         }
@@ -8230,6 +8304,8 @@ struct VisionReaderView: View {
                            paragraph: LiquidDoc.Paragraph,
                            doc: LiquidDoc) -> some View {
         switch block {
+        case .dataset(let figure):
+            VisionDatasetCard(figure: figure, docID: docID, paragraphID: paragraph.id)
         case .model(let figure):
             // The poster as the writer framed it; the model itself is
             // pulled into the room by hand.
@@ -9374,12 +9450,12 @@ struct VisionReaderView: View {
 
     /// A high-contrast button face: white words in a white outline on a
     /// near-black pill, a little brighter under the eye.
-    static func contrastPill(_ title: String) -> some View {
+    static func contrastPill(_ title: String, small: Bool = false) -> some View {
         Text(title)
-            .font(.callout.weight(.semibold))
+            .font(small ? .caption.weight(.semibold) : .callout.weight(.semibold))
             .foregroundStyle(Color.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+            .padding(.horizontal, small ? 10 : 14)
+            .padding(.vertical, small ? 4 : 6)
             .background(Capsule().fill(Color.black))
             .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
             .contentShape(Capsule())
@@ -10398,6 +10474,11 @@ struct VisionEndnoteStrip: View {
                         tile(badge: nil, help: "Play this film") {
                             placeholder("play.rectangle", label.isEmpty ? "Film" : label)
                         } act: { openWindow(id: "media", value: url) }
+                    case .dataset(let figure, let paragraphID):
+                        // A dataset, its cube in the room (4 Dec 2026).
+                        tile(badge: figure.rows.map { "\($0.formatted()) rows" }, help: "Open as a data cube") {
+                            placeholder("cube.transparent", figure.title.isEmpty ? "Dataset" : figure.title)
+                        } act: { model.datasetRequest = .init(docID: docID, paragraphID: paragraphID) }
                     }
                 }
             }
@@ -10421,7 +10502,7 @@ struct VisionEndnoteStrip: View {
             case .object(_, _, let poster):
                 guard let poster, let image = visionFigureImage(for: poster), image.size.height > 0 else { return 200 }
                 return 180 * image.size.width / image.size.height
-            case .sound, .film:
+            case .sound, .film, .dataset:
                 return 200
             }
         }
@@ -11768,7 +11849,10 @@ struct ExpandPictureCard: View {
     var onResize: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void = { _, _ in }
     /// Its ✕, under the caption: this picture put away.
     var onClose: () -> Void = {}
-    /// Chosen by a pinch: its handle and Snap to Wall show.
+    /// The frame handle dragged (4 Dec 2026, Frode): the frame all the
+    /// reading's pictures stand in grows or shrinks, and they with it.
+    var onResizeFrame: (_ travel: SIMD3<Float>, _ ended: Bool) -> Void = { _, _ in }
+    /// Chosen by a pinch: its handle and Snap show.
     @State private var chosen = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.physicalMetrics) private var metrics
@@ -11823,9 +11907,12 @@ struct ExpandPictureCard: View {
             HStack(spacing: 8) {
                 closeButton
                 Spacer(minLength: 4)
-                Button { onSnap() } label: { VisionReaderView.contrastPill("Snap to Wall") }
+                // "Snap", smaller (4 Dec 2026, Frode).
+                Button { onSnap() } label: { VisionReaderView.contrastPill("Snap", small: true) }
                     .buttonStyle(.plain)
+                    .help("Snap it flat to the nearest wall")
                 Spacer(minLength: 4)
+                frameHandle
                 resizeHandle
             }
             .frame(width: max(width, 200))
@@ -11849,6 +11936,24 @@ struct ExpandPictureCard: View {
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityLabel("Close the picture")
+    }
+
+    /// The frame handle, left of the picture's own: every picture of the
+    /// reading in its frame, resized together, each scaled to fit.
+    private var frameHandle: some View {
+        Image(systemName: "square.arrowtriangle.4.outward")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(Color.black.opacity(0.85)))
+            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+            .contentShape(Circle())
+            .hoverEffect(.highlight)
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .immersiveSpace)
+                .onChanged { onResizeFrame(metres($0.translation3D), false) }
+                .onEnded { onResizeFrame(metres($0.translation3D), true) })
+            .accessibilityLabel("Resize the frame of all the pictures")
+            .help("Resize the frame all the pictures stand in")
     }
 
     /// The corner handle: the reading's Scale arrows on a dark disc.

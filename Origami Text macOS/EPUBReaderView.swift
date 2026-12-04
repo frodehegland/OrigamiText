@@ -2337,6 +2337,9 @@ struct EPUBReaderView: NSViewRepresentable {
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(source: glossaryScript,
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // Open Dataset under each dataset's preview (4 Dec 2026).
+        controller.addUserScript(WKUserScript(source: DatasetWindows.readerScript,
+                                              injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         // The endnote daggers' listener must register before the
         // stretchtext script's in-page-link handler, so a dagger click
         // unfolds its note instead of jumping (or navigating away to
@@ -3164,6 +3167,11 @@ struct EPUBReaderView: NSViewRepresentable {
             if scheme == "file" {
                 preferences.allowsContentJavaScript =
                     scriptedPaths.contains(url.standardizedFileURL.path)
+            }
+            // A dataset's Open Dataset (4 Dec 2026): its window of rows.
+            if scheme == "origami-dataset" {
+                DatasetWindows.open(link: url)
+                decisionHandler(.cancel, preferences); return
             }
             if scheme == "origamitext" {
                 let link = Self.parseOrigamiURL(url.absoluteString)

@@ -2719,6 +2719,21 @@ nonisolated enum OrigamiEPUBImporter {
                     id: stableID(), heading: nil,
                     text: LiquidDoc.modelMarker(for: legacy)), anchors: element)
             case "figure", "img":
+                // A dataset (profile §7.13, 4 Dec 2026): found by
+                // `data-dataset-src` alone; its preview rows are the page's,
+                // never the data — the file is.
+                if let carrier = element.firstDescendant(carrying: "data-dataset-src"),
+                   let src = carrier.attributes["data-dataset-src"], !src.isEmpty {
+                    let caption = element.firstDescendant(named: "figcaption")?.plainText
+                        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                        .trimmingCharacters(in: .whitespaces) ?? ""
+                    appendParagraph(LiquidDoc.Paragraph(
+                        id: stableID(), heading: nil,
+                        text: LiquidDoc.datasetMarker(for: datasetFigureFacts(
+                            from: carrier, path: joinedPath(contentDir, src), title: caption))),
+                        anchors: element)
+                    break
+                }
                 // A spatial figure first. A 3D model is carried by
                 // whichever element holds `data-model-src` — the <img>
                 // poster in the normal case, an <a> where the writer
@@ -2851,6 +2866,14 @@ nonisolated enum OrigamiEPUBImporter {
                         id: paragraphID, heading: nil, text: "![\(alt)](\(src))"),
                         anchors: element)
                 }
+            case "table" where element.attributes["data-dataset-src"] != nil:
+                // A dataset's preview standing alone, outside a figure.
+                let src = element.attributes["data-dataset-src"] ?? ""
+                appendParagraph(LiquidDoc.Paragraph(
+                    id: stableID(), heading: nil,
+                    text: LiquidDoc.datasetMarker(for: datasetFigureFacts(
+                        from: element, path: joinedPath(contentDir, src), title: ""))),
+                    anchors: element)
             case "table":
                 // The table stands in the flow as its own element: the
                 // paragraph keeps the position address (its `id`), points
@@ -3707,6 +3730,34 @@ private func spatialFigureFacts(from carrier: XMLTree.Element,
         reduced: attributes["data-model-reduced"],
         sourceBytes: attributes["data-model-source-bytes"].flatMap { Int($0) },
         source: attributes["data-model-source"])
+}
+
+// MARK: - Datasets (profile §7.13, 4 Dec 2026)
+
+/// The facts a `[data-dataset-src]` carrier states. The title is the
+/// figure's caption, else the preview's own caption before its " — "
+/// dimensions, else the file's name.
+private func datasetFigureFacts(from carrier: XMLTree.Element, path: String,
+                                title: String) -> LiquidDoc.DatasetFigure {
+    let attributes = carrier.attributes
+    var name = title
+    if name.isEmpty, let caption = carrier.firstDescendant(named: "caption")?.plainText {
+        name = caption.components(separatedBy: " — ").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+    let filename = attributes["data-dataset-filename"]
+    if name.isEmpty { name = ((filename ?? path) as NSString).deletingPathExtension }
+    let fields = attributes["data-dataset-fields"].flatMap { $0.data(using: .utf8) }
+        .flatMap { try? JSONDecoder().decode([LiquidDoc.DatasetFigure.Field].self, from: $0) } ?? []
+    return LiquidDoc.DatasetFigure(
+        path: path, title: name,
+        datasetID: attributes["data-dataset-id"],
+        mediaType: attributes["data-dataset-media-type"] ?? "text/csv",
+        filename: filename,
+        bytes: attributes["data-dataset-bytes"].flatMap { Int($0) },
+        rows: attributes["data-dataset-rows"].flatMap { Int($0) },
+        fields: fields,
+        source: attributes["data-dataset-source"])
 }
 
 // MARK: - A small XML tree

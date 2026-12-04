@@ -1035,6 +1035,83 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
     /// Whether the text, past any leading white space, opens "![" — the
     /// start every image and model reference shares, checked without
     /// trimming or a regex.
+    // MARK: Datasets (profile §7.13, 4 Dec 2026)
+
+    /// A dataset a body paragraph points at: a large table carried whole
+    /// as its own file in the package — its title, size and columns as the
+    /// writer stated them. Read only.
+    struct DatasetFigure: Hashable, Sendable {
+        struct Field: Hashable, Sendable, Codable {
+            var name: String
+            /// `number`, `date` or `text`.
+            var kind: String
+        }
+        /// Relative to the unpacked package, as a model's is.
+        var path: String
+        var title: String
+        /// `D-<UUID>`.
+        var datasetID: String?
+        var mediaType: String = "text/csv"
+        var filename: String?
+        var bytes: Int?
+        var rows: Int?
+        var fields: [Field] = []
+        var source: String?
+
+        var isTabSeparated: Bool { mediaType == "text/tab-separated-values" || path.lowercased().hasSuffix(".tsv") }
+    }
+
+    /// The paragraph that stands for a dataset: `![title](dataset:path?…)`.
+    static func datasetMarker(for figure: DatasetFigure) -> String {
+        var fields: [(String, String)] = []
+        if let id = figure.datasetID { fields.append(("id", id)) }
+        fields.append(("type", figure.mediaType))
+        if let filename = figure.filename { fields.append(("file", filename)) }
+        if let bytes = figure.bytes { fields.append(("bytes", String(bytes))) }
+        if let rows = figure.rows { fields.append(("rows", String(rows))) }
+        if let json = try? JSONEncoder().encode(figure.fields), let text = String(data: json, encoding: .utf8) {
+            fields.append(("fields", text))
+        }
+        if let source = figure.source { fields.append(("source", source)) }
+        let query = fields.map { "\($0.0)=\(markerEscaped($0.1))" }.joined(separator: "&")
+        let title = figure.title.replacingOccurrences(of: "]", with: ")")
+        return "![\(title)](dataset:\(markerEscaped(figure.path, keeping: "/"))?\(query))"
+    }
+
+    /// The dataset a paragraph is, when it is a lone dataset marker.
+    static func datasetReference(in text: String) -> DatasetFigure? {
+        guard opensAsFigure(text) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(
+            pattern: "^!\\[(.*)\\]\\(dataset:([^)?]+)(?:\\?([^)]*))?\\)$",
+            options: [.dotMatchesLineSeparators]),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let titleRange = Range(match.range(at: 1), in: trimmed),
+              let pathRange = Range(match.range(at: 2), in: trimmed) else { return nil }
+        var fields: [String: String] = [:]
+        if let queryRange = Range(match.range(at: 3), in: trimmed) {
+            for pair in trimmed[queryRange].split(separator: "&") {
+                let halves = pair.split(separator: "=", maxSplits: 1)
+                guard halves.count == 2 else { continue }
+                let value = String(halves[1])
+                fields[String(halves[0])] = value.removingPercentEncoding ?? value
+            }
+        }
+        let path = String(trimmed[pathRange])
+        let columns = fields["fields"].flatMap { $0.data(using: .utf8) }
+            .flatMap { try? JSONDecoder().decode([DatasetFigure.Field].self, from: $0) } ?? []
+        return DatasetFigure(
+            path: path.removingPercentEncoding ?? path,
+            title: String(trimmed[titleRange]),
+            datasetID: fields["id"],
+            mediaType: fields["type"] ?? "text/csv",
+            filename: fields["file"],
+            bytes: fields["bytes"].flatMap { Int($0) },
+            rows: fields["rows"].flatMap { Int($0) },
+            fields: columns,
+            source: fields["source"])
+    }
+
     static func opensAsFigure(_ text: String) -> Bool {
         var scalars = text.unicodeScalars.makeIterator()
         while let scalar = scalars.next() {
@@ -1572,5 +1649,125 @@ nonisolated enum FileHasher {
     static func sha256Hex(of url: URL) -> String? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - A dataset's data (4 Dec 2026)
+
+/// A dataset read from its file (profile §7.13): the header's names, the
+/// rows as strings, and each column read as numbers where it is numbers
+/// (a date column as decimal years), so a table can sort and a cube can
+/// place without reading the strings again. Read off the main actor; read
+/// only.
+nonisolated final class DatasetTable: @unchecked Sendable {
+    let fields: [LiquidDoc.DatasetFigure.Field]
+    /// Row-major, every row as long as the header.
+    let rows: [[String]]
+    /// Per column: each row's value as a number, nil where it is none.
+    let numbers: [[Double?]]
+
+    var columnCount: Int { fields.count }
+
+    init(fields: [LiquidDoc.DatasetFigure.Field], rows: [[String]]) {
+        self.fields = fields
+        self.rows = rows
+        self.numbers = fields.indices.map { column in
+            let isDate = fields[column].kind == "date"
+            return rows.map { row in
+                let value = row[column].trimmingCharacters(in: .whitespaces)
+                if let number = Double(value) { return number }
+                return isDate ? DatasetTable.decimalYear(value) : nil
+            }
+        }
+    }
+
+    /// The column's numbers' least and greatest, nil when it has none.
+    func range(of column: Int) -> ClosedRange<Double>? {
+        var low = Double.infinity, high = -Double.infinity
+        for case let value? in numbers[column] {
+            low = min(low, value)
+            high = max(high, value)
+        }
+        return low <= high ? low...high : nil
+    }
+
+    /// Whether a column can stand on an axis: numbers or dates.
+    func isNumeric(_ column: Int) -> Bool {
+        fields[column].kind == "number" || fields[column].kind == "date"
+            || (numbers[column].contains { $0 != nil } && numbers[column].filter { $0 == nil }.count < rows.count / 10)
+    }
+
+    /// An ISO date as a decimal year: "2020-07" is 2020.5.
+    static func decimalYear(_ text: String) -> Double? {
+        let parts = text.prefix(10).split(separator: "-").compactMap { Double($0) }
+        guard let year = parts.first, (1000...3000).contains(year) else { return nil }
+        let month = parts.count > 1 ? parts[1] : 1
+        let day = parts.count > 2 ? parts[2] : 1
+        return year + (month - 1) / 12 + (day - 1) / 365
+    }
+
+    /// Reads a dataset's file: the header names it, every row after is
+    /// data (RFC 4180 quoting; comma, or tab for a TSV). Columns the
+    /// writer named are kept with the writer's kinds; a file without them
+    /// is read for its own.
+    static func load(url: URL, figure: LiquidDoc.DatasetFigure) -> DatasetTable? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+        else { return nil }
+        var records = parse(text, separator: figure.isTabSeparated ? "\t" : ",")
+        guard !records.isEmpty else { return nil }
+        let header = records.removeFirst().map { $0.trimmingCharacters(in: .whitespaces) }
+        let width = header.count
+        let rows = records.map { row -> [String] in
+            row.count == width ? row : Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
+        }
+        let fields: [LiquidDoc.DatasetFigure.Field] = header.enumerated().map { column, name in
+            if column < figure.fields.count { return figure.fields[column] }
+            let values = rows.prefix(2000).map { $0[column].trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let kind = !values.isEmpty && values.allSatisfy({ Double($0) != nil }) ? "number" : "text"
+            return .init(name: name.isEmpty ? "Column \(column + 1)" : name, kind: kind)
+        }
+        return DatasetTable(fields: fields, rows: rows)
+    }
+
+    /// Records of fields, quote-aware; a blank line is no record.
+    static func parse(_ text: String, separator: Character) -> [[String]] {
+        var records: [[String]] = []
+        var record: [String] = []
+        var field = ""
+        var quoted = false
+        var iterator = (text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text).makeIterator()
+        var pending: Character?
+        func endRecord() {
+            record.append(field)
+            field = ""
+            if !(record.count == 1 && record[0].isEmpty) { records.append(record) }
+            record = []
+        }
+        while let c = pending ?? iterator.next() {
+            pending = nil
+            if quoted {
+                if c == "\"" {
+                    if let next = iterator.next() {
+                        if next == "\"" { field.append("\"") } else { quoted = false; pending = next }
+                    } else {
+                        quoted = false
+                    }
+                } else {
+                    field.append(c)
+                }
+            } else if c == "\"" && field.isEmpty {
+                quoted = true
+            } else if c == separator {
+                record.append(field)
+                field = ""
+            } else if c == "\n" || c == "\r\n" {
+                endRecord()
+            } else if c != "\r" {
+                field.append(c)
+            }
+        }
+        if !field.isEmpty || !record.isEmpty { endRecord() }
+        return records
     }
 }
