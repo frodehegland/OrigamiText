@@ -1,0 +1,1543 @@
+{
+"source": "Flags: flagcdn.com (public-domain flag images); Northern Cyprus, Abkhazia, South Ossetia, Transnistria, Somaliland, Artsakh: Wikimedia Commons. Codes: ISO 3166 via lukes/ISO-3166-Countries-with-Regional-Codes. Fetched 5 Dec 2026.",
+"flags": [
+{
+"code": "ad",
+"name": "Andorra",
+"alpha3": "AND"
+},
+{
+"code": "ae",
+"name": "United Arab Emirates",
+"alpha3": "ARE"
+},
+{
+"code": "af",
+"name": "Afghanistan",
+"alpha3": "AFG"
+},
+{
+"code": "ag",
+"name": "Antigua and Barbuda",
+"alpha3": "ATG"
+},
+{
+"code": "ai",
+"name": "Anguilla",
+"alpha3": "AIA"
+},
+{
+"code": "al",
+"name": "Albania",
+"alpha3": "ALB"
+},
+{
+"code": "am",
+"name": "Armenia",
+"alpha3": "ARM"
+},
+{
+"code": "ao",
+"name": "Angola",
+"alpha3": "AGO"
+},
+{
+"code": "aq",
+"name": "Antarctica",
+"alpha3": "ATA"
+},
+{
+"code": "ar",
+"name": "Argentina",
+"alpha3": "ARG"
+},
+{
+"code": "as",
+"name": "American Samoa",
+"alpha3": "ASM"
+},
+{
+"code": "at",
+"name": "Austria",
+"alpha3": "AUT"
+},
+{
+"code": "au",
+"name": "Australia",
+"alpha3": "AUS"
+},
+{
+"code": "aw",
+"name": "Aruba",
+"alpha3": "ABW"
+},
+{
+"code": "ax",
+"name": "Åland Islands",
+"alpha3": "ALA"
+},
+{
+"code": "az",
+"name": "Azerbaijan",
+"alpha3": "AZE"
+},
+{
+"code": "ba",
+"name": "Bosnia and Herzegovina",
+"alpha3": "BIH"
+},
+{
+"code": "bb",
+"name": "Barbados",
+"alpha3": "BRB"
+},
+{
+"code": "bd",
+"name": "Bangladesh",
+"alpha3": "BGD"
+},
+{
+"code": "be",
+"name": "Belgium",
+"alpha3": "BEL"
+},
+{
+"code": "bf",
+"name": "Burkina Faso",
+"alpha3": "BFA"
+},
+{
+"code": "bg",
+"name": "Bulgaria",
+"alpha3": "BGR"
+},
+{
+"code": "bh",
+"name": "Bahrain",
+"alpha3": "BHR"
+},
+{
+"code": "bi",
+"name": "Burundi",
+"alpha3": "BDI"
+},
+{
+"code": "bj",
+"name": "Benin",
+"alpha3": "BEN"
+},
+{
+"code": "bl",
+"name": "Saint Barthélemy",
+"alpha3": "BLM"
+},
+{
+"code": "bm",
+"name": "Bermuda",
+"alpha3": "BMU"
+},
+{
+"code": "bn",
+"name": "Brunei",
+"alpha3": "BRN",
+"aliases": [
+"Brunei Darussalam"
+]
+},
+{
+"code": "bo",
+"name": "Bolivia",
+"alpha3": "BOL",
+"aliases": [
+"Bolivia, Plurinational State of"
+]
+},
+{
+"code": "bq",
+"name": "Caribbean Netherlands",
+"alpha3": "BES",
+"aliases": [
+"Bonaire, Sint Eustatius and Saba"
+]
+},
+{
+"code": "br",
+"name": "Brazil",
+"alpha3": "BRA"
+},
+{
+"code": "bs",
+"name": "Bahamas",
+"alpha3": "BHS",
+"aliases": [
+"Bahamas, The",
+"The Bahamas"
+]
+},
+{
+"code": "bt",
+"name": "Bhutan",
+"alpha3": "BTN"
+},
+{
+"code": "bv",
+"name": "Bouvet Island",
+"alpha3": "BVT"
+},
+{
+"code": "bw",
+"name": "Botswana",
+"alpha3": "BWA"
+},
+{
+"code": "by",
+"name": "Belarus",
+"alpha3": "BLR"
+},
+{
+"code": "bz",
+"name": "Belize",
+"alpha3": "BLZ"
+},
+{
+"code": "ca",
+"name": "Canada",
+"alpha3": "CAN"
+},
+{
+"code": "cc",
+"name": "Cocos (Keeling) Islands",
+"alpha3": "CCK"
+},
+{
+"code": "cd",
+"name": "DR Congo",
+"alpha3": "COD",
+"aliases": [
+"Congo, Dem. Rep.",
+"Congo, Democratic Republic of the",
+"DRC",
+"Democratic Republic of Congo",
+"Democratic Republic of the Congo"
+]
+},
+{
+"code": "cf",
+"name": "Central African Republic",
+"alpha3": "CAF"
+},
+{
+"code": "cg",
+"name": "Republic of the Congo",
+"alpha3": "COG",
+"aliases": [
+"Congo",
+"Congo, Rep."
+]
+},
+{
+"code": "ch",
+"name": "Switzerland",
+"alpha3": "CHE"
+},
+{
+"code": "ci",
+"name": "Côte d'Ivoire (Ivory Coast)",
+"alpha3": "CIV",
+"aliases": [
+"Cote d'Ivoire",
+"Côte d'Ivoire",
+"Ivory Coast"
+]
+},
+{
+"code": "ck",
+"name": "Cook Islands",
+"alpha3": "COK"
+},
+{
+"code": "cl",
+"name": "Chile",
+"alpha3": "CHL"
+},
+{
+"code": "cm",
+"name": "Cameroon",
+"alpha3": "CMR"
+},
+{
+"code": "cn",
+"name": "China",
+"alpha3": "CHN"
+},
+{
+"code": "co",
+"name": "Colombia",
+"alpha3": "COL"
+},
+{
+"code": "cr",
+"name": "Costa Rica",
+"alpha3": "CRI"
+},
+{
+"code": "cu",
+"name": "Cuba",
+"alpha3": "CUB"
+},
+{
+"code": "cv",
+"name": "Cape Verde",
+"alpha3": "CPV",
+"aliases": [
+"Cabo Verde"
+]
+},
+{
+"code": "cw",
+"name": "Curaçao",
+"alpha3": "CUW",
+"aliases": [
+"Curacao"
+]
+},
+{
+"code": "cx",
+"name": "Christmas Island",
+"alpha3": "CXR"
+},
+{
+"code": "cy",
+"name": "Cyprus",
+"alpha3": "CYP"
+},
+{
+"code": "cz",
+"name": "Czechia",
+"alpha3": "CZE",
+"aliases": [
+"Czech Republic"
+]
+},
+{
+"code": "de",
+"name": "Germany",
+"alpha3": "DEU"
+},
+{
+"code": "dj",
+"name": "Djibouti",
+"alpha3": "DJI"
+},
+{
+"code": "dk",
+"name": "Denmark",
+"alpha3": "DNK"
+},
+{
+"code": "dm",
+"name": "Dominica",
+"alpha3": "DMA"
+},
+{
+"code": "do",
+"name": "Dominican Republic",
+"alpha3": "DOM"
+},
+{
+"code": "dz",
+"name": "Algeria",
+"alpha3": "DZA"
+},
+{
+"code": "ec",
+"name": "Ecuador",
+"alpha3": "ECU"
+},
+{
+"code": "ee",
+"name": "Estonia",
+"alpha3": "EST"
+},
+{
+"code": "eg",
+"name": "Egypt",
+"alpha3": "EGY",
+"aliases": [
+"Egypt, Arab Rep."
+]
+},
+{
+"code": "eh",
+"name": "Western Sahara",
+"alpha3": "ESH",
+"aliases": [
+"SADR",
+"Sahrawi Republic"
+],
+"disputed": true
+},
+{
+"code": "er",
+"name": "Eritrea",
+"alpha3": "ERI"
+},
+{
+"code": "es",
+"name": "Spain",
+"alpha3": "ESP"
+},
+{
+"code": "et",
+"name": "Ethiopia",
+"alpha3": "ETH"
+},
+{
+"code": "eu",
+"name": "European Union",
+"aliases": [
+"EU",
+"European Union (27)"
+]
+},
+{
+"code": "fi",
+"name": "Finland",
+"alpha3": "FIN"
+},
+{
+"code": "fj",
+"name": "Fiji",
+"alpha3": "FJI"
+},
+{
+"code": "fk",
+"name": "Falkland Islands",
+"alpha3": "FLK",
+"aliases": [
+"Falkland Islands (Malvinas)"
+]
+},
+{
+"code": "fm",
+"name": "Micronesia",
+"alpha3": "FSM",
+"aliases": [
+"Micronesia (country)",
+"Micronesia, Fed. Sts.",
+"Micronesia, Federated States of"
+]
+},
+{
+"code": "fo",
+"name": "Faroe Islands",
+"alpha3": "FRO"
+},
+{
+"code": "fr",
+"name": "France",
+"alpha3": "FRA"
+},
+{
+"code": "ga",
+"name": "Gabon",
+"alpha3": "GAB"
+},
+{
+"code": "gb",
+"name": "United Kingdom",
+"alpha3": "GBR",
+"aliases": [
+"Britain",
+"Great Britain",
+"UK",
+"United Kingdom of Great Britain and Northern Ireland"
+]
+},
+{
+"code": "gb-eng",
+"name": "England"
+},
+{
+"code": "gb-nir",
+"name": "Northern Ireland"
+},
+{
+"code": "gb-sct",
+"name": "Scotland"
+},
+{
+"code": "gb-wls",
+"name": "Wales"
+},
+{
+"code": "gd",
+"name": "Grenada",
+"alpha3": "GRD"
+},
+{
+"code": "ge",
+"name": "Georgia",
+"alpha3": "GEO"
+},
+{
+"code": "gf",
+"name": "French Guiana",
+"alpha3": "GUF"
+},
+{
+"code": "gg",
+"name": "Guernsey",
+"alpha3": "GGY"
+},
+{
+"code": "gh",
+"name": "Ghana",
+"alpha3": "GHA"
+},
+{
+"code": "gi",
+"name": "Gibraltar",
+"alpha3": "GIB"
+},
+{
+"code": "gl",
+"name": "Greenland",
+"alpha3": "GRL"
+},
+{
+"code": "gm",
+"name": "Gambia",
+"alpha3": "GMB",
+"aliases": [
+"Gambia, The",
+"The Gambia"
+]
+},
+{
+"code": "gn",
+"name": "Guinea",
+"alpha3": "GIN"
+},
+{
+"code": "gp",
+"name": "Guadeloupe",
+"alpha3": "GLP"
+},
+{
+"code": "gq",
+"name": "Equatorial Guinea",
+"alpha3": "GNQ"
+},
+{
+"code": "gr",
+"name": "Greece",
+"alpha3": "GRC"
+},
+{
+"code": "gs",
+"name": "South Georgia",
+"alpha3": "SGS",
+"aliases": [
+"South Georgia and the South Sandwich Islands"
+]
+},
+{
+"code": "gt",
+"name": "Guatemala",
+"alpha3": "GTM"
+},
+{
+"code": "gu",
+"name": "Guam",
+"alpha3": "GUM"
+},
+{
+"code": "gw",
+"name": "Guinea-Bissau",
+"alpha3": "GNB"
+},
+{
+"code": "gy",
+"name": "Guyana",
+"alpha3": "GUY"
+},
+{
+"code": "hk",
+"name": "Hong Kong",
+"alpha3": "HKG",
+"aliases": [
+"Hong Kong SAR, China"
+]
+},
+{
+"code": "hm",
+"name": "Heard Island and McDonald Islands",
+"alpha3": "HMD"
+},
+{
+"code": "hn",
+"name": "Honduras",
+"alpha3": "HND"
+},
+{
+"code": "hr",
+"name": "Croatia",
+"alpha3": "HRV"
+},
+{
+"code": "ht",
+"name": "Haiti",
+"alpha3": "HTI"
+},
+{
+"code": "hu",
+"name": "Hungary",
+"alpha3": "HUN"
+},
+{
+"code": "id",
+"name": "Indonesia",
+"alpha3": "IDN"
+},
+{
+"code": "ie",
+"name": "Ireland",
+"alpha3": "IRL"
+},
+{
+"code": "il",
+"name": "Israel",
+"alpha3": "ISR"
+},
+{
+"code": "im",
+"name": "Isle of Man",
+"alpha3": "IMN"
+},
+{
+"code": "in",
+"name": "India",
+"alpha3": "IND"
+},
+{
+"code": "io",
+"name": "British Indian Ocean Territory",
+"alpha3": "IOT"
+},
+{
+"code": "iq",
+"name": "Iraq",
+"alpha3": "IRQ"
+},
+{
+"code": "ir",
+"name": "Iran",
+"alpha3": "IRN",
+"aliases": [
+"Iran, Islamic Rep.",
+"Iran, Islamic Republic of"
+]
+},
+{
+"code": "is",
+"name": "Iceland",
+"alpha3": "ISL"
+},
+{
+"code": "it",
+"name": "Italy",
+"alpha3": "ITA"
+},
+{
+"code": "je",
+"name": "Jersey",
+"alpha3": "JEY"
+},
+{
+"code": "jm",
+"name": "Jamaica",
+"alpha3": "JAM"
+},
+{
+"code": "jo",
+"name": "Jordan",
+"alpha3": "JOR"
+},
+{
+"code": "jp",
+"name": "Japan",
+"alpha3": "JPN"
+},
+{
+"code": "ke",
+"name": "Kenya",
+"alpha3": "KEN"
+},
+{
+"code": "kg",
+"name": "Kyrgyzstan",
+"alpha3": "KGZ",
+"aliases": [
+"Kyrgyz Republic"
+]
+},
+{
+"code": "kh",
+"name": "Cambodia",
+"alpha3": "KHM"
+},
+{
+"code": "ki",
+"name": "Kiribati",
+"alpha3": "KIR"
+},
+{
+"code": "km",
+"name": "Comoros",
+"alpha3": "COM"
+},
+{
+"code": "kn",
+"name": "Saint Kitts and Nevis",
+"alpha3": "KNA",
+"aliases": [
+"St. Kitts and Nevis"
+]
+},
+{
+"code": "kp",
+"name": "North Korea",
+"alpha3": "PRK",
+"aliases": [
+"DPRK",
+"Korea, Dem. People's Rep.",
+"Korea, Democratic People's Republic of"
+]
+},
+{
+"code": "kr",
+"name": "South Korea",
+"alpha3": "KOR",
+"aliases": [
+"Korea",
+"Korea, Rep.",
+"Korea, Republic of",
+"Republic of Korea"
+]
+},
+{
+"code": "kw",
+"name": "Kuwait",
+"alpha3": "KWT"
+},
+{
+"code": "ky",
+"name": "Cayman Islands",
+"alpha3": "CYM"
+},
+{
+"code": "kz",
+"name": "Kazakhstan",
+"alpha3": "KAZ"
+},
+{
+"code": "la",
+"name": "Laos",
+"alpha3": "LAO",
+"aliases": [
+"Lao PDR",
+"Lao People's Democratic Republic"
+]
+},
+{
+"code": "lb",
+"name": "Lebanon",
+"alpha3": "LBN"
+},
+{
+"code": "lc",
+"name": "Saint Lucia",
+"alpha3": "LCA",
+"aliases": [
+"St. Lucia"
+]
+},
+{
+"code": "li",
+"name": "Liechtenstein",
+"alpha3": "LIE"
+},
+{
+"code": "lk",
+"name": "Sri Lanka",
+"alpha3": "LKA"
+},
+{
+"code": "lr",
+"name": "Liberia",
+"alpha3": "LBR"
+},
+{
+"code": "ls",
+"name": "Lesotho",
+"alpha3": "LSO"
+},
+{
+"code": "lt",
+"name": "Lithuania",
+"alpha3": "LTU"
+},
+{
+"code": "lu",
+"name": "Luxembourg",
+"alpha3": "LUX"
+},
+{
+"code": "lv",
+"name": "Latvia",
+"alpha3": "LVA"
+},
+{
+"code": "ly",
+"name": "Libya",
+"alpha3": "LBY"
+},
+{
+"code": "ma",
+"name": "Morocco",
+"alpha3": "MAR"
+},
+{
+"code": "mc",
+"name": "Monaco",
+"alpha3": "MCO"
+},
+{
+"code": "md",
+"name": "Moldova",
+"alpha3": "MDA",
+"aliases": [
+"Moldova, Republic of"
+]
+},
+{
+"code": "me",
+"name": "Montenegro",
+"alpha3": "MNE"
+},
+{
+"code": "mf",
+"name": "Saint Martin",
+"alpha3": "MAF",
+"aliases": [
+"Saint Martin (French part)"
+]
+},
+{
+"code": "mg",
+"name": "Madagascar",
+"alpha3": "MDG"
+},
+{
+"code": "mh",
+"name": "Marshall Islands",
+"alpha3": "MHL"
+},
+{
+"code": "mk",
+"name": "North Macedonia",
+"alpha3": "MKD",
+"aliases": [
+"Macedonia"
+]
+},
+{
+"code": "ml",
+"name": "Mali",
+"alpha3": "MLI"
+},
+{
+"code": "mm",
+"name": "Myanmar",
+"alpha3": "MMR",
+"aliases": [
+"Burma"
+]
+},
+{
+"code": "mn",
+"name": "Mongolia",
+"alpha3": "MNG"
+},
+{
+"code": "mo",
+"name": "Macau",
+"alpha3": "MAC",
+"aliases": [
+"Macao",
+"Macao SAR, China"
+]
+},
+{
+"code": "mp",
+"name": "Northern Mariana Islands",
+"alpha3": "MNP"
+},
+{
+"code": "mq",
+"name": "Martinique",
+"alpha3": "MTQ"
+},
+{
+"code": "mr",
+"name": "Mauritania",
+"alpha3": "MRT"
+},
+{
+"code": "ms",
+"name": "Montserrat",
+"alpha3": "MSR"
+},
+{
+"code": "mt",
+"name": "Malta",
+"alpha3": "MLT"
+},
+{
+"code": "mu",
+"name": "Mauritius",
+"alpha3": "MUS"
+},
+{
+"code": "mv",
+"name": "Maldives",
+"alpha3": "MDV"
+},
+{
+"code": "mw",
+"name": "Malawi",
+"alpha3": "MWI"
+},
+{
+"code": "mx",
+"name": "Mexico",
+"alpha3": "MEX"
+},
+{
+"code": "my",
+"name": "Malaysia",
+"alpha3": "MYS"
+},
+{
+"code": "mz",
+"name": "Mozambique",
+"alpha3": "MOZ"
+},
+{
+"code": "na",
+"name": "Namibia",
+"alpha3": "NAM"
+},
+{
+"code": "nc",
+"name": "New Caledonia",
+"alpha3": "NCL"
+},
+{
+"code": "ne",
+"name": "Niger",
+"alpha3": "NER"
+},
+{
+"code": "nf",
+"name": "Norfolk Island",
+"alpha3": "NFK"
+},
+{
+"code": "ng",
+"name": "Nigeria",
+"alpha3": "NGA"
+},
+{
+"code": "ni",
+"name": "Nicaragua",
+"alpha3": "NIC"
+},
+{
+"code": "nl",
+"name": "Netherlands",
+"alpha3": "NLD",
+"aliases": [
+"Netherlands, Kingdom of the"
+]
+},
+{
+"code": "no",
+"name": "Norway",
+"alpha3": "NOR"
+},
+{
+"code": "np",
+"name": "Nepal",
+"alpha3": "NPL"
+},
+{
+"code": "nr",
+"name": "Nauru",
+"alpha3": "NRU"
+},
+{
+"code": "nu",
+"name": "Niue",
+"alpha3": "NIU"
+},
+{
+"code": "nz",
+"name": "New Zealand",
+"alpha3": "NZL"
+},
+{
+"code": "om",
+"name": "Oman",
+"alpha3": "OMN"
+},
+{
+"code": "pa",
+"name": "Panama",
+"alpha3": "PAN"
+},
+{
+"code": "pe",
+"name": "Peru",
+"alpha3": "PER"
+},
+{
+"code": "pf",
+"name": "French Polynesia",
+"alpha3": "PYF"
+},
+{
+"code": "pg",
+"name": "Papua New Guinea",
+"alpha3": "PNG"
+},
+{
+"code": "ph",
+"name": "Philippines",
+"alpha3": "PHL"
+},
+{
+"code": "pk",
+"name": "Pakistan",
+"alpha3": "PAK"
+},
+{
+"code": "pl",
+"name": "Poland",
+"alpha3": "POL"
+},
+{
+"code": "pm",
+"name": "Saint Pierre and Miquelon",
+"alpha3": "SPM"
+},
+{
+"code": "pn",
+"name": "Pitcairn Islands",
+"alpha3": "PCN",
+"aliases": [
+"Pitcairn"
+]
+},
+{
+"code": "pr",
+"name": "Puerto Rico",
+"alpha3": "PRI"
+},
+{
+"code": "ps",
+"name": "Palestine",
+"alpha3": "PSE",
+"aliases": [
+"Palestine, State of",
+"Palestinian Territories",
+"State of Palestine",
+"West Bank and Gaza"
+],
+"disputed": true
+},
+{
+"code": "pt",
+"name": "Portugal",
+"alpha3": "PRT"
+},
+{
+"code": "pw",
+"name": "Palau",
+"alpha3": "PLW"
+},
+{
+"code": "py",
+"name": "Paraguay",
+"alpha3": "PRY"
+},
+{
+"code": "qa",
+"name": "Qatar",
+"alpha3": "QAT"
+},
+{
+"code": "re",
+"name": "Réunion",
+"alpha3": "REU"
+},
+{
+"code": "ro",
+"name": "Romania",
+"alpha3": "ROU"
+},
+{
+"code": "rs",
+"name": "Serbia",
+"alpha3": "SRB"
+},
+{
+"code": "ru",
+"name": "Russia",
+"alpha3": "RUS",
+"aliases": [
+"Russian Federation"
+]
+},
+{
+"code": "rw",
+"name": "Rwanda",
+"alpha3": "RWA"
+},
+{
+"code": "sa",
+"name": "Saudi Arabia",
+"alpha3": "SAU"
+},
+{
+"code": "sb",
+"name": "Solomon Islands",
+"alpha3": "SLB"
+},
+{
+"code": "sc",
+"name": "Seychelles",
+"alpha3": "SYC"
+},
+{
+"code": "sd",
+"name": "Sudan",
+"alpha3": "SDN"
+},
+{
+"code": "se",
+"name": "Sweden",
+"alpha3": "SWE"
+},
+{
+"code": "sg",
+"name": "Singapore",
+"alpha3": "SGP"
+},
+{
+"code": "sh",
+"name": "Saint Helena, Ascension and Tristan da Cunha",
+"alpha3": "SHN"
+},
+{
+"code": "si",
+"name": "Slovenia",
+"alpha3": "SVN"
+},
+{
+"code": "sj",
+"name": "Svalbard and Jan Mayen",
+"alpha3": "SJM"
+},
+{
+"code": "sk",
+"name": "Slovakia",
+"alpha3": "SVK",
+"aliases": [
+"Slovak Republic"
+]
+},
+{
+"code": "sl",
+"name": "Sierra Leone",
+"alpha3": "SLE"
+},
+{
+"code": "sm",
+"name": "San Marino",
+"alpha3": "SMR"
+},
+{
+"code": "sn",
+"name": "Senegal",
+"alpha3": "SEN"
+},
+{
+"code": "so",
+"name": "Somalia",
+"alpha3": "SOM"
+},
+{
+"code": "sr",
+"name": "Suriname",
+"alpha3": "SUR"
+},
+{
+"code": "ss",
+"name": "South Sudan",
+"alpha3": "SSD"
+},
+{
+"code": "st",
+"name": "São Tomé and Príncipe",
+"alpha3": "STP",
+"aliases": [
+"Sao Tome and Principe"
+]
+},
+{
+"code": "sv",
+"name": "El Salvador",
+"alpha3": "SLV"
+},
+{
+"code": "sx",
+"name": "Sint Maarten",
+"alpha3": "SXM",
+"aliases": [
+"Sint Maarten (Dutch part)"
+]
+},
+{
+"code": "sy",
+"name": "Syria",
+"alpha3": "SYR",
+"aliases": [
+"Syrian Arab Republic"
+]
+},
+{
+"code": "sz",
+"name": "Eswatini (Swaziland)",
+"alpha3": "SWZ",
+"aliases": [
+"Eswatini",
+"Swaziland"
+]
+},
+{
+"code": "tc",
+"name": "Turks and Caicos Islands",
+"alpha3": "TCA"
+},
+{
+"code": "td",
+"name": "Chad",
+"alpha3": "TCD"
+},
+{
+"code": "tf",
+"name": "French Southern and Antarctic Lands",
+"alpha3": "ATF",
+"aliases": [
+"French Southern Territories"
+]
+},
+{
+"code": "tg",
+"name": "Togo",
+"alpha3": "TGO"
+},
+{
+"code": "th",
+"name": "Thailand",
+"alpha3": "THA"
+},
+{
+"code": "tj",
+"name": "Tajikistan",
+"alpha3": "TJK"
+},
+{
+"code": "tk",
+"name": "Tokelau",
+"alpha3": "TKL"
+},
+{
+"code": "tl",
+"name": "Timor-Leste",
+"alpha3": "TLS",
+"aliases": [
+"East Timor",
+"Timor"
+]
+},
+{
+"code": "tm",
+"name": "Turkmenistan",
+"alpha3": "TKM"
+},
+{
+"code": "tn",
+"name": "Tunisia",
+"alpha3": "TUN"
+},
+{
+"code": "to",
+"name": "Tonga",
+"alpha3": "TON"
+},
+{
+"code": "tr",
+"name": "Turkey",
+"alpha3": "TUR",
+"aliases": [
+"Turkiye",
+"Türkiye"
+]
+},
+{
+"code": "tt",
+"name": "Trinidad and Tobago",
+"alpha3": "TTO"
+},
+{
+"code": "tv",
+"name": "Tuvalu",
+"alpha3": "TUV"
+},
+{
+"code": "tw",
+"name": "Taiwan",
+"alpha3": "TWN",
+"aliases": [
+"Chinese Taipei",
+"Republic of China",
+"Taiwan, Province of China"
+],
+"disputed": true
+},
+{
+"code": "tz",
+"name": "Tanzania",
+"alpha3": "TZA",
+"aliases": [
+"Tanzania, United Republic of"
+]
+},
+{
+"code": "ua",
+"name": "Ukraine",
+"alpha3": "UKR"
+},
+{
+"code": "ug",
+"name": "Uganda",
+"alpha3": "UGA"
+},
+{
+"code": "um",
+"name": "United States Minor Outlying Islands",
+"alpha3": "UMI"
+},
+{
+"code": "un",
+"name": "United Nations",
+"aliases": [
+"UN"
+]
+},
+{
+"code": "us",
+"name": "United States",
+"alpha3": "USA",
+"aliases": [
+"U.S.",
+"US",
+"USA",
+"United States of America"
+]
+},
+{
+"code": "uy",
+"name": "Uruguay",
+"alpha3": "URY"
+},
+{
+"code": "uz",
+"name": "Uzbekistan",
+"alpha3": "UZB"
+},
+{
+"code": "va",
+"name": "Vatican City (Holy See)",
+"alpha3": "VAT",
+"aliases": [
+"Holy See",
+"Vatican"
+]
+},
+{
+"code": "vc",
+"name": "Saint Vincent and the Grenadines",
+"alpha3": "VCT",
+"aliases": [
+"St. Vincent and the Grenadines"
+]
+},
+{
+"code": "ve",
+"name": "Venezuela",
+"alpha3": "VEN",
+"aliases": [
+"Venezuela, Bolivarian Republic of",
+"Venezuela, RB"
+]
+},
+{
+"code": "vg",
+"name": "British Virgin Islands",
+"alpha3": "VGB",
+"aliases": [
+"Virgin Islands (British)"
+]
+},
+{
+"code": "vi",
+"name": "United States Virgin Islands",
+"alpha3": "VIR",
+"aliases": [
+"Virgin Islands (U.S.)"
+]
+},
+{
+"code": "vn",
+"name": "Vietnam",
+"alpha3": "VNM",
+"aliases": [
+"Viet Nam"
+]
+},
+{
+"code": "vu",
+"name": "Vanuatu",
+"alpha3": "VUT"
+},
+{
+"code": "wf",
+"name": "Wallis and Futuna",
+"alpha3": "WLF"
+},
+{
+"code": "ws",
+"name": "Samoa",
+"alpha3": "WSM"
+},
+{
+"code": "xk",
+"name": "Kosovo",
+"aliases": [
+"OWID_KOS",
+"XKX"
+],
+"disputed": true
+},
+{
+"code": "ye",
+"name": "Yemen",
+"alpha3": "YEM",
+"aliases": [
+"Yemen, Rep."
+]
+},
+{
+"code": "yt",
+"name": "Mayotte",
+"alpha3": "MYT"
+},
+{
+"code": "za",
+"name": "South Africa",
+"alpha3": "ZAF"
+},
+{
+"code": "zm",
+"name": "Zambia",
+"alpha3": "ZMB"
+},
+{
+"code": "zw",
+"name": "Zimbabwe",
+"alpha3": "ZWE"
+},
+{
+"code": "x-ncy",
+"name": "Northern Cyprus",
+"aliases": [
+"Turkish Republic of Northern Cyprus",
+"TRNC",
+"Northern Cyprus"
+],
+"disputed": true,
+"alpha3": "OWID_CYN"
+},
+{
+"code": "x-abk",
+"name": "Abkhazia",
+"aliases": [
+"Republic of Abkhazia"
+],
+"disputed": true,
+"alpha3": "OWID_ABK"
+},
+{
+"code": "x-sos",
+"name": "South Ossetia",
+"aliases": [
+"Republic of South Ossetia",
+"South Ossetia–Alania"
+],
+"disputed": true,
+"alpha3": "OWID_SOS"
+},
+{
+"code": "x-tra",
+"name": "Transnistria",
+"aliases": [
+"Pridnestrovie",
+"Pridnestrovian Moldavian Republic"
+],
+"disputed": true,
+"alpha3": "OWID_TRS"
+},
+{
+"code": "x-sol",
+"name": "Somaliland",
+"aliases": [
+"Republic of Somaliland"
+],
+"disputed": true,
+"alpha3": "OWID_SML"
+},
+{
+"code": "x-art",
+"name": "Artsakh",
+"aliases": [
+"Nagorno-Karabakh",
+"Republic of Artsakh"
+],
+"disputed": true
+}
+]
+}

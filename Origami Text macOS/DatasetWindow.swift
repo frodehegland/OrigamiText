@@ -59,7 +59,10 @@ enum DatasetWindows {
         let figure = LiquidDoc.DatasetFigure(
             path: file.lastPathComponent, title: items["title"] ?? "",
             mediaType: items["type"] ?? "text/csv", filename: items["filename"],
-            rows: items["rows"].flatMap { Int($0) }, fields: fields)
+            rows: items["rows"].flatMap { Int($0) }, fields: fields,
+            source: items["source"].flatMap { $0.isEmpty ? nil : $0 },
+            citation: items["citation"].flatMap { $0.isEmpty ? nil : $0 },
+            reference: items["reference"].flatMap { $0.isEmpty ? nil : $0 })
         open(url: file, figure: figure)
     }
 
@@ -80,6 +83,9 @@ enum DatasetWindows {
         q.set('filename', el.getAttribute('data-dataset-filename') || '');
         q.set('rows', el.getAttribute('data-dataset-rows') || '');
         q.set('fields', el.getAttribute('data-dataset-fields') || '[]');
+        q.set('source', el.getAttribute('data-dataset-source') || '');
+        q.set('citation', el.getAttribute('data-dataset-citation') || '');
+        q.set('reference', el.getAttribute('data-dataset-reference') || '');
         var a = document.createElement('a');
         a.href = 'origami-dataset://open?' + q.toString();
         a.textContent = 'Open Dataset \\u2014 every row, sortable';
@@ -115,6 +121,14 @@ struct MacDatasetCard: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(2)
                 }
+                // Whose data (5 Dec 2026).
+                if let credit = figure.credit {
+                    Text(credit)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                }
                 Button("Open Dataset") {
                     DatasetWindows.open(url: doc.fileURL.appendingPathComponent(figure.path), figure: figure)
                 }
@@ -149,6 +163,13 @@ private struct DatasetWindowView: View {
                         Text("\(shownCount.formatted()) of \(table.rows.count.formatted()) rows × \(table.columnCount) columns · read only")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    if let credit = figure.credit {
+                        Text(credit)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
                     }
                 }
                 Spacer()

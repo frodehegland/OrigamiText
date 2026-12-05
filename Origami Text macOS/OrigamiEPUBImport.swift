@@ -3757,7 +3757,10 @@ private func datasetFigureFacts(from carrier: XMLTree.Element, path: String,
         bytes: attributes["data-dataset-bytes"].flatMap { Int($0) },
         rows: attributes["data-dataset-rows"].flatMap { Int($0) },
         fields: fields,
-        source: attributes["data-dataset-source"])
+        source: attributes["data-dataset-source"],
+        citation: attributes["data-dataset-citation"].flatMap { $0.isEmpty ? nil : $0 },
+        reference: attributes["data-dataset-reference"].flatMap { $0.isEmpty ? nil : $0 },
+        view: attributes["data-dataset-view"].flatMap { $0.isEmpty ? nil : $0 })
 }
 
 // MARK: - A small XML tree

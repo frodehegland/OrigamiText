@@ -1029,6 +1029,11 @@ struct OrigamiVisionApp: App {
         Window("Volume", id: "volume-toolbar") {
             VisionVolumeToolbar()
                 .modifier(ReopensRoom())
+                // Whether the bar truly stands, for the arm's chit (5 Dec
+                // 2026): its window can close or come back by the system's
+                // own hand, not only by `toolbarHidden`.
+                .onAppear { model.toolbarOnScreen = true }
+                .onDisappear { model.toolbarOnScreen = false }
                 .environment(model)
         }
         .windowResizability(.contentSize)
@@ -1526,6 +1531,12 @@ final class VisionModel {
     /// the opening panel, nil puts the Map back to rest. One journal at
     /// a time; opening another replaces the nodes.
     var openJournalVenue: String?
+
+    /// Raised by the opening panel just before it opens anything (5 Dec
+    /// 2026, Frode: "be sure to close whatever was open when opening
+    /// something new"): the room puts away every reading, the panels and
+    /// cards beside them, the objects and cubes standing out of them.
+    var freshRoomStamp = 0
 
     /// The documents open in reader windows right now. A card leaves
     /// the Map while its article is being read, and returns when the
@@ -2831,6 +2842,9 @@ final class VisionModel {
     /// 2026) — its window closed until Show Toolbar. Each session begins
     /// with the bar shown.
     var toolbarHidden = false
+    /// Whether the bar's window stands now — what the arm's chit names
+    /// (5 Dec 2026, Frode: it said Show Toolbar with the bar in view).
+    var toolbarOnScreen = false
     /// The 3D Lineage stands (4 Dec 2026, Frode: "on showing lineage hide
     /// everything else"): the room, its readings and panels fade away and
     /// the bar steps aside until it closes.
@@ -5254,8 +5268,7 @@ struct VisionOpeningView: View {
                     // work they cite, each its own card.
                     Divider()
                     Button {
-                        model.openJournalVenue = VisionModel.libraryVenue
-                        dismissWindow(id: "library")
+                        openFresh { model.openJournalVenue = VisionModel.libraryVenue }
                     } label: {
                         Label("Library", systemImage: "books.vertical")
                             .frame(maxWidth: .infinity)
@@ -5285,8 +5298,7 @@ struct VisionOpeningView: View {
                     // A book opened straight off the file system names
                     // no journal more often than not; it opens in the
                     // room, and looks it, exactly as one that does.
-                    model.openInRoom(lastRecord)
-                    dismissWindow(id: "library")
+                    openFresh { model.openInRoom(lastRecord) }
                 }
             }
         }
@@ -5317,6 +5329,21 @@ struct VisionOpeningView: View {
         // windows and volumes share the room with the chips.
         .task {
             await model.openRoom(with: openImmersiveSpace)
+        }
+    }
+
+    /// Opens something new from the panel (5 Dec 2026, Frode: "close
+    /// whatever was open when opening something new"): the room puts away
+    /// every reading and what stands out of them, Lineage goes, and a
+    /// moment later — the room's closing begun, so it cannot take the new
+    /// reading with the old — `open` runs and the panel steps aside.
+    private func openFresh(_ open: @escaping @MainActor () -> Void) {
+        model.freshRoomStamp += 1
+        dismissWindow(id: "lineage3d")
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            open()
+            dismissWindow(id: "library")
         }
     }
 
@@ -5372,6 +5399,9 @@ struct VisionOpeningView: View {
                     // The spinner drawn first: opening holds the main
                     // thread, so the room is stood a moment after.
                     openingVenue = venue
+                    // Whatever stood open from before put away first.
+                    model.freshRoomStamp += 1
+                    dismissWindow(id: "lineage3d")
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(120))
                         // The articles take the Map; the panel steps aside
@@ -5446,11 +5476,9 @@ struct VisionOpeningView: View {
                         .padding(.top, 6)
                     List(fresh) { record in
                         VisionShelfRow(record: record, open: {
-                            model.openInRoom(record)
-                            dismissWindow(id: "library")
+                            openFresh { model.openInRoom(record) }
                         }, openArticles: {
-                            model.openArticles(of: record)
-                            dismissWindow(id: "library")
+                            openFresh { model.openArticles(of: record) }
                         })
                         .badge(Text(Self.ago(record.openedAt, now: context.date)))
                     }
@@ -5539,12 +5567,10 @@ struct VisionOpeningView: View {
                     // — rather than in a bare window of its own. The
                     // panel steps aside as it does for a journal; the
                     // right arm's Documents chip brings it back.
-                    model.openInRoom(record)
-                    dismissWindow(id: "library")
+                    openFresh { model.openInRoom(record) }
                 }, openArticles: {
                     // A bound volume's room: its articles, each a card.
-                    model.openArticles(of: record)
-                    dismissWindow(id: "library")
+                    openFresh { model.openArticles(of: record) }
                 })
     }
 }
@@ -7011,6 +7037,8 @@ struct VisionReaderView: View {
     let docID: String
     /// The speaker whose statements are being browsed, sheet-presented.
     @State private var browsingSpeaker: SpeakerSelection?
+    /// The document was looked for long enough: Not Available may show.
+    @State private var gaveUpFinding = false
     /// The reading controls, the Mac's foot bar brought over whole:
     /// every reading view macOS has, plus the on-device AI reading.
     /// Persisted, and read by the hosting panel so Horizontal earns
@@ -7215,26 +7243,60 @@ struct VisionReaderView: View {
         var id: String { noteID }
     }
 
+    /// Plain paper, a spinner and the title: what a reading shows while it
+    /// opens, or while its document is still being found.
+    private var openingPaper: some View {
+        VStack(spacing: 18) {
+            ProgressView().controlSize(.large)
+            Text(model.record(forDocID: docID)?.title ?? model.document(docID)?.title ?? "Opening")
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .foregroundStyle(Color.black.opacity(0.7))
+        }
+        .padding(40)
+        .frame(width: 640, height: 820)
+        .background(Color(red: 0.97, green: 0.95, blue: 0.90), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    /// How long a reading looks for its document before saying it is not
+    /// there (5 Dec 2026, Frode: a document with a large dataset said it
+    /// could not be found while it was still being read in), and how often.
+    private static let findingFor: Duration = .seconds(45)
+    private static let findingEvery: Duration = .milliseconds(500)
+
     var body: some View {
         if model.openingDocIDs.contains(docID) {
             // Opening (4 Dec 2026, Frode: a spinner on the document while it
             // loads): plain paper and a spinner first, drawn at once; the
             // pages, which take a while to lay out, a moment after.
-            VStack(spacing: 18) {
-                ProgressView().controlSize(.large)
-                Text(model.record(forDocID: docID)?.title ?? model.document(docID)?.title ?? "Opening")
-                    .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .foregroundStyle(Color.black.opacity(0.7))
-            }
-            .padding(40)
-            .frame(width: 640, height: 820)
-            .background(Color(red: 0.97, green: 0.95, blue: 0.90), in: RoundedRectangle(cornerRadius: 24))
-            .task(id: docID) {
-                try? await Task.sleep(for: .milliseconds(120))
-                model.openingDocIDs.remove(docID)
-            }
+            openingPaper
+                .task(id: docID) {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    model.openingDocIDs.remove(docID)
+                }
+        } else if model.document(docID) == nil, !gaveUpFinding {
+            // Not in the library yet — a large book is still being read in,
+            // or still coming down from iCloud: the spinner stays while it
+            // is looked for again every half second, the library asked to
+            // read its folder again now and then, for up to 45 seconds.
+            openingPaper
+                .task(id: docID) {
+                    let clock = ContinuousClock()
+                    let start = clock.now
+                    var asked = start
+                    while clock.now - start < Self.findingFor {
+                        if model.document(docID) != nil { break }
+                        if clock.now - asked > .seconds(8) {
+                            model.index.rescan()
+                            asked = clock.now
+                        }
+                        try? await Task.sleep(for: Self.findingEvery)
+                        if Task.isCancelled { return }
+                    }
+                    // Found (shown at once) or not (said so).
+                    gaveUpFinding = true
+                }
         } else if let doc = model.document(docID) {
             Group {
                 switch mode {

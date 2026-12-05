@@ -1057,8 +1057,24 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
         var rows: Int?
         var fields: [Field] = []
         var source: String?
+        /// The data's full citation as BibTeX, and as one line a person
+        /// reads (profile §7.13.1, 5 Dec 2026: `data-dataset-citation`,
+        /// `data-dataset-reference`).
+        var citation: String?
+        var reference: String?
+        /// How the writer saved it to be seen — the cube's visual settings
+        /// as JSON, by column name (`data-dataset-view`, 5 Dec 2026).
+        var view: String?
 
         var isTabSeparated: Bool { mediaType == "text/tab-separated-values" || path.lowercased().hasSuffix(".tsv") }
+
+        /// Whose data it is, in one line for the card and the cube: the
+        /// writer's reference, else where it comes from.
+        var credit: String? {
+            if let reference, !reference.isEmpty { return reference }
+            if let source, !source.isEmpty { return "Source: " + source }
+            return nil
+        }
     }
 
     /// The paragraph that stands for a dataset: `![title](dataset:path?…)`.
@@ -1073,6 +1089,9 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
             fields.append(("fields", text))
         }
         if let source = figure.source { fields.append(("source", source)) }
+        if let citation = figure.citation { fields.append(("citation", citation)) }
+        if let reference = figure.reference { fields.append(("reference", reference)) }
+        if let view = figure.view { fields.append(("view", view)) }
         let query = fields.map { "\($0.0)=\(markerEscaped($0.1))" }.joined(separator: "&")
         let title = figure.title.replacingOccurrences(of: "]", with: ")")
         return "![\(title)](dataset:\(markerEscaped(figure.path, keeping: "/"))?\(query))"
@@ -1109,7 +1128,10 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
             bytes: fields["bytes"].flatMap { Int($0) },
             rows: fields["rows"].flatMap { Int($0) },
             fields: columns,
-            source: fields["source"])
+            source: fields["source"],
+            citation: fields["citation"],
+            reference: fields["reference"],
+            view: fields["view"])
     }
 
     static func opensAsFigure(_ text: String) -> Bool {

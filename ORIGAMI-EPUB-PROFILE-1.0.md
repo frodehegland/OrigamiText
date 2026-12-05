@@ -1421,6 +1421,15 @@ large interactive table on a desktop, a data cube in a headset).
 | `data-dataset-columns` | **yes** | the number of columns |
 | `data-dataset-fields` | **yes** | a JSON array, one `{"name", "kind"}` per column, in order; `kind` is `number`, `date` or `text` |
 | `data-dataset-source` | no | DOI or URL where the data comes from |
+| `data-dataset-citation` | no | the data's full citation as a BibTeX entry (*5 December 2026*), XML-escaped, line breaks as `&#10;` |
+| `data-dataset-reference` | no | the same citation as one line a person reads — authors (year), title, publisher, DOI |
+| `data-dataset-view` | no | how the writer saved it to be seen (*5 December 2026*): a JSON object naming columns by name — `x`, `y`, `z`, `size`, `colour`, `shape`, `flag` (a column of countries, each point wearing its country's flag), `form` (`scatter`, `terrain`, `galaxy`, `trueScale`) with its settings (`terrainBins`, `terrainLog`, `terrainMean`; `galaxy`, a list of columns; `trueWidth`, `trueHeight`, `trueDepth`, `trueOrder` by name and `trueUnit` `m`/`cm`/`mm`), a frame `side` in metres, and `colourChoice` / `shapeChoice` (group name → the reader's own palette or shape index); a reader applies each named column the data has and ignores the rest |
+
+When the writer gives a reference, it also follows the dimensions in
+the preview's `<caption>` after ` · `, so a reading system that knows
+nothing of datasets still says whose data it is; a reader takes the
+title from the caption's text before ` — ` only. A reader citing the
+dataset SHOULD use `data-dataset-citation` where it is given.
 
 The `<figure>`'s `id` is its address, as for any block, and is what
 citations resolve to. `data-dataset-id` is `D-<UUID>`, the dataset's own
@@ -2135,7 +2144,10 @@ validator reports a warning, and a reader uses the carrier.
     "bytes": 4812331, "rows": 48213, "columns": 12,
     "title": "CO₂ by country",
     "fields": [ { "name": "Year", "kind": "date" }, … ],
-    "source": "https://ourworldindata.org/co2-emissions" }
+    "source": "https://ourworldindata.org/co2-emissions",
+    "citation": "@misc{owid-co2, … }",
+    "reference": "Ritchie, H. (2023). CO₂ and Greenhouse Gas Emissions. Our World in Data.",
+    "view": { "v": 1, "x": "Year", "y": "CO2 (Mt)", "colour": "Country", "side": 0.6 } }
 ]
 ```
 

@@ -2288,6 +2288,14 @@ struct EPUBMapView: View {
            // Documents back on the left arm (4 Dec 2026, Frode: "put
            // Documents on the left arm again"), always worn, after them.
            ArmMenu.Chip(id: EPUBMapView.documentsChipID, title: "Documents", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
+           // Fold Cube (5 Dec 2026, Frode): the only chit while a data
+           // cube stands; away otherwise.
+           ArmMenu.Chip(id: EPUBMapView.foldCubeChipID, title: "Fold Cube", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
+           // Edit, to the right of Fold Cube (5 Dec 2026, Frode: moved from
+           // the cube's foot); Done while editing.
+           ArmMenu.Chip(id: EPUBMapView.editCubeChipID, title: "Edit Cube", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside)]
         // Floating's own (30 Nov 2026), standing only while it does.
         + EPUBMapView.floatingChips,
@@ -2352,8 +2360,44 @@ struct EPUBMapView: View {
             toolbarBeforeReading = nil
             model.toolbarHidden = before
         }
-        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+        nameToolbarChip()
         syncVolumeBar()
+    }
+
+    /// Whether the toolbar was hidden before the first data cube stood.
+    @State private var toolbarBeforeCube: Bool?
+    /// When Edit Cube last switched, so one pinch switches it once.
+    @State private var lastEditCubeTap: CFTimeInterval = 0
+    /// Two pinches held in the air: a cube's scale and turn.
+    @State private var cubeAirPinch = CubeAirPinch()
+
+    /// A data cube clears the room (5 Dec 2026, Frode: "hide all other
+    /// elements, including all documents, concepts and main toolbar. On the
+    /// left arm only show one command: Fold Cube"); the last cube folded,
+    /// everything comes back as it stood.
+    private func cubeClearsRoom(_ on: Bool) {
+        DataCubes.shared.clearRoom(on)
+        armMenu.soloChips(on ? [Self.foldCubeChipID, Self.editCubeChipID] : nil)
+        armMenu.setChipTitle(Self.editCubeChipID, "Edit Cube")
+        if on {
+            guard toolbarBeforeCube == nil else { return }
+            toolbarBeforeCube = model.toolbarHidden
+            model.toolbarHidden = true
+        } else {
+            guard let before = toolbarBeforeCube else { return }
+            toolbarBeforeCube = nil
+            model.toolbarHidden = before
+        }
+        syncVolumeBar()
+        nameToolbarChip()
+    }
+
+    /// The toolbar chit names what a pinch will do (5 Dec 2026, Frode):
+    /// Hide Toolbar while the bar stands in view, Show Toolbar while it
+    /// does not — read from the bar's window itself, which can close or
+    /// return without `toolbarHidden` changing.
+    private func nameToolbarChip() {
+        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarOnScreen ? "Hide Toolbar" : "Show Toolbar")
     }
 
     /// A dataset asked for as a cube (4 Dec 2026): read from its reading's
@@ -2370,8 +2414,10 @@ struct EPUBMapView: View {
         forward.y = 0
         forward = simd_length(forward) > 1e-3 ? simd_normalize(forward) : [0, 0, -1]
         let place = (head?.position ?? [0, 1.5, 0]) + forward * 1.1 + SIMD3<Float>(0, -0.2, 0)
+        // Its reading's place, to fold back to.
         DataCubes.shared.open(id: figure.datasetID ?? (request.docID + "#" + request.paragraphID),
-                              figure: figure, url: url, at: place, toward: head?.position)
+                              figure: figure, url: url, at: place, toward: head?.position,
+                              from: readerPanels.position(docID: request.docID))
     }
 
     /// Whether the toolbar was hidden before the 3D Lineage stood.
@@ -2390,7 +2436,7 @@ struct EPUBMapView: View {
             toolbarBeforeLineage = nil
             model.toolbarHidden = before
         }
-        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+        nameToolbarChip()
         syncVolumeBar()
     }
 
@@ -2415,7 +2461,7 @@ struct EPUBMapView: View {
             frames.panelsOff = before.panelsOff
             model.toolbarHidden = before.toolbarHidden
         }
-        armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+        nameToolbarChip()
         syncVolumeBar()
     }
 
@@ -2446,7 +2492,7 @@ struct EPUBMapView: View {
     /// Hyperbolic laid: the toolbar steps aside.
     private func hyperbolicHidesToolbar() {
         model.toolbarHidden = true
-        armMenu.setChipTitle(Self.toolbarChipID, "Show Toolbar")
+        nameToolbarChip()
         syncVolumeBar()
     }
 
@@ -2503,6 +2549,10 @@ struct EPUBMapView: View {
     /// where a watch would be read, or beneath. The placement is an
     /// experiment (9 Nov 2026): change this to try the other.
     static let toolbarChipID = "map.arm.toolbar"
+    /// Fold Cube: puts every data cube away, and the room comes back.
+    static let foldCubeChipID = "map.arm.foldCube"
+    /// Edit / Done: every data cube into Edit, or out.
+    static let editCubeChipID = "map.arm.editCube"
     /// Deselect: every chosen card let go, as the bar's Select ▸ None.
     static let deselectChipID = "map.arm.deselect"
     static let toolbarChipUnderside = false
@@ -3224,6 +3274,13 @@ struct EPUBMapView: View {
             .onChange(of: model.bounce) { roomBounce.isOn = model.bounce }
             .onChange(of: model.lineageShown) { lineageClearsToolbar(model.lineageShown) }
             .onChange(of: model.datasetRequest) { openDataCube() }
+            .onChange(of: model.freshRoomStamp) { closeEverythingOpen() }
+            .onChange(of: model.toolbarOnScreen) { nameToolbarChip() }
+            .onChange(of: DataCubes.shared.isShowing) { cubeClearsRoom(DataCubes.shared.isShowing) }
+            // Edit or Done from the arm or the panel: the chit says which.
+            .onChange(of: DataCubes.shared.anyEditing) {
+                armMenu.setChipTitle(Self.editCubeChipID, DataCubes.shared.anyEditing ? "Done" : "Edit Cube")
+            }
             // The microphone never listens for a room no longer shown.
             .onDisappear { roomBounce.isOn = false }
             .onChange(of: model.openDocIDs) {
@@ -3377,6 +3434,16 @@ struct EPUBMapView: View {
                 DragGesture(coordinateSpace: .global)
                     .targetedToAnyEntity()
                     .onChanged { value in
+                        // A data cube's post (5 Dec 2026): with the other
+                        // hand a fist it turns the cube; else carries it.
+                        if DataCubes.shared.cubeID(forPost: value.entity) != nil {
+                            DataCubes.shared.dragPost(
+                                value.entity,
+                                hand: value.convert(value.location3D, from: .local, to: .scene),
+                                travel: value.convert(value.gestureValue.translation3D, from: .local, to: .scene),
+                                fist: fistGrab.anyFist)
+                            return
+                        }
                         // The dust, carried by hand (9 Nov 2026).
                         if dustSeed.owns(value.entity), let dust = dustSeed.dust {
                             let start = dustSeed.dragStart ?? dust.position
@@ -3426,6 +3493,10 @@ struct EPUBMapView: View {
                         // fight.
                     }
                     .onEnded { value in
+                        if DataCubes.shared.cubeID(forPost: value.entity) != nil {
+                            DataCubes.shared.endPost(value.entity)
+                            return
+                        }
                         if dustSeed.owns(value.entity) {
                             dustSeed.dragStart = nil
                             dropDust()
@@ -4350,6 +4421,11 @@ struct EPUBMapView: View {
         view = view.defaultNodePosition([0.0, 1.4, -1.2])
         view = view.onSetupContent { content in
             armMenu.install(in: content)
+            // The toolbar chit named for the bar as it stands now.
+            nameToolbarChip()
+            // Fold Cube stands only with a cube.
+            armMenu.setChipVisible(Self.foldCubeChipID, false)
+            armMenu.setChipVisible(Self.editCubeChipID, false)
             // Only Overlap steps in only when common ground stands.
             armMenu.setChipVisible(Self.onlyOverlapChipID, false)
             armMenu.setChipVisible(Self.revealConceptsChipID, false)
@@ -4378,6 +4454,13 @@ struct EPUBMapView: View {
             installFrames(in: content)
             // Datasets' cubes (4 Dec 2026).
             content.add(DataCubes.shared.root)
+            DataCubes.shared.install(in: content)
+            // The cube's edge titles turn their readable face to the reader.
+            DataCubes.shared.headPosition = { faceTurner.headPose()?.position }
+            // Cubes kept in the community folder, as the room's frames are.
+            DataCubes.shared.community = { [model] in model.index.folderURL }
+            // Two pinches in the air scale and turn a cube (5 Dec 2026).
+            cubeAirPinch.install(in: content)
             // The room's main axis for a shaken reading (16 Nov 2026): the
             // normal of its largest wall found.
             // Pin and Set Aside under a reading, as on the closed card.
@@ -4640,6 +4723,9 @@ struct EPUBMapView: View {
             fistGrab.install(
                 in: content,
                 grip: { palm in
+                    // A data cube standing: the fists carry it alone (5 Dec
+                    // 2026, Frode: "the same interaction as everywhere").
+                    if DataCubes.shared.isShowing { return }
                     cardSizes.fistNodes = nil
                     spaceJelly.grip = palm
                     spaceJelly.takeHold()
@@ -4653,6 +4739,10 @@ struct EPUBMapView: View {
                     fistChooser.hide()
                 },
                 move: { proposed, part in
+                    if DataCubes.shared.isShowing {
+                        DataCubes.shared.carryAll(by: proposed)
+                        return proposed
+                    }
                     // Time keeps its order: the citations stand behind
                     // the papers that cite them, however either is carried.
                     let delta = fistDepth.allowed(proposed, carrying: part)
@@ -4693,6 +4783,8 @@ struct EPUBMapView: View {
                     return delta
                 },
                 release: { carried, part in
+                    // The cube's carry is its own; the room's places stand.
+                    if DataCubes.shared.isShowing { return }
                     cardSizes.fistNodes = nil
                     spaceJelly.letGo()
                     switch part {
@@ -12586,6 +12678,29 @@ struct EPUBMapView: View {
         }
     }
 
+    /// Something new opened from the opening panel (5 Dec 2026, Frode:
+    /// "close whatever was open when opening something new"): every
+    /// reading folds home, and every panel, card, object, cube and
+    /// chandelier standing out of the readings goes.
+    private func closeEverythingOpen() {
+        let readings = model.openDocIDs
+        for docID in readings { closeReader(docID) }
+        // Citation and picture cards: panels with no reading of their own.
+        for id in readerPanels.openIDs where !readings.contains(id) {
+            readerPanels.close(docID: id)
+        }
+        model.asideCards.removeAll()
+        for id in spatialModels.openIDs { spatialModels.close(id: id) }
+        model.standingModels.removeAll()
+        model.objectsShown.removeAll()
+        DataCubes.shared.closeAll()
+        if let docID = model.chandelierDocID {
+            model.chandelierRequest = .init(docID: docID, layoutIndex: nil)
+        }
+        model.transpointDocID = nil
+        model.readingDeskDocID = nil
+    }
+
     /// A citation's record, opened in-situ where the card stands: the
     /// title, the authors and year, the abstract when the reference
     /// carried one — and Acquire, bottom centre, listing the work in
@@ -12619,6 +12734,11 @@ struct EPUBMapView: View {
     }
 
     private func handleArmTap(on entity: Entity) -> Bool {
+        // What a pinch lands on while a cube stands (5 Dec 2026, to find
+        // why Edit Cube was not answering).
+        if DataCubes.shared.isShowing {
+            NSLog("Cube room tap: %@ (chip %@)", entity.name, armMenu.chipID(for: entity) ?? "none")
+        }
         // Floating's chits (30 Nov 2026).
         if let id = armMenu.chipID(for: entity), handleFloatingChip(id) { return true }
         // A relation's panel: a pinch puts it and its line away.
@@ -12744,10 +12864,30 @@ struct EPUBMapView: View {
         case Self.deselectChipID:
             deselectEverything()
             return true
+        case Self.foldCubeChipID:
+            DataCubes.shared.foldAll()
+            return true
+        case Self.editCubeChipID:
+            // One switch per pinch (5 Dec 2026, Frode: "I cannot get Edit to
+            // work"): a pinch the arm reported twice turned Edit on and
+            // straight off again; a second within half a second is ignored.
+            let now = CACurrentMediaTime()
+            guard now - lastEditCubeTap > 0.5 else {
+                NSLog("Edit Cube: second report of one pinch ignored")
+                return true
+            }
+            lastEditCubeTap = now
+            // The panel opens before the reader, wherever the cube stands.
+            DataCubes.shared.toggleEditingAll(head: faceTurner.headPose().map { ($0.position, $0.forward) })
+            NSLog("Edit Cube: editing %@", DataCubes.shared.anyEditing ? "on" : "off")
+            armMenu.setChipTitle(Self.editCubeChipID, DataCubes.shared.anyEditing ? "Done" : "Edit Cube")
+            return true
         case Self.toolbarChipID:
-            // The bar away altogether, or back (9 Nov 2026).
-            model.toolbarHidden.toggle()
-            armMenu.setChipTitle(Self.toolbarChipID, model.toolbarHidden ? "Show Toolbar" : "Hide Toolbar")
+            // The bar away altogether, or back (9 Nov 2026) — by what
+            // stands in view, not the flag (5 Dec 2026): a bar closed by
+            // its window's own hand comes back on Show.
+            model.toolbarHidden = model.toolbarOnScreen
+            nameToolbarChip()
             syncVolumeBar()
             // The set-aside papers behind it go and come back with it.
             reload()
@@ -15883,6 +16023,8 @@ private struct ReaderCloseGlyph: View {
 final class SpatialModels {
     private var content: RealityViewContent?
     private var roots: [String: Entity] = [:]
+    /// Every model standing now.
+    var openIDs: [String] { Array(roots.keys) }
     /// The model itself and its facts, by id, so the coming-through can
     /// fade them; and where each one waits behind its picture, so it can
     /// be sent back there.
@@ -16284,6 +16426,10 @@ final class SpatialModels {
 final class ReaderPanels {
     private var content: RealityViewContent?
     private var roots: [String: Entity] = [:]
+    /// Every panel standing now — readings, citation and picture cards.
+    var openIDs: [String] { Array(roots.keys) }
+    /// Where a reading stands in the room, if it does.
+    func position(docID: String) -> SIMD3<Float>? { roots[docID]?.position(relativeTo: nil) }
     /// Where each drag began, by document — cleared when it ends.
     var dragStart: [String: SIMD3<Float>] = [:]
     /// The desk found in the room: a table-classified horizontal

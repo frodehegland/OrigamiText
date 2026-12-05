@@ -407,10 +407,18 @@ final class ArmMenu {
                         simd_normalize(x), alongArm, lift)))
                 }
             } else if chip.underside {
-                item.position = alongArm * (0.04 + 0.05 * Float(underIndex)) - lift * 0.12
+                let target = alongArm * (0.04 + 0.05 * Float(underIndex)) - lift * 0.12
+                item.position = settling(item, toward: target, id: chip.id, deltaTime: deltaTime,
+                                         settle: Self.rowChipSettle)
                 underIndex += 1
             } else {
-                item.position = alongArm * (rowStart + 0.05 * Float(topIndex)) + lift * 0.05
+                // Eased, as the sub-chips are (5 Dec 2026, Frode: "they
+                // wobble too much"): set straight from the tracked arm's
+                // directions each frame, the row trembled with them, the
+                // farther chip most — too much to look at and pinch.
+                let target = alongArm * (rowStart + (solo == nil ? 0.05 : Self.soloRowStep) * Float(topIndex)) + lift * 0.05
+                item.position = settling(item, toward: target, id: chip.id, deltaTime: deltaTime,
+                                         settle: Self.rowChipSettle)
                 topIndex += 1
             }
             rowPositions[chip.id] = item.position
@@ -465,14 +473,14 @@ final class ArmMenu {
     /// chip a third of a metre out otherwise magnifies into a wobble.
     /// Origami addition (carry back to Author).
     private func settling(_ item: Entity, toward target: SIMD3<Float>,
-                          id: String, deltaTime: Float) -> SIMD3<Float> {
+                          id: String, deltaTime: Float, settle: Float = subChipSettle) -> SIMD3<Float> {
         guard !needsPlacing.contains(id) else {
             // Just unfolded: it opens where it belongs, rather than
             // flying out from wherever it last stood.
             needsPlacing.remove(id)
             return target
         }
-        let ease = min(1, 1 - expf(-deltaTime / Self.subChipSettle))
+        let ease = min(1, 1 - expf(-deltaTime / settle))
         return simd_mix(item.position, target, SIMD3<Float>(repeating: ease))
     }
 
@@ -502,10 +510,77 @@ final class ArmMenu {
     /// sometimes steps away otherwise.
     func setChipVisible(_ id: String, _ visible: Bool) {
         guard let item = items[id] else { return }
+        // One chip standing alone: the others' wishes are kept for after.
+        if let solo, !solo.contains(id) {
+            wantedVisible[id] = visible
+            return
+        }
         // A chip coming back takes its place outright: the settling is
         // for the wobble of a menu already standing, not an entrance.
         if visible, !item.isEnabled { needsPlacing.insert(id) }
         item.isEnabled = visible
+    }
+
+    /// The chips standing alone, if any (Origami addition, 5 Dec 2026: a
+    /// data cube leaves only Fold Cube and Edit on the arm), and what every
+    /// other chip should be once they step down.
+    private var solo: Set<String>?
+    private var wantedVisible: [String: Bool] = [:]
+
+    /// Chips standing alone are larger, easier to read and to pinch (5 Dec
+    /// 2026, Frode: "make the arm chits when in the cube larger"), and set
+    /// further apart so their targets never overlap.
+    static let soloEnlargement: Float = 1.3
+    /// Close to the wrist, where the arm trembles least; the targets keep
+    /// their width along the arm (only their height grows), so 6.5 cm
+    /// apart they never overlap.
+    static let soloRowStep: Float = 0.065
+    /// How long a row chip takes to settle toward its place — slow enough
+    /// to take out the tracking's tremble, quick enough to stay on the arm.
+    static let rowChipSettle: Float = 0.12
+
+    private func enlargement(for id: String) -> Float {
+        solo?.contains(id) == true ? Self.soloEnlargement : 1
+    }
+
+    /// A chip's label and target at its size now.
+    private func sizeChip(_ id: String) {
+        guard let item = items[id] else { return }
+        let base = watchIDs.contains(id)
+            ? SIMD3<Float>(0.035, 0.045, 0.03)
+            : SIMD3<Float>(0.06, 0.035, 0.03)
+        let grow = enlargement(for: id)
+        item.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(base.x, base.y * grow, base.z * grow))]))
+        refreshChipLabel(id)
+    }
+
+    /// These chips alone on the arms, every other away — or, nil, each back
+    /// as it would be now.
+    func soloChips(_ ids: [String]?) {
+        if let ids {
+            if solo == nil {
+                wantedVisible = items.mapValues(\.isEnabled)
+            }
+            solo = Set(ids)
+            for (other, item) in items where !ids.contains(other) { item.isEnabled = false }
+            for id in ids {
+                if let item = items[id], !item.isEnabled {
+                    needsPlacing.insert(id)
+                    item.isEnabled = true
+                }
+                sizeChip(id)
+            }
+        } else if solo != nil {
+            // Every chip as it was meant to be — those that stood alone too,
+            // away again if they were away before.
+            let were = solo ?? []
+            solo = nil
+            for id in were { sizeChip(id) }
+            for (other, visible) in wantedVisible {
+                setChipVisible(other, visible)
+            }
+            wantedVisible = [:]
+        }
     }
 
     /// Every chip's current title, for redrawing the label when its
@@ -536,7 +611,7 @@ final class ArmMenu {
         let active = activeIDs.contains(id)
         label.components.set(ViewAttachmentComponent(
             rootView: chipLabelView(id, active: active)))
-        label.scale = SIMD3<Float>(repeating: active ? 0.37 : 0.32)
+        label.scale = SIMD3<Float>(repeating: (active ? 0.37 : 0.32) * enlargement(for: id))
     }
 
     /// The chip's face: the watch for watch chips, the word chip for
