@@ -1703,6 +1703,15 @@ nonisolated final class DatasetTable: @unchecked Sendable {
         }
     }
 
+    /// The same table with some columns' numbers tried otherwise — a
+    /// reader's what-if (profile §7.13.3, 5 Dec 2026): shown, never saved,
+    /// the rows' words untouched.
+    init(trying numbers: [[Double?]], in table: DatasetTable) {
+        self.fields = table.fields
+        self.rows = table.rows
+        self.numbers = numbers
+    }
+
     /// The column's numbers' least and greatest, nil when it has none.
     func range(of column: Int) -> ClosedRange<Double>? {
         var low = Double.infinity, high = -Double.infinity

@@ -686,4 +686,110 @@ final class CubeAirPinch {
         }
     }
 }
+
+// MARK: - The What If tab
+
+/// Values tried, shown as such, never saved (profile §7.13.3; 5 Dec 2026,
+/// Frode): a number column raised or lowered by a percentage, for every row
+/// or one Colour group; several at once; the cube shows the tried values
+/// with the real ones as ghosts, and a badge says so.
+struct CubeWhatIfTab: View {
+    let id: String
+    let cube: DataCubes.Cube
+
+    var body: some View {
+        let cubes = DataCubes.shared
+        let table = cube.table
+        let numeric = table.fields.indices.filter { table.isNumeric($0) }
+        let groups = cube.colourKey.map(\.label)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Try values: a column raised or lowered, for every row or one colour group. Shown in the cube, never saved — folding the cube ends them.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(cube.whatIfs) { whatIf in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text(table.fields[whatIf.column].name)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                            Spacer()
+                            Button { cubes.removeWhatIf(id, whatIf.id) } label: { Image(systemName: "xmark") }
+                                .buttonBorderShape(.circle)
+                                .controlSize(.mini)
+                        }
+                        HStack(spacing: 6) {
+                            step("−10", -10, whatIf)
+                            step("−1", -1, whatIf)
+                            Text(whatIf.percent == 0 ? "as it is" : "\(whatIf.percent > 0 ? "+" : "−")\(Int(abs(whatIf.percent)))%")
+                                .font(.system(size: 14, weight: .semibold))
+                                .monospacedDigit()
+                                .frame(minWidth: 70)
+                            step("+1", 1, whatIf)
+                            step("+10", 10, whatIf)
+                        }
+                        if cube.colour != nil, !groups.isEmpty {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 4) {
+                                    chip("Every row", on: whatIf.group == nil) { cubes.setWhatIfGroup(id, whatIf.id, group: nil) }
+                                    ForEach(groups, id: \.self) { group in
+                                        chip(group, on: whatIf.group == group) { cubes.setWhatIfGroup(id, whatIf.id, group: group) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                }
+                Text("Try a column").font(.system(size: 13, weight: .semibold))
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(numeric, id: \.self) { column in
+                            chip(table.fields[column].name, on: false) { cubes.addWhatIf(id, column: column) }
+                        }
+                    }
+                }
+                if !cube.whatIfs.isEmpty {
+                    Button("Reset — back to the data as it is") { cubes.resetWhatIfs(id) }
+                        .controlSize(.small)
+                }
+                if cube.colour == nil {
+                    Text("Give a column Colour in Data Display to try values for one group only.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                if cube.form == .galaxy {
+                    Text("Galaxy shows the data as it is; tried values show in Scatter, Terrain and True Scale.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .frame(height: 760)
+    }
+
+    private func step(_ title: String, _ amount: Double, _ whatIf: DataCubes.WhatIf) -> some View {
+        Button(title) { DataCubes.shared.nudgeWhatIf(id, whatIf.id, by: amount) }
+            .font(.system(size: 12, weight: .semibold))
+            .controlSize(.small)
+            .buttonBorderShape(.capsule)
+    }
+
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .background(on ? Color.accentColor : Color.white.opacity(0.08), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+    }
+}
 #endif

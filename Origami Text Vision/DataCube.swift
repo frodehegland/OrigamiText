@@ -149,8 +149,15 @@ final class DataCubes {
         // The Shapes (5 Dec 2026, Frode): which form shows the data, and
         // each form's own settings.
         var form: CubeForm = .scatter
-        /// The Edit panel's tab: Data Display or Shapes.
+        /// The Edit panel's tab: Data Display, Shapes or What If.
         var shapesTab = false
+        var whatIfTab = false
+        /// What If (5 Dec 2026, Frode; profile §7.13.3): values tried,
+        /// shown as such, never saved — and the table they make.
+        var whatIfs: [WhatIf] = []
+        var whatIfTable: DatasetTable?
+        /// The table as shown: tried values where there are any.
+        var shownTable: DatasetTable { whatIfTable ?? table }
         var terrainBins = 30
         var terrainLog = false
         /// Terrain's height: the count of rows (false) or the mean of Y.
@@ -316,6 +323,16 @@ final class DataCubes {
         if let unit = settings.trueUnit.flatMap(TrueScaleUnit.init(rawValue:)) { cube.trueUnit = unit }
     }
 
+    /// One value tried: a number column raised or lowered by a percentage —
+    /// for every row, or only the rows of one colour group.
+    struct WhatIf: Identifiable, Equatable {
+        let id = UUID()
+        var column: Int
+        var percent: Double = 0
+        /// The Colour column's group it is tried for, nil for every row.
+        var group: String?
+    }
+
     /// A key entry being chosen for: a colour group's, or a shape group's.
     enum Picking: Equatable {
         case colour(String)
@@ -356,15 +373,13 @@ final class DataCubes {
     // MARK: Opening
 
     /// Reads the dataset and stands its cube at `place`, facing `toward`
-    /// (the reader's head). One already standing for the dataset is moved
-    /// there instead.
+    /// (the reader's head). One already standing stays where it is (5 Dec
+    /// 2026, Frode: the fists, one then the other, are the only way to move
+    /// it).
     func open(id: String, figure: LiquidDoc.DatasetFigure, url: URL,
               at place: SIMD3<Float>, toward head: SIMD3<Float>?, from origin: SIMD3<Float>? = nil) {
         if let origin { origins[id] = origin }
-        if let holder = holders[id] {
-            stand(holder, at: place, toward: head)
-            return
-        }
+        if holders[id] != nil { return }
         guard loading[id] == nil else { return }
         loading[id] = figure.title
         let placeholder = Entity()
@@ -690,7 +705,88 @@ final class DataCubes {
 
     func setShapesTab(_ id: String, _ shapes: Bool) {
         cubes[id]?.shapesTab = shapes
+        cubes[id]?.whatIfTab = false
         persist(id)
+    }
+
+    func setWhatIfTab(_ id: String) {
+        cubes[id]?.shapesTab = false
+        cubes[id]?.whatIfTab = true
+    }
+
+    // MARK: What If (5 Dec 2026, Frode; profile §7.13.3)
+
+    /// A number column to try: added at 0 %.
+    func addWhatIf(_ id: String, column: Int) {
+        guard var cube = cubes[id], cube.table.isNumeric(column) else { return }
+        cube.whatIfs.append(WhatIf(column: column))
+        cubes[id] = cube
+    }
+
+    /// Up or down by `step` percentage points (never below −100 %).
+    func nudgeWhatIf(_ id: String, _ whatIf: UUID, by step: Double) {
+        guard var cube = cubes[id], let at = cube.whatIfs.firstIndex(where: { $0.id == whatIf }) else { return }
+        cube.whatIfs[at].percent = max(-100, cube.whatIfs[at].percent + step)
+        cubes[id] = cube
+        tryValues(id)
+    }
+
+    /// For every row, or one colour group's.
+    func setWhatIfGroup(_ id: String, _ whatIf: UUID, group: String?) {
+        guard var cube = cubes[id], let at = cube.whatIfs.firstIndex(where: { $0.id == whatIf }) else { return }
+        cube.whatIfs[at].group = group
+        cubes[id] = cube
+        tryValues(id)
+    }
+
+    func removeWhatIf(_ id: String, _ whatIf: UUID) {
+        cubes[id]?.whatIfs.removeAll { $0.id == whatIf }
+        tryValues(id)
+    }
+
+    func resetWhatIfs(_ id: String) {
+        cubes[id]?.whatIfs = []
+        tryValues(id)
+    }
+
+    /// The tried table made again from the real one, and shown.
+    private func tryValues(_ id: String) {
+        guard var cube = cubes[id] else { return }
+        let active = cube.whatIfs.filter { $0.percent != 0 }
+        if active.isEmpty {
+            cube.whatIfTable = nil
+        } else {
+            let base = cube.table
+            var numbers = base.numbers
+            // The Colour column's groups, read from the real values.
+            let groups = cube.colour.map { Self.bins(base, column: $0, most: Self.categoryColours.count) }
+            for whatIf in active {
+                let factor = 1 + whatIf.percent / 100
+                let wanted = whatIf.group.flatMap { label in groups?.labels.firstIndex(of: label) }
+                if whatIf.group != nil && wanted == nil { continue }
+                numbers[whatIf.column] = numbers[whatIf.column].enumerated().map { row, value in
+                    guard let value else { return nil }
+                    if let wanted, groups?.perRow[row] != wanted { return value }
+                    return value * factor
+                }
+            }
+            cube.whatIfTable = DatasetTable(trying: numbers, in: base)
+        }
+        cubes[id] = cube
+        plot(id)
+        if let holder = holders[id] {
+            holder.findEntity(named: "whatIfBadge")?.isEnabled = cube.whatIfTable != nil
+        }
+    }
+
+    /// What the badge says: every value tried.
+    func whatIfSummary(_ cube: Cube) -> String {
+        cube.whatIfs.filter { $0.percent != 0 }.map { whatIf in
+            let sign = whatIf.percent > 0 ? "+" : "−"
+            let amount = "\(sign)\(Int(abs(whatIf.percent).rounded()))%"
+            let scope = whatIf.group.map { " (\($0))" } ?? ""
+            return "\(cube.table.fields[whatIf.column].name) \(amount)\(scope)"
+        }.joined(separator: " · ")
     }
 
     /// Another form for the data.
@@ -1265,6 +1361,13 @@ final class DataCubes {
         columns.isEnabled = false
         root.addChild(columns)
         editPanels[id] = columns
+        // What If's badge over the cube: tried values are said to be so.
+        let badge = Entity()
+        badge.name = "whatIfBadge"
+        badge.components.set(ViewAttachmentComponent(rootView: DataCubeWhatIfBadge(id: id)))
+        badge.components.set(BillboardComponent())
+        badge.isEnabled = false
+        holder.addChild(badge)
         let labels = Entity()
         labels.name = "labels"
         holder.addChild(labels)
@@ -1314,6 +1417,7 @@ final class DataCubes {
         }
         holder.addChild(frame)
         standEdgeTitles(id, in: holder, side: s)
+        placeBadge(holder, side: s)
         // Edit at the bottom-right front corner, just outside it; the
         // frame's controls under it.
 
@@ -1360,6 +1464,11 @@ final class DataCubes {
         for title in titles.children where abs(title.scale.x - k) > 0.001 {
             title.scale = SIMD3<Float>(repeating: k)
         }
+    }
+
+    /// The What If badge just above the cube's top.
+    private func placeBadge(_ holder: Entity, side s: Float) {
+        holder.findEntity(named: "whatIfBadge")?.position = [0, s / 2 + 0.08, 0]
     }
 
     /// The titles laid along the edges, each running the edge's way and
@@ -1462,7 +1571,9 @@ final class DataCubes {
     /// octahedra, drawn in one call.
     private func plot(_ id: String) {
         guard var cube = cubes[id], let holder = holders[id] else { return }
-        let table = cube.table
+        // Tried values where there are any (What If); the axes keep the real
+        // ranges, so a tried change shows as a move.
+        let table = cube.shownTable
         // The forms that are not a point per row (5 Dec 2026).
         switch cube.form {
         case .terrain:
@@ -1504,6 +1615,9 @@ final class DataCubes {
         let axisValues: [[Double?]] = cube.form == .galaxy && cube.galaxy != nil
             ? cube.galaxy!.coordinates
             : cube.axes.map { table.numbers[$0] }
+        // What If: where each point really is, as faint ghosts.
+        let ghostValues: [[Double?]]? = cube.whatIfTable != nil && cube.form == .scatter
+            ? cube.axes.map { cube.table.numbers[$0] } : nil
         cube.formSummary = cube.form == .galaxy
             ? "\(cube.galaxyColumns.count) columns → 3 components (\(Int(((cube.galaxy?.explained.reduce(0, +) ?? 0) * 100).rounded()))% of the spread)"
             : ""
@@ -1526,7 +1640,7 @@ final class DataCubes {
                 cube.shapeChoice[label] ?? min(index, Self.pointShapes.count - 1)
             }
         } ?? []
-        let sizeRange = cube.size.flatMap { table.range(of: $0) }
+        let sizeRange = cube.size.flatMap { cube.table.range(of: $0) }
         var positionsByGroup: [Int: [SIMD3<Float>]] = [:]
         var indicesByGroup: [Int: [UInt32]] = [:]
         // Flags (5 Dec 2026): each country's rows a quad wearing its flag,
@@ -1638,6 +1752,46 @@ final class DataCubes {
             material.faceCulling = .none
             points.addChild(ModelEntity(mesh: mesh, materials: [material]))
         }
+        // What If: each moved point's real place, a faint small ghost, so the
+        // tried change reads as a move from somewhere.
+        if let ghostValues {
+            let g = r * 0.7
+            let corners: [SIMD3<Float>] = [[g, 0, 0], [-g, 0, 0], [0, g, 0], [0, -g, 0], [0, 0, g], [0, 0, -g]]
+            let faces: [UInt32] = [0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5]
+            var ghostPositions: [SIMD3<Float>] = []
+            var ghostIndices: [UInt32] = []
+            var row = 0
+            while row < table.rows.count {
+                defer { row += stride }
+                // Only the points the trying moved.
+                var moved = false
+                var place = SIMD3<Float>()
+                var ok = true
+                for axis in 0..<3 {
+                    guard let real = ghostValues[axis][row] else { ok = false; break }
+                    if axisValues[axis][row] != real { moved = true }
+                    let range = ranges[axis]
+                    let span = range.upperBound - range.lowerBound
+                    let t = span > 0 ? Float((real - range.lowerBound) / span) : 0.5
+                    place[axis] = (t * 2 - 1) * half
+                }
+                guard ok, moved else { continue }
+                let base = UInt32(ghostPositions.count)
+                ghostPositions += corners.map { place + $0 }
+                ghostIndices += faces.map { base + $0 }
+            }
+            if !ghostPositions.isEmpty {
+                var descriptor = MeshDescriptor(name: "dataCubeGhosts")
+                descriptor.positions = MeshBuffers.Positions(ghostPositions)
+                descriptor.primitives = .triangles(ghostIndices)
+                if let mesh = try? MeshResource.generate(from: [descriptor]) {
+                    var material = UnlitMaterial(color: .white)
+                    material.blending = .transparent(opacity: .init(floatLiteral: 0.25))
+                    material.faceCulling = .none
+                    points.addChild(ModelEntity(mesh: mesh, materials: [material]))
+                }
+            }
+        }
         holder.addChild(points)
         pointsEntities[id] = points
     }
@@ -1739,10 +1893,11 @@ private struct DataCubeColumnsPanel: View {
                     // Two tabs (5 Dec 2026, Frode): the columns as they are
                     // shown, and the Shapes the data can take.
                     HStack(spacing: 6) {
-                        tab("Data Display", selected: !cube.shapesTab) { cubes.setShapesTab(id, false) }
+                        tab("Data Display", selected: !cube.shapesTab && !cube.whatIfTab) { cubes.setShapesTab(id, false) }
                         tab("Shapes", selected: cube.shapesTab) { cubes.setShapesTab(id, true) }
+                        tab("What If", selected: cube.whatIfTab) { cubes.setWhatIfTab(id) }
                         Spacer()
-                        Text(cube.shapesTab ? cube.form.title : "\(table.fields.count) columns")
+                        Text(cube.whatIfTab ? "not saved" : cube.shapesTab ? cube.form.title : "\(table.fields.count) columns")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                         // Done here too (5 Dec 2026): the panel can always be
                         // carried close by its bar.
@@ -1751,7 +1906,9 @@ private struct DataCubeColumnsPanel: View {
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                     }
-                    if cube.shapesTab {
+                    if cube.whatIfTab {
+                        CubeWhatIfTab(id: id, cube: cube)
+                    } else if cube.shapesTab {
                         CubeShapesTab(id: id, cube: cube)
                     } else {
                         // Twice as tall as it was (5 Dec 2026, Frode): about
@@ -2021,6 +2178,22 @@ private struct DataCubeEdgeTitle: View {
             .lineLimit(1)
             .minimumScaleFactor(0.3)
             .frame(width: CGFloat(side * 0.92 * DataCubes.pointsPerMetre))
+        }
+    }
+}
+
+/// Over the cube while values are tried: what, and that it is not saved.
+private struct DataCubeWhatIfBadge: View {
+    let id: String
+    var body: some View {
+        let cubes = DataCubes.shared
+        if let cube = cubes.cubes[id], cube.whatIfTable != nil {
+            Label("What if: \(cubes.whatIfSummary(cube)) — tried, not saved", systemImage: "wand.and.stars")
+                .font(.system(size: 15, weight: .semibold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.85), in: Capsule())
+                .foregroundStyle(.black)
         }
     }
 }
