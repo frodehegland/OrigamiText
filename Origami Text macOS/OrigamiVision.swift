@@ -4231,8 +4231,17 @@ final class VisionModel {
     }
     var datasetRequest: DatasetRequest?
     /// Places (5 Dec 2026, Frode: "an analysis of body text to extract
-    /// locations"): the reading whose named places should stand as a globe.
-    var placesRequest: String?
+    /// locations"): the reading whose named places should stand — as a
+    /// globe, or a flat map of their area (6 Dec 2026, Frode: "a map icon
+    /// next to the globe icon").
+    struct PlacesRequest: Equatable {
+        let docID: String
+        let asMap: Bool
+    }
+    var placesRequest: PlacesRequest?
+    /// The passage a pinched place turned its reading to, lit for three
+    /// seconds (6 Dec 2026, Frode): by reading, the paragraph's id.
+    var placeFlash: [String: String] = [:]
 
     @ObservationIgnored let figureGeometry = FigureGeometry()
 
@@ -7130,7 +7139,24 @@ struct VisionReaderView: View {
         model.asideCards.append(VisionModel.AsideCard(
             docID: card.docID, title: card.title, detail: card.detail, text: card.text,
             source: card.source, thumbnail: card.thumbnail, url: card.url, side: side))
+        // Kept in Liquid Space too (6 Dec 2026, Frode): an aside card is lost
+        // when the app quits; the concept is not.
+        LiquidSpace.shared.add(LiquidEntryContent(
+            type: "concept", title: card.title, docID: card.docID,
+            documentTitle: model.document(card.docID)?.title,
+            definition: card.text, source: card.source, url: card.url?.absoluteString), from: "aside")
         closeDotMenu()
+    }
+
+    /// Selected words gathered into Liquid Space as a passage: the reading,
+    /// the paragraph, the words and a little either side (6 Dec 2026).
+    private func addPassage(_ doc: LiquidDoc, paragraphID: String, _ selected: String,
+                            prefix: String?, suffix: String?) {
+        let words = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        LiquidSpace.shared.add(LiquidEntryContent(
+            type: "passage", title: words, docID: docID, documentTitle: doc.title, doi: doc.doi,
+            paragraph: paragraphID, quote: words, prefix: prefix, suffix: suffix), from: "selection")
     }
     @State private var dotMenuOpen = false
     /// The dot's centre in the reading's own space ("visionReader"),
@@ -8665,6 +8691,10 @@ struct VisionReaderView: View {
                         copySelectionCitation(doc, paragraph: paragraph, selected: selected)
                     },
                     onCopyLink: { copyParagraphLink(doc, paragraphID: paragraph.id) },
+                    placeOnGlobe: { selected in placeOnGlobe(selected) },
+                    onAddToLiquidSpace: { selected, prefix, suffix in
+                        addPassage(doc, paragraphID: paragraph.id, selected, prefix: prefix, suffix: suffix)
+                    },
                     dragCitation: { selected in
                         citationItem(doc, paragraph: paragraph, selected: selected)
                     },
@@ -8786,6 +8816,16 @@ struct VisionReaderView: View {
                     }
             }
         }
+        // A place pinched on a globe or map lands here: the passage lit for
+        // three seconds, then fading (6 Dec 2026, Frode).
+        .background {
+            if model.placeFlash[docID] == paragraph.id {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.yellow.opacity(0.32))
+                    .padding(-8)
+                    .transition(.opacity)
+            }
+        }
         .id(paragraph.id)   // the contents land here
     }
 
@@ -8882,6 +8922,13 @@ struct VisionReaderView: View {
             },
             onCopyLink: {
                 copyParagraphLink(doc, paragraphID: dot.paragraphID)
+                closeDotMenu()
+            },
+            onShowOnGlobe: placeOnGlobe(dot.text).map { found in
+                (found.title, { found.show(); closeDotMenu() })
+            },
+            onAddToLiquidSpace: {
+                addPassage(doc, paragraphID: dot.paragraphID, dot.text, prefix: dot.prefix, suffix: dot.suffix)
                 closeDotMenu()
             },
             onLift: {
@@ -9661,6 +9708,16 @@ struct VisionReaderView: View {
     /// Copy Link to Paragraph (3 Dec 2026), as on the Mac: the open link
     /// as an HTML anchor, a URL and plain text —
     /// `origamitext://open/<book>#<paragraph>`.
+    /// Show on Globe for some selected words (6 Dec 2026, Frode): when they
+    /// name a place standing on a globe or map in the room — this reading's
+    /// Places first — the menu's title for it and the choosing of it.
+    private func placeOnGlobe(_ selected: String) -> (title: String, show: () -> Void)? {
+        guard let match = DataCubes.shared.geographicMatch(for: selected, docID: docID) else { return nil }
+        return (match.isMap ? "Show on Map" : "Show on Globe", {
+            DataCubes.shared.select(match.id, index: match.index)
+        })
+    }
+
     private func copyParagraphLink(_ doc: LiquidDoc, paragraphID: String) {
         guard let link = OrigamiCitation.openURL(edition: doc.id, address: paragraphID),
               let url = URL(string: link) else { return }
@@ -11150,6 +11207,13 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
     let onCopyCitation: (String) -> Void
     /// Copy Link to Paragraph, from the selection's menu (3 Dec 2026).
     var onCopyLink: () -> Void = {}
+    /// Show on Globe (6 Dec 2026, Frode): for the selected words, the
+    /// item's title and its action when they name a place standing on a
+    /// globe or map in the room; nil otherwise.
+    var placeOnGlobe: ((String) -> (title: String, show: () -> Void)?)? = nil
+    /// Add to Liquid Space (6 Dec 2026): the words, with a little either
+    /// side, gathered as a passage.
+    var onAddToLiquidSpace: (String, String?, String?) -> Void = { _, _, _ in }
     /// A selection dragged out: the Copy Citation item for its words,
     /// joined to the drag (3 Dec 2026).
     var dragCitation: ((String) -> [String: Any])? = nil
@@ -11270,8 +11334,19 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
                                  image: UIImage(systemName: "balloon")) { _ in
                 parent.onFloat(pieces.selected, pieces.prefix, pieces.suffix)
             }
+            // Show on Globe, only when the words name a place standing on a
+            // globe or map (6 Dec 2026).
+            var place: [UIMenuElement] = []
+            if let found = parent.placeOnGlobe?(pieces.selected) {
+                place.append(UIAction(title: found.title,
+                                      image: UIImage(systemName: "globe.europe.africa")) { _ in found.show() })
+            }
+            let gather = UIAction(title: "Add to Liquid Space",
+                                  image: UIImage(systemName: "circle.hexagongrid")) { _ in
+                parent.onAddToLiquidSpace(pieces.selected, pieces.prefix, pieces.suffix)
+            }
             // Copy stands last — the reader's own verbs lead.
-            return UIMenu(children: [cite, highlight, note, float, link, copy])
+            return UIMenu(children: place + [gather, cite, highlight, note, float, link, copy])
         }
     }
 
@@ -11583,6 +11658,11 @@ private struct VisionSelectionMenu: View {
     var onCopyWithView: () -> Void = {}
     /// Copy Link to Paragraph — the Mac's paragraph link (3 Dec 2026).
     var onCopyLink: () -> Void = {}
+    /// Show on Globe (6 Dec 2026): its title and action, when the words
+    /// name a place standing on a globe or map.
+    var onShowOnGlobe: (title: String, show: () -> Void)? = nil
+    /// Add to Liquid Space (6 Dec 2026).
+    var onAddToLiquidSpace: () -> Void = {}
     let onLift: () -> Void
     /// Traverse (1 Dec 2026, Frode): the words' defined concept or
     /// Wikipedia entry at the centre of Traversal — nil, and not shown,
@@ -11643,6 +11723,10 @@ private struct VisionSelectionMenu: View {
             // own in the room.
             item("Lift", "arrow.up", action: onLift)
             item("Note\u{2026}", "square.and.pencil", action: onNote)
+            item("Add to Liquid Space", "circle.hexagongrid", action: onAddToLiquidSpace)
+            if let onShowOnGlobe {
+                item(onShowOnGlobe.title, "globe.europe.africa", action: onShowOnGlobe.show)
+            }
             Divider().padding(.horizontal, 10)
             if let quickAnswer {
                 Text(quickAnswer)

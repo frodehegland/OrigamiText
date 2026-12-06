@@ -2297,6 +2297,10 @@ struct EPUBMapView: View {
            // the cube's foot); Done while editing.
            ArmMenu.Chip(id: EPUBMapView.editCubeChipID, title: "Edit Cube", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside),
+           // Liquid Space (6 Dec 2026, Frode): always worn, wherever the
+           // reader is — the Tray, from reading or from the room.
+           ArmMenu.Chip(id: EPUBMapView.liquidSpaceChipID, title: "Liquid Space", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
            // Open Interatlas (5 Dec 2026, Frode: "on the users arm when the
            // globe is shown"), after Edit, only while a cube is a Globe.
            ArmMenu.Chip(id: EPUBMapView.openInteratlasChipID, title: "Open Interatlas", side: .left,
@@ -2378,7 +2382,8 @@ struct EPUBMapView: View {
     /// The chits a cube leaves on the arm: Fold Cube and Edit, and Open
     /// Interatlas while one is a globe.
     private var cubeChips: [String] {
-        [Self.foldCubeChipID, Self.editCubeChipID] + (DataCubes.shared.anyGlobe ? [Self.openInteratlasChipID] : [])
+        [Self.foldCubeChipID, Self.editCubeChipID, Self.liquidSpaceChipID]
+            + (DataCubes.shared.anyGlobe ? [Self.openInteratlasChipID] : [])
     }
 
     /// A data cube clears the room (5 Dec 2026, Frode: "hide all other
@@ -2413,6 +2418,8 @@ struct EPUBMapView: View {
             for id in [Self.foldCubeChipID, Self.editCubeChipID, Self.openInteratlasChipID] {
                 armMenu.setChipVisible(id, cubes.isShowing && cubeChips.contains(id))
             }
+            // Liquid Space is worn always.
+            armMenu.setChipVisible(Self.liquidSpaceChipID, true)
         }
         if !cubes.isShowing { armMenu.setChipTitle(Self.editCubeChipID, "Edit Cube") }
     }
@@ -2450,8 +2457,16 @@ struct EPUBMapView: View {
     /// (PlaceFinder), stood as a data cube in its Globe shape — sized by
     /// how often each is named, coloured by what kind of place it is.
     private func openPlacesGlobe() {
-        guard let docID = model.placesRequest else { return }
+        guard let request = model.placesRequest else { return }
         model.placesRequest = nil
+        let docID = request.docID
+        let form: CubeForm = request.asMap ? .map : .globe
+        // Standing already: it turns to the form asked for, where it stands.
+        let id = DataCubes.placesPrefix + docID
+        if DataCubes.shared.cubes[id] != nil {
+            DataCubes.shared.setForm(id, form)
+            return
+        }
         guard let doc = model.document(docID) else { return }
         let paragraphs = (doc.body ?? []).filter { $0.tableID == nil }.map { (id: $0.id, text: $0.text) }
         // The document's own record of where it is from, beside its text.
@@ -2462,22 +2477,78 @@ struct EPUBMapView: View {
         forward = simd_length(forward) > 1e-3 ? simd_normalize(forward) : [0, 0, -1]
         let place = (head?.position ?? [0, 1.5, 0]) + forward * 1.1 + SIMD3<Float>(0, -0.2, 0)
         let title = doc.title.isEmpty ? "this document" : doc.title
+        // The reading and its note just before the document's page, toward
+        // the reader — never behind it (6 Dec 2026, Frode).
+        let page = readerPanels.position(docID: docID)
+        let notePlace = page.map { page -> SIMD3<Float> in
+            var toward = (head?.position ?? page + [0, 0, 1]) - page
+            toward = simd_length(toward) > 1e-3 ? simd_normalize(toward) : [0, 0, 1]
+            return page + toward * 0.25
+        }
         DataCubes.shared.open(id: DataCubes.placesPrefix + docID, title: "Places in \(title)",
                               credit: "Places named in the text, found by Origami Text — places from Natural Earth and GeoNames (CC BY 4.0), the rest Apple Maps",
                               at: place, toward: head?.position,
-                              from: readerPanels.position(docID: docID),
+                              from: page,
                               emptyNote: "No places are named in \(title)",
+                              notePlace: notePlace,
                               configure: { cube in
                                   // Place, Latitude, Longitude, Mentions, Kind, Certainty.
-                                  cube.form = .globe
                                   cube.globeLat = 1
                                   cube.globeLon = 2
                                   cube.size = 3
                                   cube.colour = 4
-                              }) {
+                              },
+                              // The bar's Globe or Map, whatever was kept.
+                              finally: { cube in cube.form = form }) {
             let named = PlaceFinder.places(PlaceFinder.merge(PlaceFinder.names(in: paragraphs), metadata))
             let placed = await PlaceFinder.lookUp(named)
             return PlaceFinder.table(placed)
+        }
+    }
+
+    // MARK: Liquid Space (6 Dec 2026)
+
+    /// A reading as a Liquid Space entry: its id, title and DOI.
+    private func documentEntry(_ docID: String, title: String) -> LiquidEntryContent {
+        let doc = model.document(docID)
+        return LiquidEntryContent(type: "document", title: doc?.title.isEmpty == false ? doc?.title ?? title : title,
+                                  docID: docID, documentTitle: doc?.title, doi: doc?.doi)
+    }
+
+    private func addDocumentToLiquidSpace(_ docID: String, title: String, from origin: String) {
+        LiquidSpace.shared.add(documentEntry(docID, title: title), from: origin)
+    }
+
+    /// An entry pinched in the Tray: where it came from, opened — a passage
+    /// or a place at its paragraph, lit; a document; a link outside.
+    private func unfurlLiquidEntry(_ entry: LiquidEntry) {
+        let content = entry.content
+        if content.type == "place",
+           let match = DataCubes.shared.geographicMatch(for: content.title, docID: content.docID) {
+            DataCubes.shared.select(match.id, index: match.index)
+        }
+        if let docID = content.docID, model.document(docID) != nil {
+            turnReading(docID, to: content.paragraph)
+            return
+        }
+        if let link = content.url, let url = URL(string: link) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    /// A reading opened if it is not, turned to a paragraph and that
+    /// paragraph lit for three seconds (as a pinched place does).
+    private func turnReading(_ docID: String, to paragraph: String?) {
+        let opening = !model.openDocIDs.contains(docID)
+        if opening { model.roomReadingRequest = docID }
+        guard let paragraph else { return }
+        model.readerJump[docID] = paragraph
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(opening ? 1400 : 350))
+            withAnimation(.easeIn(duration: 0.25)) { model.placeFlash[docID] = paragraph }
+            try? await Task.sleep(for: .seconds(3))
+            guard model.placeFlash[docID] == paragraph else { return }
+            withAnimation(.easeOut(duration: 0.6)) { model.placeFlash[docID] = nil }
         }
     }
 
@@ -2509,8 +2580,19 @@ struct EPUBMapView: View {
         placeMention[key] = turn
         cubes.showPointNote(point.id, index: point.index,
                             text: passages.count > 1 ? "\(name) · \(turn + 1) of \(passages.count)" : name)
-        if !model.openDocIDs.contains(docID) { model.roomReadingRequest = docID }
-        model.readerJump[docID] = passages[turn]
+        let opening = !model.openDocIDs.contains(docID)
+        if opening { model.roomReadingRequest = docID }
+        let passage = passages[turn]
+        model.readerJump[docID] = passage
+        // The passage lit for three seconds once the page has turned to it
+        // (a reading still opening is given a moment more), then faded.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(opening ? 1400 : 350))
+            withAnimation(.easeIn(duration: 0.25)) { model.placeFlash[docID] = passage }
+            try? await Task.sleep(for: .seconds(3))
+            guard model.placeFlash[docID] == passage else { return }
+            withAnimation(.easeOut(duration: 0.6)) { model.placeFlash[docID] = nil }
+        }
     }
 
     /// Whether the toolbar was hidden before the 3D Lineage stood.
@@ -2648,6 +2730,8 @@ struct EPUBMapView: View {
     static let editCubeChipID = "map.arm.editCube"
     /// Open Interatlas: the globe handed over, as it stands.
     static let openInteratlasChipID = "map.arm.openInteratlas"
+    /// Liquid Space: the Tray, or put away — always worn.
+    static let liquidSpaceChipID = "map.arm.liquidSpace"
     /// Deselect: every chosen card let go, as the bar's Select ▸ None.
     static let deselectChipID = "map.arm.deselect"
     static let toolbarChipUnderside = false
@@ -3536,6 +3620,13 @@ struct EPUBMapView: View {
                 DragGesture(coordinateSpace: .global)
                     .targetedToAnyEntity()
                     .onChanged { value in
+                        // Liquid Space's sculpture (6 Dec 2026): a card to
+                        // its own place, the core with the whole of it.
+                        if LiquidSculpture.shared.owns(value.entity) {
+                            LiquidSculpture.shared.drag(value.entity, travel: value.convert(
+                                value.gestureValue.translation3D, from: .local, to: .scene))
+                            return
+                        }
                         // A data cube's post (5 Dec 2026): with the other
                         // hand a fist it turns the cube; else carries it.
                         if DataCubes.shared.cubeID(forPost: value.entity) != nil {
@@ -3595,6 +3686,10 @@ struct EPUBMapView: View {
                         // fight.
                     }
                     .onEnded { value in
+                        if LiquidSculpture.shared.owns(value.entity) {
+                            LiquidSculpture.shared.endDrag(value.entity)
+                            return
+                        }
                         if DataCubes.shared.cubeID(forPost: value.entity) != nil {
                             DataCubes.shared.endPost(value.entity)
                             return
@@ -4562,6 +4657,22 @@ struct EPUBMapView: View {
             DataCubes.shared.headPosition = { faceTurner.headPose()?.position }
             // Cubes kept in the community folder, as the room's frames are.
             DataCubes.shared.community = { [model] in model.index.folderURL }
+            // A mark pinched on a map is a point pinched on a globe.
+            DataCubes.shared.markPinched = { id, index in turnToPlace((id, index)) }
+            // Liquid Space (6 Dec 2026): its own root, never cleared with a
+            // journal's room; its store in the community folder.
+            content.add(LiquidSpace.shared.root)
+            LiquidSpace.shared.community = { [model] in model.index.folderURL }
+            LiquidSpace.shared.unfurl = { entry in unfurlLiquidEntry(entry) }
+            LiquidSpace.shared.headPose = { faceTurner.headPose().map { ($0.position, $0.forward) } }
+            LiquidSpace.shared.reload()
+            // Its Sculpture (step 2): cards reading from either side, and the
+            // room stepping back on asking — never over a cube's own clearing.
+            LiquidSculpture.shared.install(in: content)
+            LiquidSculpture.shared.headPosition = { faceTurner.headPose()?.position }
+            LiquidSculpture.shared.stepBackRoom = { on in
+                if !DataCubes.shared.clearsRoom { DataCubes.shared.clearRoom(on) }
+            }
             // Two pinches in the air scale and turn a cube (5 Dec 2026).
             cubeAirPinch.install(in: content)
             // The room's main axis for a shaken reading (16 Nov 2026): the
@@ -4726,6 +4837,7 @@ struct EPUBMapView: View {
             floorBandRight.install(in: content)
             floorDecadeLines.install(in: content)
             readerPanels.install(in: content)
+            readerPanels.headPosition = { faceTurner.headPose()?.position }
             asideCards.install(in: content)
             // A room just made has no readings open in it: any left listed
             // from a room closed with readings standing are let go, or
@@ -4842,6 +4954,8 @@ struct EPUBMapView: View {
                     fistChooser.hide()
                 },
                 move: { proposed, part in
+                    // Liquid Space's sculpture goes with whatever the fists carry.
+                    LiquidSculpture.shared.carry(by: proposed)
                     if DataCubes.shared.isShowing {
                         DataCubes.shared.carryAll(by: proposed)
                         return proposed
@@ -4903,6 +5017,11 @@ struct EPUBMapView: View {
             model.dismissSelectionsStamp += 1
             if let point = DataCubes.shared.globePoint(for: entity) {
                 turnToPlace(point)
+                return true
+            }
+            // A pinch on a sculpture's card chooses it (6 Dec 2026).
+            if LiquidSculpture.shared.owns(entity) {
+                LiquidSculpture.shared.tap(entity)
                 return true
             }
             return handleArmTap(on: entity)
@@ -7790,6 +7909,14 @@ struct EPUBMapView: View {
             }
             .help("Set Aside")
             .accessibilityLabel("Set Aside")
+            // Add to Liquid Space (6 Dec 2026): the document gathered.
+            let gathered = LiquidSpace.shared.holds(documentEntry(item.id, title: item.title))
+            Button { addDocumentToLiquidSpace(item.id, title: item.title, from: "card") } label: {
+                Image(systemName: gathered ? "circle.hexagongrid.fill" : "circle.hexagongrid")
+            }
+            .tint(gathered ? .accentColor : nil)
+            .help(gathered ? "In Liquid Space" : "Add to Liquid Space")
+            .accessibilityLabel("Add to Liquid Space")
             // While this card's Gather stands (2 Nov 2026): Select Gathered
             // chooses them all, so one drag carries the whole star. (Focus
             // is the card's own Focus, above it.)
@@ -12974,6 +13101,10 @@ struct EPUBMapView: View {
         case Self.foldCubeChipID:
             DataCubes.shared.foldAll()
             return true
+        case Self.liquidSpaceChipID:
+            LiquidSpace.shared.toggleTray(head: faceTurner.headPose().map { ($0.position, $0.forward) })
+            armMenu.setChipActive(Self.liquidSpaceChipID, LiquidSpace.shared.trayOpen)
+            return true
         case Self.openInteratlasChipID:
             // The globe to Interatlas, settings and all; the chit says so
             // for a moment when Interatlas could not take it.
@@ -15681,13 +15812,31 @@ struct ReaderPadBar: View {
                           ? (objecting ? "Send the 3D objects back into the page"
                                        : "3D Objects — every object in the document stood in the room, each one movable")
                           : "This document has no 3D objects")
-                // Places (5 Dec 2026, Frode): the places the text names,
-                // on a globe in the room.
+                // Places (5 Dec 2026, Frode): the places the text names, on a
+                // globe in the room — or, beside it, a flat map of just their
+                // area (6 Dec 2026, Frode). Either one standing, the other
+                // turns it.
+                let placesForm = DataCubes.shared.cubes[DataCubes.placesPrefix + docID]?.form
                 Button {
-                    model.placesRequest = docID
-                } label: { PadBarIcon(symbol: "globe.europe.africa", title: "Places", isOn: false) }
+                    model.placesRequest = .init(docID: docID, asMap: false)
+                } label: { PadBarIcon(symbol: "globe.europe.africa", title: "Globe", isOn: placesForm == .globe) }
                     .buttonStyle(.plain).modifier(PadBarHover())
-                    .help("Places — every place the document names, on a globe in the room")
+                    .help("Globe — every place the document names, on a globe in the room")
+                Button {
+                    model.placesRequest = .init(docID: docID, asMap: true)
+                } label: { PadBarIcon(symbol: "map", title: "Map", isOn: placesForm == .map) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .help("Map — every place the document names, on a flat map of just their area")
+                // Add to Liquid Space (6 Dec 2026): this reading gathered.
+                let readingEntry = LiquidEntryContent(
+                    type: "document", title: model.document(docID)?.title ?? "Document", docID: docID,
+                    documentTitle: model.document(docID)?.title, doi: model.document(docID)?.doi)
+                let gathered = LiquidSpace.shared.holds(readingEntry)
+                Button {
+                    LiquidSpace.shared.add(readingEntry, from: "bar")
+                } label: { PadBarIcon(symbol: "circle.hexagongrid", title: "Liquid", isOn: gathered) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .help(gathered ? "In Liquid Space" : "Add to Liquid Space")
                 separator
                 let referencing = model.referencedReadings.contains(docID)
                 Button {
@@ -16581,6 +16730,31 @@ final class ReaderPanels {
             MainActor.assumeIsolated {
                 self?.snapFlatPanels()
                 self?.layEndnoteLines()
+                self?.showFacingSides()
+            }
+        }
+    }
+
+    // MARK: Cards read from either side (6 Dec 2026, Frode)
+
+    /// Where the reader's head is — set by the room.
+    var headPosition: () -> SIMD3<Float>? = { nil }
+    /// Cards with a face each way ("front" and "back" children): the one
+    /// turned to the reader shows.
+    private var twoSided: [Entity] = []
+
+    /// Each frame, each two-sided card shows the face toward the reader —
+    /// the edge titles' way on the data cubes.
+    private func showFacingSides() {
+        guard !twoSided.isEmpty else { return }
+        twoSided.removeAll { $0.parent == nil }
+        guard let head = headPosition() else { return }
+        for card in twoSided {
+            let facing = simd_dot(card.convert(direction: [0, 0, 1], to: nil),
+                                  head - card.position(relativeTo: nil)) >= 0
+            for face in card.children where face.name == "front" || face.name == "back" {
+                let show = (face.name == "front") == facing
+                if face.isEnabled != show { face.isEnabled = show }
             }
         }
     }
@@ -17602,10 +17776,12 @@ final class ReaderPanels {
     var behindCards: (_ docID: String) -> [(card: ExpandCard, age: Float, scale: Float)] = { _ in [] }
 
     /// Citations Behind on or off for a reading: its cited works stand behind
-    /// the page, in rows across a breadth a little wider than the page, each
-    /// further back the older it is — the newest a hand's breadth behind, the
-    /// oldest a metre and a half — so a glance past the page reads how far
-    /// back its sources go. Each is carried like any Expand card.
+    /// the page, in rows across twice the page's breadth, each further back
+    /// the older it is — the newest 35 cm behind, the oldest two and a half
+    /// metres — so a glance past the page reads how far back its sources go.
+    /// Each is carried like any Expand card. (More room behind since 6 Dec
+    /// 2026, Frode: "the cited documents should have more space behind the
+    /// document" — was a third wider than the page, 10 cm to 1.5 m back.)
     func setCitationsBehind(docID: String, on: Bool) {
         let key = docID + "|behind"
         guard let root = roots[docID] else { return }
@@ -17619,16 +17795,18 @@ final class ReaderPanels {
         let top = bounds.max.y.isFinite ? bounds.max.y : 0.3
         let cards = behindCards(docID).sorted { $0.age < $1.age }
         guard !cards.isEmpty else { return }
-        // A grid a third wider than the page, newest first; depth tells age.
-        let columns = max(1, Int((pageWidth * 1.35 / 0.24).rounded(.down)))
-        let spanX = pageWidth * 1.35
+        // A grid twice the page's breadth, newest first; depth tells age.
+        let columns = max(1, Int((pageWidth * 2 / 0.32).rounded(.down)))
+        let spanX = pageWidth * 2
         var made: [Entity] = []
         for (index, entry) in cards.enumerated() {
             let column = index % columns, row = index / columns
             let x = columns == 1 ? 0 : (Float(column) / Float(columns - 1) - 0.5) * spanX
-            let y = top - 0.08 - Float(row % 5) * 0.16
-            let z = -(0.1 + entry.age * 1.4)
-            let entity = makeExpandEntity(entry.card, key: key)
+            let y = top - 0.04 - Float(row % 5) * 0.22
+            let z = -(0.35 + entry.age * 2.15)
+            // Read from behind too (6 Dec 2026, Frode: "needs to be readable
+            // from the back as well"): a face each way.
+            let entity = makeTwoSidedExpandEntity(entry.card, key: key)
             entity.position = [x, y, z]
             entity.scale = SIMD3<Float>(repeating: entry.scale)
             root.addChild(entity)
@@ -17645,7 +17823,33 @@ final class ReaderPanels {
     private func makeExpandEntity(_ card: ExpandCard, key: String) -> Entity {
         let entity = Entity()
         entity.name = "expand." + card.id
-        let actions = ExpandActions(
+        entity.components.set(ViewAttachmentComponent(rootView: card.view(expandActions(entity, key: key))))
+        return entity
+    }
+
+    /// An Expand card with a face each way, both answering for the one
+    /// entity: the back turned about its upright, so it reads left to right
+    /// from behind; `showFacingSides` shows the one the reader faces.
+    private func makeTwoSidedExpandEntity(_ card: ExpandCard, key: String) -> Entity {
+        let entity = Entity()
+        entity.name = "expand." + card.id
+        let actions = expandActions(entity, key: key)
+        for (name, turn) in [("front", simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)),
+                             ("back", simd_quatf(angle: .pi, axis: [0, 1, 0]))] {
+            let face = Entity()
+            face.name = name
+            face.orientation = turn
+            face.components.set(ViewAttachmentComponent(rootView: card.view(actions)))
+            face.isEnabled = name == "front"
+            entity.addChild(face)
+        }
+        twoSided.append(entity)
+        return entity
+    }
+
+    /// What an Expand card's view may ask of the room, for `entity`.
+    private func expandActions(_ entity: Entity, key: String) -> ExpandActions {
+        ExpandActions(
             drag: { [weak self, weak entity] travel, ended in
                 guard let self, let entity else { return }
                 self.moveExpanded(entity, travel: travel, ended: ended)
@@ -17672,8 +17876,6 @@ final class ReaderPanels {
                 guard let self, let entity else { return }
                 self.resizeFrame(of: key, holding: entity, travel: travel, ended: ended)
             })
-        entity.components.set(ViewAttachmentComponent(rootView: card.view(actions)))
-        return entity
     }
 
     /// A picture's card, by its asset, as Pictures makes it.

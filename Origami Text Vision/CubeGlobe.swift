@@ -143,7 +143,7 @@ extension DataCubes {
 
     /// The first globe standing: Interatlas shows one dataset at a time.
     var firstGlobeID: String? {
-        cubes.values.filter { $0.form == .globe }.map(\.id).sorted().first
+        cubes.values.filter { $0.isGeographic }.map(\.id).sorted().first
     }
 
     /// Hands the globe to Interatlas, settings and all, and says whether

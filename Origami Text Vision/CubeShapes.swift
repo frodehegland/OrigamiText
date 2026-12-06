@@ -23,7 +23,7 @@ import UIKit
 /// One way the cube shows its data.
 enum CubeForm: String, CaseIterable, Codable, Identifiable {
     // In the order to be tried.
-    case scatter, terrain, galaxy, trueScale, globe
+    case scatter, terrain, galaxy, trueScale, globe, map
     case axisRods, timeCube, city, corridor, shelves, lifelines, morph, web
 
     var id: String { rawValue }
@@ -35,6 +35,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
         case .galaxy: "Galaxy"
         case .trueScale: "True Scale"
         case .globe: "Globe"
+        case .map: "Map"
         case .axisRods: "Grabbable Axes"
         case .timeCube: "Space-Time Cube"
         case .city: "Data City"
@@ -53,6 +54,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
         case .galaxy: "Many columns at once: their three principal components on the axes."
         case .trueScale: "Each row a box at its real size, in a hall, beside a person and a metre rule."
         case .globe: "Each row at its latitude and longitude on the Earth — colour, size and shape from Data Display."
+        case .map: "Each row on a flat map of just its area — a town, a region — from Apple Maps; colour and size from Data Display."
         case .axisRods: "Each column a rod to pick up and combine."
         case .timeCube: "Two columns on the floor, time rising through the room."
         case .city: "Categories as districts, groups as buildings."
@@ -71,6 +73,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
         case .galaxy: "sparkles"
         case .trueScale: "ruler"
         case .globe: "globe.europe.africa"
+        case .map: "map"
         case .axisRods: "line.3.crossed.swirl.circle"
         case .timeCube: "clock"
         case .city: "building.2"
@@ -83,7 +86,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Made, and offered; the rest are listed and dimmed.
-    var isBuilt: Bool { [.scatter, .terrain, .galaxy, .trueScale, .globe].contains(self) }
+    var isBuilt: Bool { [.scatter, .terrain, .galaxy, .trueScale, .globe, .map].contains(self) }
 }
 
 /// True Scale's unit for the columns it reads.
@@ -405,7 +408,7 @@ enum CubeShapes {
         \(columns)
 
         Answer with ONE JSON object and nothing else. Keys (all optional; use column names exactly as listed):
-        "form": one of "scatter", "terrain", "galaxy", "trueScale", "globe"
+        "form": one of "scatter", "terrain", "galaxy", "trueScale", "globe", "map" (map: a small area — a town, a region)
         "x", "y", "z": number columns for the axes (scatter; terrain uses x and z as its floor and y, if given, as the height's mean)
         "size": a number column; "colour": any column; "shape": any column; "flag": a countries column
         "terrainBins": 10 to 80; "terrainLog": true or false
@@ -567,7 +570,7 @@ struct CubeShapesTab: View {
                 Text("At 1:1 — the cube cannot be scaled in this shape. Colour from Data Display.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
-        case .globe:
+        case .globe, .map:
             VStack(alignment: .leading, spacing: 8) {
                 columnRow("Latitude", selected: cube.globeLat, numeric: numeric) { c in cubes.updateForm(id) { $0.globeLat = c } }
                 columnRow("Longitude", selected: cube.globeLon, numeric: numeric) { c in cubes.updateForm(id) { $0.globeLon = c } }
@@ -578,6 +581,17 @@ struct CubeShapesTab: View {
                 }
                 Text("A column of countries, cities or regions places each row by name when latitude or longitude is None.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
+                if cube.form == .map {
+                    HStack(spacing: 6) {
+                        Text("Map").font(.system(size: 12, weight: .semibold)).frame(width: 52, alignment: .leading)
+                        chip("Standard", on: cube.mapStyle == .standard) { cubes.updateForm(id) { $0.mapStyle = .standard } }
+                        chip("Satellite", on: cube.mapStyle == .imagery) { cubes.updateForm(id) { $0.mapStyle = .imagery } }
+                        chip("Hybrid", on: cube.mapStyle == .hybrid) { cubes.updateForm(id) { $0.mapStyle = .hybrid } }
+                        chip(cube.mapFlat ? "Stand Up" : "Lay Flat", on: false) { cubes.updateForm(id) { $0.mapFlat.toggle() } }
+                    }
+                    Text("Apple Maps, fetched as it opens. Pinch a mark for its place.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
                 Text("Turned by the hands as the cube is. Open Interatlas, on the arm, carries it there as it stands.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }

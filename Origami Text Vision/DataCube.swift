@@ -183,6 +183,12 @@ final class DataCubes {
         /// region — found in the gazetteer (5 Dec 2026), used when there
         /// are no latitude and longitude columns.
         var globePlace: Int?
+        /// Map (6 Dec 2026, Frode: "draw maps in rectangles on the fly"):
+        /// Apple Maps' look, and whether it lies flat like a paper map.
+        var mapStyle: CubeMapStyle = .standard
+        var mapFlat = false
+        /// Whether the form puts rows on the Earth, by place.
+        var isGeographic: Bool { form == .globe || form == .map }
         /// A line saying what the form shows now.
         var formSummary = ""
         /// Ask: the model working, and what it last said.
@@ -249,6 +255,8 @@ final class DataCubes {
         var lat: String?
         var lon: String?
         var place: String?
+        var mapStyle: String?
+        var mapFlat: Bool?
     }
     /// What the copied line begins with — what Author looks for in a Note.
     static let visualSettingsPrefix = "Origami Text cube view: "
@@ -275,9 +283,11 @@ final class DataCubes {
             trueDepth: cube.form == .trueScale ? name(cube.trueDepth) : nil,
             trueUnit: cube.form == .trueScale ? cube.trueUnit.rawValue : nil,
             trueOrder: cube.form == .trueScale ? name(cube.trueOrder) : nil,
-            lat: cube.form == .globe ? name(cube.globeLat) : nil,
-            lon: cube.form == .globe ? name(cube.globeLon) : nil,
-            place: cube.form == .globe ? name(cube.globePlace) : nil)
+            lat: cube.isGeographic ? name(cube.globeLat) : nil,
+            lon: cube.isGeographic ? name(cube.globeLon) : nil,
+            place: cube.isGeographic ? name(cube.globePlace) : nil,
+            mapStyle: cube.form == .map ? cube.mapStyle.rawValue : nil,
+            mapFlat: cube.form == .map && cube.mapFlat ? true : nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(settings), let json = String(data: data, encoding: .utf8) else { return nil }
@@ -348,7 +358,9 @@ final class DataCubes {
         if let c = numeric(settings.lat) { cube.globeLat = c }
         if let c = numeric(settings.lon) { cube.globeLon = c }
         if let c = column(settings.place), !table.isNumeric(c) { cube.globePlace = c }
-        if cube.form == .globe { guessGlobeColumns(&cube) }
+        if let style = settings.mapStyle.flatMap(CubeMapStyle.init(rawValue:)) { cube.mapStyle = style }
+        if let flat = settings.mapFlat { cube.mapFlat = flat }
+        if cube.isGeographic { guessGlobeColumns(&cube) }
     }
 
     /// Globe's columns, where none are chosen: a number column named for
@@ -427,9 +439,16 @@ final class DataCubes {
     @ObservationIgnored private var pointsEntities: [String: Entity] = [:]
     /// Each globe's points as drawn, for Open Interatlas (CubeGlobe.swift).
     @ObservationIgnored var globeExports: [String: GlobeExport] = [:]
+    /// Bumped each time a map's marks are drawn again — what its panel
+    /// watches, the exports themselves being unobserved.
+    var mapRevision: [String: Int] = [:]
+    /// A map's word over a pinched mark: the mark, and what it says.
+    var mapNotes: [String: (index: Int, text: String)] = [:]
+    /// A mark pinched on a map — the room turns its reading (set by the room).
+    @ObservationIgnored var markPinched: (String, Int) -> Void = { _, _ in }
 
     /// Whether any cube stands as a globe — the arm offers Open Interatlas.
-    var anyGlobe: Bool { cubes.values.contains { $0.form == .globe } }
+    var anyGlobe: Bool { cubes.values.contains { $0.isGeographic } }
 
     /// Whether the room steps aside (5 Dec 2026, Frode: "leave the document
     /// open when the globe is open, only the data cube should close the
@@ -437,7 +456,7 @@ final class DataCubes {
     /// read is a globe already.
     var clearsRoom: Bool {
         guard isShowing else { return false }
-        return cubes.values.contains { $0.form != .globe }
+        return cubes.values.contains { !$0.isGeographic }
             || loading.keys.contains { !$0.hasPrefix(Self.placesPrefix) }
     }
     /// The id a reading's Places globe takes: this, then the reading's id.
@@ -460,6 +479,10 @@ final class DataCubes {
     /// A word over a pinched point — its name, and which mention — that
     /// stays until another point is pinched or the globe is drawn again.
     func showPointNote(_ id: String, index: Int, text: String) {
+        if cubes[id]?.form == .map {
+            mapNotes[id] = (index, text)
+            return
+        }
         guard let points = pointsEntities[id], let export = globeExports[id],
               export.places.indices.contains(index) else { return }
         points.findEntity(named: "globePointNote")?.removeFromParent()
@@ -470,6 +493,49 @@ final class DataCubes {
         let at = export.places[index]
         note.position = at + simd_normalize(at) * 0.03
         points.addChild(note)
+    }
+
+    /// The globe or map standing that shows the place some selected words
+    /// name (6 Dec 2026, Frode: "Show on Globe"): the reading's own Places
+    /// first, then any other; the words as a place's name, or a place's name
+    /// as a word within them, the longest such.
+    func geographicMatch(for text: String, docID: String?) -> (id: String, index: Int, isMap: Bool)? {
+        let words = PlaceFinder.fold(PlaceFinder.clean(text))
+        guard !words.isEmpty else { return nil }
+        let own = docID.map { Self.placesPrefix + $0 }
+        let order = cubes.values.filter(\.isGeographic).map(\.id).sorted { a, _ in a == own }
+        for id in order {
+            guard let export = globeExports[id], let cube = cubes[id] else { continue }
+            let names = export.labels.map { PlaceFinder.fold($0) }
+            if let exact = names.firstIndex(of: words) { return (id, exact, cube.form == .map) }
+            let padded = " " + String(words.map { $0.isLetter || $0.isNumber ? $0 : " " }) + " "
+            let within = names.indices.filter { names[$0].count > 1 && padded.contains(" " + names[$0] + " ") }
+            if let best = within.max(by: { names[$0].count < names[$1].count }) { return (id, best, cube.form == .map) }
+        }
+        return nil
+    }
+
+    /// A place chosen from the reading (Show on Globe): on a globe the Earth
+    /// turns to bring it before the cube's front, a yellow halo stands on it
+    /// and its name over it; on a map its mark is ringed and named.
+    func select(_ id: String, index: Int) {
+        guard let export = globeExports[id], export.places.indices.contains(index), let cube = cubes[id] else { return }
+        let name = export.labels.indices.contains(index) ? export.labels[index] : ""
+        showPointNote(id, index: index, text: name)
+        guard cube.form == .globe, let points = pointsEntities[id] else { return }
+        points.findEntity(named: "globePointHalo")?.removeFromParent()
+        let at = export.places[index]
+        let r = max(0.0018, cube.side * 0.004)
+        var material = UnlitMaterial(color: UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 1))
+        material.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+        let halo = ModelEntity(mesh: .generateSphere(radius: max(r * 3, 0.006)), materials: [material])
+        halo.name = "globePointHalo"
+        halo.position = at
+        points.addChild(halo)
+        // The Earth turned about its axis so the place faces the front.
+        var turned = points.transform
+        turned.rotation = simd_quatf(angle: -Float(export.lon[index] * .pi / 180), axis: [0, 1, 0])
+        points.move(to: turned, relativeTo: points.parent, duration: 0.8, timingFunction: .easeInOut)
     }
 
     /// A row's words in a column, by name — what a pinched point reads.
@@ -510,10 +576,13 @@ final class DataCubes {
     /// A cube stood from a table made some other way — the places a
     /// reading names (5 Dec 2026, PlaceFinder). `configure` sets it up
     /// before any saved settings; `emptyNote` says why nothing stands when
-    /// the table comes back empty.
+    /// the table comes back empty; `notePlace` is where the reading and
+    /// that note stand, when not where the cube will (6 Dec 2026, Frode:
+    /// "show the dialog in front of the document not behind it").
     func open(id: String, title: String, credit: String?, view: String? = nil,
               at place: SIMD3<Float>, toward head: SIMD3<Float>?, from origin: SIMD3<Float>? = nil,
-              emptyNote: String? = nil, configure: ((inout Cube) -> Void)? = nil,
+              emptyNote: String? = nil, notePlace: SIMD3<Float>? = nil,
+              configure: ((inout Cube) -> Void)? = nil, finally: ((inout Cube) -> Void)? = nil,
               load: @escaping @Sendable () async -> DatasetTable?) {
         if let origin { origins[id] = origin }
         if holders[id] != nil { return }
@@ -522,7 +591,7 @@ final class DataCubes {
         let placeholder = Entity()
         placeholder.components.set(ViewAttachmentComponent(rootView: DataCubeLoading(title: title)))
         root.addChild(placeholder)
-        stand(placeholder, at: place, toward: head)
+        stand(placeholder, at: notePlace ?? place, toward: head)
         Task { @MainActor in
             let loaded = await Task.detached(priority: .userInitiated) { () -> (DatasetTable, [String], Set<Int>)? in
                 guard let table = await load() else { return nil }
@@ -574,6 +643,8 @@ final class DataCubes {
                 Self.apply(saved.settings, to: &cube)
                 cube.shapesTab = saved.shapesTab ?? false
             }
+            // What the reader asked for as they opened it wins over all.
+            finally?(&cube)
             cubes[id] = cube
             build(id, at: place, toward: head)
             // Its size by the hands, as it was.
@@ -973,7 +1044,7 @@ final class DataCubes {
                 cube.trueUnit = name.contains("mm") ? .mm : (name.contains("cm") ? .cm : .m)
             }
         }
-        if form == .globe { Self.guessGlobeColumns(&cube) }
+        if form == .globe || form == .map { Self.guessGlobeColumns(&cube) }
         cubes[id] = cube
         plot(id)
     }
@@ -1040,11 +1111,11 @@ final class DataCubes {
             holder.setScale([1, 1, 1], relativeTo: nil)
         }
         // A globe has no axes: no titles on its edges, no choosers.
-        let axes = !trueScale && cube.form != .globe
+        let axes = !trueScale && !cube.isGeographic
         holder.findEntity(named: "edgeTitles")?.isEnabled = axes && !cube.editing
         holder.findEntity(named: "labels")?.isEnabled = axes && cube.editing
         for axis in 0..<3 {
-            holder.findEntity(named: "chooser\(axis)")?.isEnabled = cube.form != .globe && cube.editing
+            holder.findEntity(named: "chooser\(axis)")?.isEnabled = !cube.isGeographic && cube.editing
         }
         if trueScale {
             holder.findEntity(named: "frame")?.components.set(OpacityComponent(opacity: 0))
@@ -1374,6 +1445,8 @@ final class DataCubes {
 
     private static func staysWithCube(_ entity: Entity, root: Entity) -> Bool {
         if entity === root || entity.name.hasPrefix("arm.menu") { return true }
+        // Liquid Space stands through everything (6 Dec 2026).
+        if entity.name == LiquidSpace.rootName { return true }
         if let anchor = entity as? AnchorEntity, case .hand = anchor.anchoring.target { return true }
         return false
     }
@@ -1719,7 +1792,7 @@ final class DataCubes {
         // Outside Edit the titles stand where the edges are; in Edit the
         // edges themselves, and the axis labels beside them.
         // A globe has no axes to title or choose.
-        let axes = cube.form != .globe
+        let axes = !cube.isGeographic
         holder.findEntity(named: "edgeTitles")?.isEnabled = axes && !cube.editing
         holder.findEntity(named: "labels")?.isEnabled = axes && cube.editing
         for axis in 0..<3 {
@@ -1831,16 +1904,18 @@ final class DataCubes {
         // on an Earth filling the frame — and every point as drawn, kept for
         // Open Interatlas.
         let globe = cube.form == .globe
+        // A map takes its rows as a globe does, then draws them flat.
+        let geo = cube.isGeographic
         let globeRadius = cube.side / 2 * 0.9
         var export = GlobeExport()
-        let labelColumn = globe ? (cube.globePlace ?? Self.labelColumn(table)) : nil
+        let labelColumn = geo ? (cube.globePlace ?? Self.labelColumn(table)) : nil
         var placeAt: [String: (lat: Double, lon: Double)?] = [:]
         var row = 0
         while row < table.rows.count {
             defer { row += stride }
             var place = SIMD3<Float>()
             var latLon: (lat: Double, lon: Double)?
-            if globe {
+            if geo {
                 var at: (lat: Double, lon: Double)?
                 if let latColumn = cube.globeLat, let lonColumn = cube.globeLon {
                     if let lat = table.numbers[latColumn][row], let lon = table.numbers[lonColumn][row] { at = (lat, lon) }
@@ -1949,7 +2024,7 @@ final class DataCubes {
         cube.colourKey = colourBins.map { Array(zip($0.labels, swatches)).map { (label: $0.0, color: $0.1) } } ?? []
         cube.shapeKey = shapeBins?.labels ?? []
         cube.flaggedRows = flagged
-        if globe {
+        if geo {
             if let lat = cube.globeLat, let lon = cube.globeLon {
                 cube.formSummary = "\(shown.formatted()) rows on the Earth · \(table.fields[lat].name), \(table.fields[lon].name)"
             } else if let place = cube.globePlace {
@@ -1970,6 +2045,21 @@ final class DataCubes {
         cubes[id] = cube
         pointsEntities[id]?.removeFromParent()
         pointsEntities[id] = nil
+        if cube.form == .map {
+            // The map in a rectangle, standing in the cube's frame or lying
+            // flat at its foot; its marks are SwiftUI's (CubeMap.swift).
+            let panel = Entity()
+            panel.name = "points"
+            panel.components.set(ViewAttachmentComponent(rootView: CubeMapPanel(id: id)))
+            if cube.mapFlat {
+                panel.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+                panel.position = [0, -cube.side / 2, 0]
+            }
+            holder.addChild(panel)
+            pointsEntities[id] = panel
+            mapRevision[id, default: 0] += 1
+            return
+        }
         guard !positionsByGroup.isEmpty || !flagPositions.isEmpty || globe else { return }
         let points = Entity()
         points.name = "points"
