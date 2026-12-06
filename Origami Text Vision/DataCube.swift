@@ -123,6 +123,11 @@ final class DataCubes {
         var size: Int?
         var colour: Int?
         var shape: Int?
+        /// The shape every point takes (5 Dec 2026, Frode: "change the shape
+        /// of all nodes as a setting, unless other settings override"):
+        /// an index into `pointShapes`. Object Shape's groups and Flag's
+        /// countries override it.
+        var pointShape = 0
         /// The column whose countries each point wears as its flag (5 Dec
         /// 2026, Frode), and the columns that name countries at all — the
         /// only ones offered Flag.
@@ -170,6 +175,14 @@ final class DataCubes {
         var trueDepth: Int?
         var trueOrder: Int?
         var trueUnit: TrueScaleUnit = .cm
+        /// Globe (5 Dec 2026, Frode): the columns holding each row's
+        /// latitude and longitude, in degrees.
+        var globeLat: Int?
+        var globeLon: Int?
+        /// Or a column naming each row's place — a country, a city, a
+        /// region — found in the gazetteer (5 Dec 2026), used when there
+        /// are no latitude and longitude columns.
+        var globePlace: Int?
         /// A line saying what the form shows now.
         var formSummary = ""
         /// Ask: the model working, and what it last said.
@@ -219,6 +232,8 @@ final class DataCubes {
         var side: Float?
         var colourChoice: [String: Int]?
         var shapeChoice: [String: Int]?
+        /// The shape every point takes.
+        var pointShape: Int?
         // The Shapes (5 Dec 2026).
         var form: String?
         var terrainBins: Int?
@@ -230,6 +245,10 @@ final class DataCubes {
         var trueDepth: String?
         var trueUnit: String?
         var trueOrder: String?
+        // Globe (5 Dec 2026).
+        var lat: String?
+        var lon: String?
+        var place: String?
     }
     /// What the copied line begins with — what Author looks for in a Note.
     static let visualSettingsPrefix = "Origami Text cube view: "
@@ -245,6 +264,7 @@ final class DataCubes {
             side: (cube.side * 100).rounded() / 100,
             colourChoice: cube.colourChoice.isEmpty ? nil : cube.colourChoice,
             shapeChoice: cube.shapeChoice.isEmpty ? nil : cube.shapeChoice,
+            pointShape: cube.pointShape == 0 ? nil : cube.pointShape,
             form: cube.form == .scatter ? nil : cube.form.rawValue,
             terrainBins: cube.form == .terrain ? cube.terrainBins : nil,
             terrainLog: cube.form == .terrain ? cube.terrainLog : nil,
@@ -254,7 +274,10 @@ final class DataCubes {
             trueHeight: cube.form == .trueScale ? name(cube.trueHeight) : nil,
             trueDepth: cube.form == .trueScale ? name(cube.trueDepth) : nil,
             trueUnit: cube.form == .trueScale ? cube.trueUnit.rawValue : nil,
-            trueOrder: cube.form == .trueScale ? name(cube.trueOrder) : nil)
+            trueOrder: cube.form == .trueScale ? name(cube.trueOrder) : nil,
+            lat: cube.form == .globe ? name(cube.globeLat) : nil,
+            lon: cube.form == .globe ? name(cube.globeLon) : nil,
+            place: cube.form == .globe ? name(cube.globePlace) : nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(settings), let json = String(data: data, encoding: .utf8) else { return nil }
@@ -306,6 +329,7 @@ final class DataCubes {
         if cube.shape != nil, let picks = settings.shapeChoice {
             cube.shapeChoice = picks.filter { pointShapes.indices.contains($0.value) }
         }
+        if let shape = settings.pointShape, pointShapes.indices.contains(shape) { cube.pointShape = shape }
         // The Shapes.
         if let form = settings.form.flatMap(CubeForm.init(rawValue:)), form.isBuilt { cube.form = form }
         if let bins = settings.terrainBins { cube.terrainBins = min(max(bins, 6), 120) }
@@ -321,6 +345,42 @@ final class DataCubes {
         if let c = numeric(settings.trueDepth) { cube.trueDepth = c }
         if let c = numeric(settings.trueOrder) { cube.trueOrder = c }
         if let unit = settings.trueUnit.flatMap(TrueScaleUnit.init(rawValue:)) { cube.trueUnit = unit }
+        if let c = numeric(settings.lat) { cube.globeLat = c }
+        if let c = numeric(settings.lon) { cube.globeLon = c }
+        if let c = column(settings.place), !table.isNumeric(c) { cube.globePlace = c }
+        if cube.form == .globe { guessGlobeColumns(&cube) }
+    }
+
+    /// Globe's columns, where none are chosen: a number column named for
+    /// latitude (lat, latitude, decimalLatitude…) and one for longitude
+    /// (lon, lng, long, longitude…), each with values that could be so.
+    static func guessGlobeColumns(_ cube: inout Cube) {
+        let table = cube.table
+        func find(_ words: [String], prefixes: [String], limit: Double) -> Int? {
+            let numeric = table.fields.indices.filter { column in
+                guard table.isNumeric(column), let range = table.range(of: column) else { return false }
+                return range.lowerBound >= -limit && range.upperBound <= limit
+            }
+            func key(_ column: Int) -> String {
+                table.fields[column].name.lowercased().filter { $0.isLetter }
+            }
+            return numeric.first { words.contains(key($0)) }
+                ?? numeric.first { column in prefixes.contains { key(column).hasPrefix($0) || key(column).hasSuffix($0) } }
+        }
+        if cube.globeLat == nil {
+            cube.globeLat = find(["lat", "latitude", "decimallatitude"], prefixes: ["latitude", "lat"], limit: 90)
+        }
+        if cube.globeLon == nil {
+            cube.globeLon = find(["lon", "lng", "long", "longitude", "decimallongitude"],
+                                 prefixes: ["longitude", "lon", "lng"], limit: 180)
+        }
+        // No coordinates: a column of countries, or one named for places.
+        if (cube.globeLat == nil || cube.globeLon == nil), cube.globePlace == nil {
+            let words = table.fields.indices.filter { !table.isNumeric($0) }
+            let placeWords = ["place", "city", "country", "location", "town", "region", "site", "state", "nation"]
+            cube.globePlace = words.first { cube.countryColumns.contains($0) }
+                ?? words.first { column in placeWords.contains { table.fields[column].name.lowercased().contains($0) } }
+        }
     }
 
     /// One value tried: a number column raised or lowered by a percentage —
@@ -365,6 +425,69 @@ final class DataCubes {
 
     @ObservationIgnored private var holders: [String: Entity] = [:]
     @ObservationIgnored private var pointsEntities: [String: Entity] = [:]
+    /// Each globe's points as drawn, for Open Interatlas (CubeGlobe.swift).
+    @ObservationIgnored var globeExports: [String: GlobeExport] = [:]
+
+    /// Whether any cube stands as a globe — the arm offers Open Interatlas.
+    var anyGlobe: Bool { cubes.values.contains { $0.form == .globe } }
+
+    /// Whether the room steps aside (5 Dec 2026, Frode: "leave the document
+    /// open when the globe is open, only the data cube should close the
+    /// document"): any cube but a globe — and a Places globe still being
+    /// read is a globe already.
+    var clearsRoom: Bool {
+        guard isShowing else { return false }
+        return cubes.values.contains { $0.form != .globe }
+            || loading.keys.contains { !$0.hasPrefix(Self.placesPrefix) }
+    }
+    /// The id a reading's Places globe takes: this, then the reading's id.
+    static let placesPrefix = "places:"
+
+    /// A globe's point the hand can pinch: its name, then its index in the
+    /// globe's export.
+    static let globePointPrefix = "globePoint:"
+    /// Past this many points a globe gives them no targets of their own.
+    static let globeTargetLimit = 3000
+
+    /// The globe and the point a pinched entity is, if it is one.
+    func globePoint(for entity: Entity) -> (id: String, index: Int)? {
+        guard entity.name.hasPrefix(Self.globePointPrefix),
+              let index = Int(entity.name.dropFirst(Self.globePointPrefix.count)),
+              let holder = entity.parent?.parent, holder.name.hasPrefix("dataCube:") else { return nil }
+        return (String(holder.name.dropFirst("dataCube:".count)), index)
+    }
+
+    /// A word over a pinched point — its name, and which mention — that
+    /// stays until another point is pinched or the globe is drawn again.
+    func showPointNote(_ id: String, index: Int, text: String) {
+        guard let points = pointsEntities[id], let export = globeExports[id],
+              export.places.indices.contains(index) else { return }
+        points.findEntity(named: "globePointNote")?.removeFromParent()
+        let note = Entity()
+        note.name = "globePointNote"
+        note.components.set(ViewAttachmentComponent(rootView: GlobePointNote(text: text)))
+        note.components.set(BillboardComponent())
+        let at = export.places[index]
+        note.position = at + simd_normalize(at) * 0.03
+        points.addChild(note)
+    }
+
+    /// A row's words in a column, by name — what a pinched point reads.
+    func value(_ id: String, row: Int, column name: String) -> String? {
+        guard let cube = cubes[id], let column = cube.table.fields.firstIndex(where: { $0.name == name }),
+              cube.table.rows.indices.contains(row) else { return nil }
+        return cube.table.rows[row][column]
+    }
+
+    /// Where on the Earth faces the reader now — the point of a globe
+    /// nearest `head` — as latitude and longitude in degrees.
+    func globeFacing(_ id: String, head: SIMD3<Float>?) -> (lat: Double, lon: Double)? {
+        guard let head, let points = pointsEntities[id] else { return nil }
+        let local = points.convert(position: head, from: nil)
+        guard simd_length(local) > 1e-4 else { return nil }
+        let n = simd_normalize(local)
+        return (asin(Double(min(max(n.y, -1), 1))) * 180 / .pi, atan2(Double(n.x), Double(n.z)) * 180 / .pi)
+    }
 
     private init() {
         root.name = "dataCubes"
@@ -378,25 +501,47 @@ final class DataCubes {
     /// it).
     func open(id: String, figure: LiquidDoc.DatasetFigure, url: URL,
               at place: SIMD3<Float>, toward head: SIMD3<Float>?, from origin: SIMD3<Float>? = nil) {
+        open(id: id, title: figure.title.isEmpty ? (figure.filename ?? "Dataset") : figure.title,
+             credit: figure.credit, view: figure.view, at: place, toward: head, from: origin) {
+            DatasetTable.load(url: url, figure: figure)
+        }
+    }
+
+    /// A cube stood from a table made some other way — the places a
+    /// reading names (5 Dec 2026, PlaceFinder). `configure` sets it up
+    /// before any saved settings; `emptyNote` says why nothing stands when
+    /// the table comes back empty.
+    func open(id: String, title: String, credit: String?, view: String? = nil,
+              at place: SIMD3<Float>, toward head: SIMD3<Float>?, from origin: SIMD3<Float>? = nil,
+              emptyNote: String? = nil, configure: ((inout Cube) -> Void)? = nil,
+              load: @escaping @Sendable () async -> DatasetTable?) {
         if let origin { origins[id] = origin }
         if holders[id] != nil { return }
         guard loading[id] == nil else { return }
-        loading[id] = figure.title
+        loading[id] = title
         let placeholder = Entity()
-        placeholder.components.set(ViewAttachmentComponent(rootView: DataCubeLoading(title: figure.title)))
+        placeholder.components.set(ViewAttachmentComponent(rootView: DataCubeLoading(title: title)))
         root.addChild(placeholder)
         stand(placeholder, at: place, toward: head)
         Task { @MainActor in
             let loaded = await Task.detached(priority: .userInitiated) { () -> (DatasetTable, [String], Set<Int>)? in
-                guard let table = DatasetTable.load(url: url, figure: figure) else { return nil }
+                guard let table = await load() else { return nil }
                 let countries = Set(table.fields.indices.filter { !table.isNumeric($0) && CubeFlags.isCountryColumn(table, column: $0) })
                 return (table, DataCubes.summaries(of: table), countries)
             }.value
             let table = loaded?.0
-            placeholder.removeFromParent()
             // Put away while it was read (closeAll): it never stands.
-            guard loading.removeValue(forKey: id) != nil else { return }
-            guard let table, !table.rows.isEmpty else { return }
+            guard loading.removeValue(forKey: id) != nil else { placeholder.removeFromParent(); return }
+            guard let table, !table.rows.isEmpty else {
+                // Said, for a moment, rather than nothing at all.
+                if let emptyNote {
+                    placeholder.components.set(ViewAttachmentComponent(rootView: DataCubeLoading(title: title, note: emptyNote)))
+                    try? await Task.sleep(for: .seconds(4))
+                }
+                placeholder.removeFromParent()
+                return
+            }
+            placeholder.removeFromParent()
             // The most complete numeric columns first, so the fewest rows
             // go unplotted for want of a value (a blank GDP hid half of
             // OWID's countries); their order in the file breaks ties.
@@ -414,13 +559,13 @@ final class DataCubes {
             if let date = numeric.first(where: { table.fields[$0].kind == "date" }) { axes.append(date) }
             for column in numeric where !axes.contains(column) && axes.count < 3 { axes.append(column) }
             while axes.count < 3 { axes.append(axes.last ?? 0) }
-            var cube = Cube(id: id, title: figure.title.isEmpty ? (figure.filename ?? "Dataset") : figure.title,
-                            table: table, axes: axes)
+            var cube = Cube(id: id, title: title, table: table, axes: axes)
             cube.summaries = loaded?.1 ?? []
             cube.countryColumns = loaded?.2 ?? []
-            cube.credit = figure.credit
+            cube.credit = credit
+            configure?(&cube)
             // As the writer saved it to be seen, where the data allows.
-            if let settings = Self.visualSettings(from: figure.view) {
+            if let settings = Self.visualSettings(from: view) {
                 Self.apply(settings, to: &cube)
             }
             // Then as it was last left in this space, which is newer.
@@ -518,6 +663,14 @@ final class DataCubes {
         guard var cube = cubes[id], Self.pickColours.indices.contains(index) else { return }
         cube.colourChoice[label] = index
         cube.picking = nil
+        cubes[id] = cube
+        plot(id)
+    }
+
+    /// The shape every point takes, unless Object Shape or Flag says other.
+    func setPointShape(_ id: String, _ shape: Int) {
+        guard var cube = cubes[id], Self.pointShapes.indices.contains(shape) else { return }
+        cube.pointShape = shape
         cubes[id] = cube
         plot(id)
     }
@@ -663,7 +816,19 @@ final class DataCubes {
             PointShape(corners: box([0.72, 0.72, 0.72]), faces: boxFaces, symbol: "square.fill"),
             PointShape(corners: [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map { $0 * 0.85 },
                        faces: [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2], symbol: "triangle.fill"),
-            PointShape(corners: box([1.0, 0.3, 1.0]), faces: boxFaces, symbol: "rectangle.fill")
+            PointShape(corners: box([1.0, 0.3, 1.0]), faces: boxFaces, symbol: "rectangle.fill"),
+            // A sphere (5 Dec 2026): an icosahedron, near enough at this size.
+            PointShape(corners: { () -> [SIMD3<Float>] in
+                let p: Float = (1 + Float(5).squareRoot()) / 2
+                let raw: [SIMD3<Float>] = [[-1, p, 0], [1, p, 0], [-1, -p, 0], [1, -p, 0],
+                                           [0, -1, p], [0, 1, p], [0, -1, -p], [0, 1, -p],
+                                           [p, 0, -1], [p, 0, 1], [-p, 0, -1], [-p, 0, 1]]
+                return raw.map { simd_normalize($0) * 0.9 }
+            }(),
+                       faces: [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2,
+                               10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5,
+                               2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1],
+                       symbol: "circle.fill")
         ]
     }()
 
@@ -808,6 +973,7 @@ final class DataCubes {
                 cube.trueUnit = name.contains("mm") ? .mm : (name.contains("cm") ? .cm : .m)
             }
         }
+        if form == .globe { Self.guessGlobeColumns(&cube) }
         cubes[id] = cube
         plot(id)
     }
@@ -873,8 +1039,13 @@ final class DataCubes {
         if trueScale, abs(holder.scale(relativeTo: nil).x - 1) > 0.001 {
             holder.setScale([1, 1, 1], relativeTo: nil)
         }
-        holder.findEntity(named: "edgeTitles")?.isEnabled = !trueScale && !cube.editing
-        holder.findEntity(named: "labels")?.isEnabled = !trueScale && cube.editing
+        // A globe has no axes: no titles on its edges, no choosers.
+        let axes = !trueScale && cube.form != .globe
+        holder.findEntity(named: "edgeTitles")?.isEnabled = axes && !cube.editing
+        holder.findEntity(named: "labels")?.isEnabled = axes && cube.editing
+        for axis in 0..<3 {
+            holder.findEntity(named: "chooser\(axis)")?.isEnabled = cube.form != .globe && cube.editing
+        }
         if trueScale {
             holder.findEntity(named: "frame")?.components.set(OpacityComponent(opacity: 0))
         }
@@ -1547,11 +1718,13 @@ final class DataCubes {
         // (Since 5 Dec 2026 the cube has no hit box at all — see `build`.)
         // Outside Edit the titles stand where the edges are; in Edit the
         // edges themselves, and the axis labels beside them.
-        holder.findEntity(named: "edgeTitles")?.isEnabled = !cube.editing
-        holder.findEntity(named: "labels")?.isEnabled = cube.editing
+        // A globe has no axes to title or choose.
+        let axes = cube.form != .globe
+        holder.findEntity(named: "edgeTitles")?.isEnabled = axes && !cube.editing
+        holder.findEntity(named: "labels")?.isEnabled = axes && cube.editing
         for axis in 0..<3 {
             guard let chooser = holder.findEntity(named: "chooser\(axis)") else { continue }
-            chooser.isEnabled = cube.editing
+            chooser.isEnabled = axes && cube.editing
             switch axis {
             case 0:
                 chooser.position = [h + 0.012, 0, 0]
@@ -1653,22 +1826,53 @@ final class DataCubes {
         var flagIndices: [String: [UInt32]] = [:]
         var flagged = 0
         var shown = 0
+        let plain = UIColor(red: 0.45, green: 0.8, blue: 1, alpha: 1)
+        // Globe (5 Dec 2026, Frode): each row at its latitude and longitude
+        // on an Earth filling the frame — and every point as drawn, kept for
+        // Open Interatlas.
+        let globe = cube.form == .globe
+        let globeRadius = cube.side / 2 * 0.9
+        var export = GlobeExport()
+        let labelColumn = globe ? (cube.globePlace ?? Self.labelColumn(table)) : nil
+        var placeAt: [String: (lat: Double, lon: Double)?] = [:]
         var row = 0
         while row < table.rows.count {
             defer { row += stride }
             var place = SIMD3<Float>()
-            var ok = true
-            for axis in 0..<3 {
-                guard let value = axisValues[axis][row] else { ok = false; break }
-                let range = ranges[axis]
-                let span = range.upperBound - range.lowerBound
-                let t = span > 0 ? Float((value - range.lowerBound) / span) : 0.5
-                place[axis] = (t * 2 - 1) * half
+            var latLon: (lat: Double, lon: Double)?
+            if globe {
+                var at: (lat: Double, lon: Double)?
+                if let latColumn = cube.globeLat, let lonColumn = cube.globeLon {
+                    if let lat = table.numbers[latColumn][row], let lon = table.numbers[lonColumn][row] { at = (lat, lon) }
+                } else if let placeColumn = cube.globePlace {
+                    // By name, each name looked for once.
+                    let name = table.rows[row][placeColumn]
+                    if let known = placeAt[name] {
+                        at = known
+                    } else {
+                        let found = PlaceFinder.coordinate(for: name)
+                        placeAt[name] = found
+                        at = found
+                    }
+                }
+                guard let at, abs(at.lat) <= 90, abs(at.lon) <= 360 else { continue }
+                let lat = at.lat, lon = at.lon
+                latLon = (lat, lon)
+                place = Self.unitVector(lat: lat, lon: lon) * (globeRadius * 1.01)
+            } else {
+                var ok = true
+                for axis in 0..<3 {
+                    guard let value = axisValues[axis][row] else { ok = false; break }
+                    let range = ranges[axis]
+                    let span = range.upperBound - range.lowerBound
+                    let t = span > 0 ? Float((value - range.lowerBound) / span) : 0.5
+                    place[axis] = (t * 2 - 1) * half
+                }
+                guard ok else { continue }
             }
-            guard ok else { continue }
             let colour = colourBins?.perRow[row] ?? 0
             let shapeGroup = shapeBins?.perRow[row] ?? 0
-            let shape = shapeForGroup.indices.contains(shapeGroup) ? shapeForGroup[shapeGroup] : 0
+            let shape = shapeForGroup.indices.contains(shapeGroup) ? shapeForGroup[shapeGroup] : cube.pointShape
             // Size: the smallest half the plain point, the largest 2.2×;
             // a row with no value the smallest.
             var scale: Float = 1
@@ -1679,6 +1883,20 @@ final class DataCubes {
                 } else {
                     scale = 0.5
                 }
+            }
+            if let latLon {
+                let swatch = swatches.indices.contains(colour) ? swatches[colour] : plain
+                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+                swatch.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                export.lat.append(latLon.lat)
+                export.lon.append(latLon.lon)
+                export.rgb += [Double(red), Double(green), Double(blue)]
+                export.scale.append(Double(scale))
+                export.shape.append(Double(shape))
+                export.value.append(cube.size.flatMap { table.numbers[$0][row] } ?? .nan)
+                export.labels.append(labelColumn.map { table.rows[row][$0].trimmingCharacters(in: .whitespaces) } ?? "")
+                export.rows.append(row)
+                export.places.append(place)
             }
             if let column = cube.flag {
                 let value = table.rows[row][column]
@@ -1699,9 +1917,18 @@ final class DataCubes {
                     }
                     let w = r * scale * 3.4, h = w / max(aspect, 0.5)
                     let base = UInt32(flagPositions[code]?.count ?? 0)
+                    // Upright before the reader in the cube; on a globe,
+                    // lying on the Earth, north up.
+                    var across: SIMD3<Float> = [1, 0, 0], up: SIMD3<Float> = [0, 1, 0]
+                    if globe {
+                        let out = simd_normalize(place)
+                        let east = simd_cross([0, 1, 0], out)
+                        across = simd_length(east) > 1e-4 ? simd_normalize(east) : [1, 0, 0]
+                        up = simd_cross(out, across)
+                    }
                     flagPositions[code, default: []].append(contentsOf: [
-                        place + [-w / 2, -h / 2, 0], place + [w / 2, -h / 2, 0],
-                        place + [-w / 2, h / 2, 0], place + [w / 2, h / 2, 0]])
+                        place - across * (w / 2) - up * (h / 2), place + across * (w / 2) - up * (h / 2),
+                        place - across * (w / 2) + up * (h / 2), place + across * (w / 2) + up * (h / 2)])
                     // RealityKit's own planes: (0, 0) at the bottom left.
                     flagUVs[code, default: []].append(contentsOf: [[0, 0], [1, 0], [0, 1], [1, 1]])
                     flagIndices[code, default: []].append(contentsOf: [base, base + 1, base + 3, base, base + 3, base + 2])
@@ -1722,12 +1949,51 @@ final class DataCubes {
         cube.colourKey = colourBins.map { Array(zip($0.labels, swatches)).map { (label: $0.0, color: $0.1) } } ?? []
         cube.shapeKey = shapeBins?.labels ?? []
         cube.flaggedRows = flagged
+        if globe {
+            if let lat = cube.globeLat, let lon = cube.globeLon {
+                cube.formSummary = "\(shown.formatted()) rows on the Earth · \(table.fields[lat].name), \(table.fields[lon].name)"
+            } else if let place = cube.globePlace {
+                let unfound = Set(placeAt.filter { $0.value == nil }.map(\.key)).count
+                cube.formSummary = "\(shown.formatted()) rows on the Earth by \(table.fields[place].name)"
+                    + (unfound > 0 ? " · \(unfound) names not found" : "")
+            } else {
+                cube.formSummary = "Choose the latitude and longitude columns, or a column of place names"
+            }
+            export.title = cube.title
+            export.credit = cube.credit
+            export.valueName = cube.size.map { table.fields[$0].name }
+            export.pointSize = Double(r / globeRadius / 0.006)
+            globeExports[id] = export
+        } else {
+            globeExports[id] = nil
+        }
         cubes[id] = cube
         pointsEntities[id]?.removeFromParent()
         pointsEntities[id] = nil
-        guard !positionsByGroup.isEmpty || !flagPositions.isEmpty else { return }
+        guard !positionsByGroup.isEmpty || !flagPositions.isEmpty || globe else { return }
         let points = Entity()
         points.name = "points"
+        if globe {
+            // The Earth, and the data's middle turned to the reader (the
+            // cube faces them as it stands).
+            points.addChild(Self.earth(radius: globeRadius, then: { [weak self] in self?.plot(id) }))
+            points.orientation = simd_quatf(angle: -Float(Self.middleLongitude(export.lon) * .pi / 180), axis: [0, 1, 0])
+            // Each point a target for the hand (5 Dec 2026, Frode: a place
+            // pinched turns its reading to the passage) — where there are
+            // few enough to hold one each.
+            if export.places.count <= Self.globeTargetLimit {
+                let reach = max(r * 2.5, 0.006)
+                let shape = ShapeResource.generateSphere(radius: reach)
+                for (index, at) in export.places.enumerated() {
+                    let target = Entity()
+                    target.name = Self.globePointPrefix + String(index)
+                    target.position = at
+                    target.components.set(CollisionComponent(shapes: [shape]))
+                    target.components.set(InputTargetComponent())
+                    points.addChild(target)
+                }
+            }
+        }
         for (code, positions) in flagPositions {
             guard let flag = CubeFlags.texture(for: code) else { continue }
             var descriptor = MeshDescriptor(name: "dataCubeFlag-\(code)")
@@ -1740,7 +2006,6 @@ final class DataCubes {
             material.faceCulling = .none
             points.addChild(ModelEntity(mesh: mesh, materials: [material]))
         }
-        let plain = UIColor(red: 0.45, green: 0.8, blue: 1, alpha: 1)
         for (group, positions) in positionsByGroup {
             var descriptor = MeshDescriptor(name: "dataCubePoints\(group)")
             descriptor.positions = MeshBuffers.Positions(positions)
@@ -1802,10 +2067,16 @@ final class DataCubes {
 /// While the file is read.
 private struct DataCubeLoading: View {
     let title: String
+    /// Said instead when nothing came of it.
+    var note: String?
     var body: some View {
         HStack(spacing: 12) {
-            ProgressView()
-            Text("Reading \(title)…").font(.headline)
+            if let note {
+                Text(note).font(.headline)
+            } else {
+                ProgressView()
+                Text("Reading \(title)…").font(.headline)
+            }
         }
         .padding(18)
         .glassBackgroundEffect()
@@ -1911,6 +2182,29 @@ private struct DataCubeColumnsPanel: View {
                     } else if cube.shapesTab {
                         CubeShapesTab(id: id, cube: cube)
                     } else {
+                        // Every point's shape (5 Dec 2026, Frode).
+                        HStack(spacing: 6) {
+                            Text("Every point").font(.system(size: 13, weight: .semibold))
+                            ForEach(DataCubes.pointShapes.indices, id: \.self) { shape in
+                                Button {
+                                    cubes.setPointShape(id, shape)
+                                } label: {
+                                    Image(systemName: DataCubes.pointShapes[shape].symbol)
+                                        .font(.system(size: 16))
+                                        .frame(width: 40, height: 32)
+                                        .background(cube.pointShape == shape ? Color.accentColor : Color.white.opacity(0.08),
+                                                    in: RoundedRectangle(cornerRadius: 8))
+                                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                                .hoverEffect(.highlight)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        if cube.shape != nil || cube.flag != nil {
+                            Text("Object Shape and Flag choose their own where they apply.")
+                                .font(.system(size: 11)).foregroundStyle(.tertiary)
+                        }
                         // Twice as tall as it was (5 Dec 2026, Frode): about
                         // fifteen columns before it scrolls.
                         ScrollView {

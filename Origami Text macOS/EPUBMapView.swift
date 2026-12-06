@@ -2296,6 +2296,10 @@ struct EPUBMapView: View {
            // Edit, to the right of Fold Cube (5 Dec 2026, Frode: moved from
            // the cube's foot); Done while editing.
            ArmMenu.Chip(id: EPUBMapView.editCubeChipID, title: "Edit Cube", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
+           // Open Interatlas (5 Dec 2026, Frode: "on the users arm when the
+           // globe is shown"), after Edit, only while a cube is a Globe.
+           ArmMenu.Chip(id: EPUBMapView.openInteratlasChipID, title: "Open Interatlas", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside)]
         // Floating's own (30 Nov 2026), standing only while it does.
         + EPUBMapView.floatingChips,
@@ -2371,14 +2375,19 @@ struct EPUBMapView: View {
     /// Two pinches held in the air: a cube's scale and turn.
     @State private var cubeAirPinch = CubeAirPinch()
 
+    /// The chits a cube leaves on the arm: Fold Cube and Edit, and Open
+    /// Interatlas while one is a globe.
+    private var cubeChips: [String] {
+        [Self.foldCubeChipID, Self.editCubeChipID] + (DataCubes.shared.anyGlobe ? [Self.openInteratlasChipID] : [])
+    }
+
     /// A data cube clears the room (5 Dec 2026, Frode: "hide all other
     /// elements, including all documents, concepts and main toolbar. On the
     /// left arm only show one command: Fold Cube"); the last cube folded,
     /// everything comes back as it stood.
     private func cubeClearsRoom(_ on: Bool) {
         DataCubes.shared.clearRoom(on)
-        armMenu.soloChips(on ? [Self.foldCubeChipID, Self.editCubeChipID] : nil)
-        armMenu.setChipTitle(Self.editCubeChipID, "Edit Cube")
+        syncCubeChips()
         if on {
             guard toolbarBeforeCube == nil else { return }
             toolbarBeforeCube = model.toolbarHidden
@@ -2390,6 +2399,22 @@ struct EPUBMapView: View {
         }
         syncVolumeBar()
         nameToolbarChip()
+    }
+
+    /// The cube chits on the arm: alone while a cube clears the room; beside
+    /// the others while only globes stand, the room and its readings with
+    /// them; away when no cube stands.
+    private func syncCubeChips() {
+        let cubes = DataCubes.shared
+        if cubes.clearsRoom {
+            armMenu.soloChips(cubeChips)
+        } else {
+            armMenu.soloChips(nil)
+            for id in [Self.foldCubeChipID, Self.editCubeChipID, Self.openInteratlasChipID] {
+                armMenu.setChipVisible(id, cubes.isShowing && cubeChips.contains(id))
+            }
+        }
+        if !cubes.isShowing { armMenu.setChipTitle(Self.editCubeChipID, "Edit Cube") }
     }
 
     /// The toolbar chit names what a pinch will do (5 Dec 2026, Frode):
@@ -2418,6 +2443,74 @@ struct EPUBMapView: View {
         DataCubes.shared.open(id: figure.datasetID ?? (request.docID + "#" + request.paragraphID),
                               figure: figure, url: url, at: place, toward: head?.position,
                               from: readerPanels.position(docID: request.docID))
+    }
+
+    /// Places (5 Dec 2026, Frode: "an analysis of body text to extract
+    /// locations"): the places a reading names, found on the Earth
+    /// (PlaceFinder), stood as a data cube in its Globe shape — sized by
+    /// how often each is named, coloured by what kind of place it is.
+    private func openPlacesGlobe() {
+        guard let docID = model.placesRequest else { return }
+        model.placesRequest = nil
+        guard let doc = model.document(docID) else { return }
+        let paragraphs = (doc.body ?? []).filter { $0.tableID == nil }.map { (id: $0.id, text: $0.text) }
+        // The document's own record of where it is from, beside its text.
+        let metadata = PlaceFinder.metadataPlaces(of: doc)
+        let head = faceTurner.headPose()
+        var forward = head?.forward ?? [0, 0, -1]
+        forward.y = 0
+        forward = simd_length(forward) > 1e-3 ? simd_normalize(forward) : [0, 0, -1]
+        let place = (head?.position ?? [0, 1.5, 0]) + forward * 1.1 + SIMD3<Float>(0, -0.2, 0)
+        let title = doc.title.isEmpty ? "this document" : doc.title
+        DataCubes.shared.open(id: DataCubes.placesPrefix + docID, title: "Places in \(title)",
+                              credit: "Places named in the text, found by Origami Text — places from Natural Earth and GeoNames (CC BY 4.0), the rest Apple Maps",
+                              at: place, toward: head?.position,
+                              from: readerPanels.position(docID: docID),
+                              emptyNote: "No places are named in \(title)",
+                              configure: { cube in
+                                  // Place, Latitude, Longitude, Mentions, Kind, Certainty.
+                                  cube.form = .globe
+                                  cube.globeLat = 1
+                                  cube.globeLon = 2
+                                  cube.size = 3
+                                  cube.colour = 4
+                              }) {
+            let named = PlaceFinder.places(PlaceFinder.merge(PlaceFinder.names(in: paragraphs), metadata))
+            let placed = await PlaceFinder.lookUp(named)
+            return PlaceFinder.table(placed)
+        }
+    }
+
+    /// Each Places point's mention turned to last, by globe and point.
+    @State private var placeMention: [String: Int] = [:]
+
+    /// A point pinched on a globe (5 Dec 2026, Frode): its name over it —
+    /// and, on a reading's Places globe, the reading turned to the passage
+    /// that names it (opened first if it is not), each pinch the next one.
+    private func turnToPlace(_ point: (id: String, index: Int)) {
+        let cubes = DataCubes.shared
+        guard let export = cubes.globeExports[point.id], export.rows.indices.contains(point.index) else { return }
+        let row = export.rows[point.index]
+        let name = export.labels.indices.contains(point.index) ? export.labels[point.index] : ""
+        guard point.id.hasPrefix(DataCubes.placesPrefix) else {
+            cubes.showPointNote(point.id, index: point.index, text: name.isEmpty ? "Row \(row + 1)" : name)
+            return
+        }
+        let docID = String(point.id.dropFirst(DataCubes.placesPrefix.count))
+        let passages = (cubes.value(point.id, row: row, column: "Paragraphs") ?? "")
+            .split(separator: " ").map(String.init)
+        guard !passages.isEmpty else {
+            let foundIn = cubes.value(point.id, row: row, column: "Found In") ?? ""
+            cubes.showPointNote(point.id, index: point.index, text: "\(name) · \(foundIn)")
+            return
+        }
+        let key = point.id + "#" + String(point.index)
+        let turn = (placeMention[key].map { $0 + 1 } ?? 0) % passages.count
+        placeMention[key] = turn
+        cubes.showPointNote(point.id, index: point.index,
+                            text: passages.count > 1 ? "\(name) · \(turn + 1) of \(passages.count)" : name)
+        if !model.openDocIDs.contains(docID) { model.roomReadingRequest = docID }
+        model.readerJump[docID] = passages[turn]
     }
 
     /// Whether the toolbar was hidden before the 3D Lineage stood.
@@ -2553,6 +2646,8 @@ struct EPUBMapView: View {
     static let foldCubeChipID = "map.arm.foldCube"
     /// Edit / Done: every data cube into Edit, or out.
     static let editCubeChipID = "map.arm.editCube"
+    /// Open Interatlas: the globe handed over, as it stands.
+    static let openInteratlasChipID = "map.arm.openInteratlas"
     /// Deselect: every chosen card let go, as the bar's Select ▸ None.
     static let deselectChipID = "map.arm.deselect"
     static let toolbarChipUnderside = false
@@ -3274,9 +3369,16 @@ struct EPUBMapView: View {
             .onChange(of: model.bounce) { roomBounce.isOn = model.bounce }
             .onChange(of: model.lineageShown) { lineageClearsToolbar(model.lineageShown) }
             .onChange(of: model.datasetRequest) { openDataCube() }
+            .onChange(of: model.placesRequest) { openPlacesGlobe() }
             .onChange(of: model.freshRoomStamp) { closeEverythingOpen() }
             .onChange(of: model.toolbarOnScreen) { nameToolbarChip() }
-            .onChange(of: DataCubes.shared.isShowing) { cubeClearsRoom(DataCubes.shared.isShowing) }
+            // Only a cube that is not a globe clears the room (5 Dec 2026,
+            // Frode: "leave the document open when the globe is open").
+            .onChange(of: DataCubes.shared.clearsRoom) { cubeClearsRoom(DataCubes.shared.clearsRoom) }
+            // A cube standing or gone, turned to a globe or back: the arm's
+            // cube chits follow.
+            .onChange(of: DataCubes.shared.isShowing) { syncCubeChips() }
+            .onChange(of: DataCubes.shared.anyGlobe) { syncCubeChips() }
             // Edit or Done from the arm or the panel: the chit says which.
             .onChange(of: DataCubes.shared.anyEditing) {
                 armMenu.setChipTitle(Self.editCubeChipID, DataCubes.shared.anyEditing ? "Done" : "Edit Cube")
@@ -4426,6 +4528,7 @@ struct EPUBMapView: View {
             // Fold Cube stands only with a cube.
             armMenu.setChipVisible(Self.foldCubeChipID, false)
             armMenu.setChipVisible(Self.editCubeChipID, false)
+            armMenu.setChipVisible(Self.openInteratlasChipID, false)
             // Only Overlap steps in only when common ground stands.
             armMenu.setChipVisible(Self.onlyOverlapChipID, false)
             armMenu.setChipVisible(Self.revealConceptsChipID, false)
@@ -4798,6 +4901,10 @@ struct EPUBMapView: View {
             // A pinch out in the room, off every reading's page: their
             // selections, spheres, menus and cards go (29 Nov 2026, Frode).
             model.dismissSelectionsStamp += 1
+            if let point = DataCubes.shared.globePoint(for: entity) {
+                turnToPlace(point)
+                return true
+            }
             return handleArmTap(on: entity)
         }
         return view
@@ -12867,6 +12974,18 @@ struct EPUBMapView: View {
         case Self.foldCubeChipID:
             DataCubes.shared.foldAll()
             return true
+        case Self.openInteratlasChipID:
+            // The globe to Interatlas, settings and all; the chit says so
+            // for a moment when Interatlas could not take it.
+            DataCubes.shared.openInInteratlas(head: faceTurner.headPose()?.position) { opened in
+                guard !opened else { return }
+                armMenu.setChipTitle(Self.openInteratlasChipID, "Interatlas Not Found")
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(3))
+                    armMenu.setChipTitle(Self.openInteratlasChipID, "Open Interatlas")
+                }
+            }
+            return true
         case Self.editCubeChipID:
             // One switch per pinch (5 Dec 2026, Frode: "I cannot get Edit to
             // work"): a pinch the arm reported twice turned Edit on and
@@ -15562,6 +15681,13 @@ struct ReaderPadBar: View {
                           ? (objecting ? "Send the 3D objects back into the page"
                                        : "3D Objects — every object in the document stood in the room, each one movable")
                           : "This document has no 3D objects")
+                // Places (5 Dec 2026, Frode): the places the text names,
+                // on a globe in the room.
+                Button {
+                    model.placesRequest = docID
+                } label: { PadBarIcon(symbol: "globe.europe.africa", title: "Places", isOn: false) }
+                    .buttonStyle(.plain).modifier(PadBarHover())
+                    .help("Places — every place the document names, on a globe in the room")
                 separator
                 let referencing = model.referencedReadings.contains(docID)
                 Button {

@@ -4230,6 +4230,9 @@ final class VisionModel {
         let paragraphID: String
     }
     var datasetRequest: DatasetRequest?
+    /// Places (5 Dec 2026, Frode: "an analysis of body text to extract
+    /// locations"): the reading whose named places should stand as a globe.
+    var placesRequest: String?
 
     @ObservationIgnored let figureGeometry = FigureGeometry()
 

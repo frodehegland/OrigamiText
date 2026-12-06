@@ -23,7 +23,7 @@ import UIKit
 /// One way the cube shows its data.
 enum CubeForm: String, CaseIterable, Codable, Identifiable {
     // In the order to be tried.
-    case scatter, terrain, galaxy, trueScale
+    case scatter, terrain, galaxy, trueScale, globe
     case axisRods, timeCube, city, corridor, shelves, lifelines, morph, web
 
     var id: String { rawValue }
@@ -34,6 +34,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
         case .terrain: "Terrain"
         case .galaxy: "Galaxy"
         case .trueScale: "True Scale"
+        case .globe: "Globe"
         case .axisRods: "Grabbable Axes"
         case .timeCube: "Space-Time Cube"
         case .city: "Data City"
@@ -51,6 +52,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
         case .terrain: "Two columns form the floor; the height is how many rows fall there (or the mean of Y)."
         case .galaxy: "Many columns at once: their three principal components on the axes."
         case .trueScale: "Each row a box at its real size, in a hall, beside a person and a metre rule."
+        case .globe: "Each row at its latitude and longitude on the Earth — colour, size and shape from Data Display."
         case .axisRods: "Each column a rod to pick up and combine."
         case .timeCube: "Two columns on the floor, time rising through the room."
         case .city: "Categories as districts, groups as buildings."
@@ -68,6 +70,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
         case .terrain: "chart.bar.xaxis"
         case .galaxy: "sparkles"
         case .trueScale: "ruler"
+        case .globe: "globe.europe.africa"
         case .axisRods: "line.3.crossed.swirl.circle"
         case .timeCube: "clock"
         case .city: "building.2"
@@ -80,7 +83,7 @@ enum CubeForm: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Made, and offered; the rest are listed and dimmed.
-    var isBuilt: Bool { [.scatter, .terrain, .galaxy, .trueScale].contains(self) }
+    var isBuilt: Bool { [.scatter, .terrain, .galaxy, .trueScale, .globe].contains(self) }
 }
 
 /// True Scale's unit for the columns it reads.
@@ -402,12 +405,14 @@ enum CubeShapes {
         \(columns)
 
         Answer with ONE JSON object and nothing else. Keys (all optional; use column names exactly as listed):
-        "form": one of "scatter", "terrain", "galaxy", "trueScale"
+        "form": one of "scatter", "terrain", "galaxy", "trueScale", "globe"
         "x", "y", "z": number columns for the axes (scatter; terrain uses x and z as its floor and y, if given, as the height's mean)
         "size": a number column; "colour": any column; "shape": any column; "flag": a countries column
         "terrainBins": 10 to 80; "terrainLog": true or false
         "galaxy": a list of number columns for the principal components
         "trueWidth", "trueHeight", "trueDepth": number columns of real sizes; "trueUnit": "m", "cm" or "mm"; "trueOrder": a number column
+        "lat", "lon": number columns of latitude and longitude in degrees (globe: each row a point on the Earth)
+        "place": a text column of countries, cities or regions (globe, when there are no latitude and longitude columns)
         Choose what best answers the reader's request.
         """
     }
@@ -560,6 +565,20 @@ struct CubeShapesTab: View {
                 }
                 columnRow("Order", selected: cube.trueOrder, numeric: numeric) { c in cubes.updateForm(id) { $0.trueOrder = c } }
                 Text("At 1:1 — the cube cannot be scaled in this shape. Colour from Data Display.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        case .globe:
+            VStack(alignment: .leading, spacing: 8) {
+                columnRow("Latitude", selected: cube.globeLat, numeric: numeric) { c in cubes.updateForm(id) { $0.globeLat = c } }
+                columnRow("Longitude", selected: cube.globeLon, numeric: numeric) { c in cubes.updateForm(id) { $0.globeLon = c } }
+                // Or by name, where there are no coordinates (5 Dec 2026).
+                columnRow("Or Place", selected: cube.globePlace,
+                          numeric: table.fields.indices.filter { !table.isNumeric($0) }) { c in
+                    cubes.updateForm(id) { $0.globePlace = c }
+                }
+                Text("A column of countries, cities or regions places each row by name when latitude or longitude is None.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Turned by the hands as the cube is. Open Interatlas, on the arm, carries it there as it stands.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         default:
