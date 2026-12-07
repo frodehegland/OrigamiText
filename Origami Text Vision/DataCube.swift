@@ -133,6 +133,17 @@ final class DataCubes {
         /// only ones offered Flag.
         var flag: Int?
         var countryColumns: Set<Int> = []
+        /// Soft Edge (7 Dec 2026, Frode: "soft edges around nodes, to show
+        /// not fully known values"): the column of each row's uncertainty —
+        /// an error, a ± range — worn as a halo, wider and fainter the larger.
+        var soft: Int?
+        /// Lines (7 Dec 2026, Frode): the column whose values join rows into
+        /// series (each country through the years), and where they are
+        /// drawn — in space, or flattened onto one of the frame's planes.
+        var lines: Int?
+        var linePlane: CubeLinePlane = .space
+        /// How many lines stand now, for the key.
+        var lineCount = 0
         /// What the colours and shapes stand for now, for the key.
         var colourKey: [(label: String, color: UIColor)] = []
         var shapeKey: [String] = []
@@ -257,6 +268,10 @@ final class DataCubes {
         var place: String?
         var mapStyle: String?
         var mapFlat: Bool?
+        // Soft Edge and Lines (7 Dec 2026).
+        var soft: String?
+        var lines: String?
+        var linePlane: String?
     }
     /// What the copied line begins with — what Author looks for in a Note.
     static let visualSettingsPrefix = "Origami Text cube view: "
@@ -287,7 +302,9 @@ final class DataCubes {
             lon: cube.isGeographic ? name(cube.globeLon) : nil,
             place: cube.isGeographic ? name(cube.globePlace) : nil,
             mapStyle: cube.form == .map ? cube.mapStyle.rawValue : nil,
-            mapFlat: cube.form == .map && cube.mapFlat ? true : nil)
+            mapFlat: cube.form == .map && cube.mapFlat ? true : nil,
+            soft: name(cube.soft), lines: name(cube.lines),
+            linePlane: cube.lines != nil && cube.linePlane != .space ? cube.linePlane.rawValue : nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(settings), let json = String(data: data, encoding: .utf8) else { return nil }
@@ -360,6 +377,9 @@ final class DataCubes {
         if let c = column(settings.place), !table.isNumeric(c) { cube.globePlace = c }
         if let style = settings.mapStyle.flatMap(CubeMapStyle.init(rawValue:)) { cube.mapStyle = style }
         if let flat = settings.mapFlat { cube.mapFlat = flat }
+        if let c = numeric(settings.soft) { cube.soft = c }
+        if let c = column(settings.lines) { cube.lines = c }
+        if let plane = settings.linePlane.flatMap(CubeLinePlane.init(rawValue:)) { cube.linePlane = plane }
         if cube.isGeographic { guessGlobeColumns(&cube) }
     }
 
@@ -413,7 +433,7 @@ final class DataCubes {
 
     /// What a column can be given to.
     enum Role: CaseIterable, Identifiable {
-        case x, y, z, size, colour, shape, flag
+        case x, y, z, size, colour, shape, flag, soft, lines
         var id: Self { self }
         var title: String {
             switch self {
@@ -425,11 +445,13 @@ final class DataCubes {
             // "Object Shape" (5 Dec 2026, Frode), apart from the Shapes tab.
             case .shape: "Object Shape"
             case .flag: "Flag"
+            case .soft: "Soft Edge"
+            case .lines: "Lines"
             }
         }
-        /// Axes and size need numbers; colour and shape take anything —
-        /// words by their values, numbers by ranges.
-        var needsNumbers: Bool { self != .colour && self != .shape && self != .flag }
+        /// Axes, size and soft edge need numbers; colour, shape and lines
+        /// take anything — words by their values, numbers by ranges.
+        var needsNumbers: Bool { ![.colour, .shape, .flag, .lines].contains(self) }
     }
     private(set) var cubes: [String: Cube] = [:]
     /// Cubes still being read: their titles.
@@ -715,6 +737,8 @@ final class DataCubes {
             cube.shapeChoice = [:]
         case .flag:
             cube.flag = cube.flag == column ? nil : column
+        case .soft: cube.soft = cube.soft == column ? nil : column
+        case .lines: cube.lines = cube.lines == column ? nil : column
         }
         cube.choosing = nil
         cube.picking = nil
@@ -774,7 +798,17 @@ final class DataCubes {
         case .colour: cube.colour == column
         case .shape: cube.shape == column
         case .flag: cube.flag == column
+        case .soft: cube.soft == column
+        case .lines: cube.lines == column
         }
+    }
+
+    /// Where the lines are drawn: in space, or flat on a plane of the frame.
+    func setLinePlane(_ id: String, _ plane: CubeLinePlane) {
+        guard var cube = cubes[id], cube.linePlane != plane else { return }
+        cube.linePlane = plane
+        cubes[id] = cube
+        plot(id)
     }
 
     // MARK: Columns in groups — colour and shape
@@ -1447,6 +1481,8 @@ final class DataCubes {
         if entity === root || entity.name.hasPrefix("arm.menu") { return true }
         // Liquid Space stands through everything (6 Dec 2026).
         if entity.name == LiquidSpace.rootName { return true }
+        // So does Find Data, to fetch the next while one stands (7 Dec 2026).
+        if entity.name == FindData.rootName { return true }
         if let anchor = entity as? AnchorEntity, case .hand = anchor.anchoring.target { return true }
         return false
     }
@@ -1910,6 +1946,19 @@ final class DataCubes {
         var export = GlobeExport()
         let labelColumn = geo ? (cube.globePlace ?? Self.labelColumn(table)) : nil
         var placeAt: [String: (lat: Double, lon: Double)?] = [:]
+        // Soft Edge (7 Dec 2026): each row's uncertainty against the largest.
+        let softMax: Double? = cube.soft.flatMap { column in
+            cube.table.numbers[column].compactMap { $0.map(abs) }.max().flatMap { $0 > 0 ? $0 : nil }
+        }
+        var halos: [Halo] = []
+        // Lines (7 Dec 2026): in the cube's own forms, never round the Earth.
+        let lineColumn = geo ? nil : cube.lines
+        let linePlane = cube.linePlane
+        // A series runs along time where a date stands on one of its axes,
+        // else along the plane's first axis.
+        let orderAxis = (cube.form == .galaxy ? nil : linePlane.axes.first { table.fields[cube.axes[$0]].kind == "date" })
+            ?? linePlane.firstAxis
+        var stops: [LineStop] = []
         var row = 0
         while row < table.rows.count {
             defer { row += stride }
@@ -1973,6 +2022,17 @@ final class DataCubes {
                 export.rows.append(row)
                 export.places.append(place)
             }
+            if let column = cube.soft, let most = softMax, let value = table.numbers[column][row] {
+                let t = Float(min(1, abs(value) / most))
+                if t > 0.02 {
+                    halos.append(Halo(place: place, radius: r * scale * (1.8 + 4.2 * t), t: t, colour: colour))
+                }
+            }
+            if let column = lineColumn {
+                stops.append(LineStop(series: table.rows[row][column],
+                                      order: axisValues[orderAxis][row] ?? Double(row), row: row,
+                                      place: linePlane.flatten(place, half: half), colour: colour))
+            }
             if let column = cube.flag {
                 let value = table.rows[row][column]
                 let code: String?
@@ -2024,6 +2084,10 @@ final class DataCubes {
         cube.colourKey = colourBins.map { Array(zip($0.labels, swatches)).map { (label: $0.0, color: $0.1) } } ?? []
         cube.shapeKey = shapeBins?.labels ?? []
         cube.flaggedRows = flagged
+        // The lines and halos, built here so the key can count them.
+        let lineBuild = stops.isEmpty ? nil
+            : Self.lineEntities(stops, width: max(0.0008, r * 0.45), swatches: swatches, plain: plain)
+        cube.lineCount = lineBuild?.count ?? 0
         if geo {
             if let lat = cube.globeLat, let lon = cube.globeLon {
                 cube.formSummary = "\(shown.formatted()) rows on the Earth · \(table.fields[lat].name), \(table.fields[lon].name)"
@@ -2107,6 +2171,8 @@ final class DataCubes {
             material.faceCulling = .none
             points.addChild(ModelEntity(mesh: mesh, materials: [material]))
         }
+        for entity in lineBuild?.entities ?? [] { points.addChild(entity) }
+        for entity in Self.haloEntities(halos, swatches: swatches, plain: plain) { points.addChild(entity) }
         // What If: each moved point's real place, a faint small ghost, so the
         // tried change reads as a move from somewhere.
         if let ghostValues {
@@ -2347,29 +2413,41 @@ private struct DataCubeColumnsPanel: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            // In two rows since Soft Edge and Lines (7 Dec 2026): where it
+            // stands, then how it looks.
+            let roles = DataCubes.Role.allCases.filter { $0 != .flag || cube.countryColumns.contains(column) }
             HStack(spacing: 5) {
-                ForEach(DataCubes.Role.allCases.filter { $0 != .flag || cube.countryColumns.contains(column) }) { role in
-                    let held = DataCubes.holds(role, column: column, in: cube)
-                    let allowed = numeric || !role.needsNumbers
-                    Button {
-                        DataCubes.shared.assign(role, column: column, for: id)
-                    } label: {
-                        // Big enough to look at and pinch (5 Dec 2026, Frode:
-                        // Size was "very difficult to tap").
-                        Text(role.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 32)
-                            .background(held ? Color.accentColor : Color.white.opacity(0.08), in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .disabled(!allowed)
-                    .opacity(allowed ? 1 : 0.35)
+                ForEach(roles.filter { [.x, .y, .z, .size, .colour].contains($0) }) { role in
+                    roleButton(role, column: column, cube: cube, numeric: numeric)
+                }
+            }
+            HStack(spacing: 5) {
+                ForEach(roles.filter { ![.x, .y, .z, .size, .colour].contains($0) }) { role in
+                    roleButton(role, column: column, cube: cube, numeric: numeric)
                 }
             }
         }
+    }
+
+    private func roleButton(_ role: DataCubes.Role, column: Int, cube: DataCubes.Cube, numeric: Bool) -> some View {
+        let held = DataCubes.holds(role, column: column, in: cube)
+        let allowed = numeric || !role.needsNumbers
+        return Button {
+            DataCubes.shared.assign(role, column: column, for: id)
+        } label: {
+            // Big enough to look at and pinch (5 Dec 2026, Frode:
+            // Size was "very difficult to tap").
+            Text(role.title)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(held ? Color.accentColor : Color.white.opacity(0.08), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .disabled(!allowed)
+        .opacity(allowed ? 1 : 0.35)
     }
 
     /// A tab at the panel's head.
@@ -2411,7 +2489,8 @@ private struct DataCubeColumnsPanel: View {
     /// What colour, shape and size stand for now.
     @ViewBuilder private func key(_ cube: DataCubes.Cube) -> some View {
         let fields = cube.table.fields
-        if cube.colour != nil || cube.shape != nil || cube.size != nil || cube.flag != nil {
+        if cube.colour != nil || cube.shape != nil || cube.size != nil || cube.flag != nil
+            || cube.soft != nil || cube.lines != nil {
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 if let column = cube.colour {
@@ -2500,7 +2579,33 @@ private struct DataCubeColumnsPanel: View {
                     Text("Size · \(fields[column].name)\(range.map { "  \(DataCubeAxisLabel.short($0.lowerBound)) small – \(DataCubeAxisLabel.short($0.upperBound)) large" } ?? "")")
                         .font(.system(size: 12, weight: .semibold))
                 }
-                Text("Pinch a colour or shape above to choose another. Tap a chosen Size, Colour or Object Shape again to let it go.")
+                if let column = cube.soft {
+                    let most = cube.table.numbers[column].compactMap { $0.map(abs) }.max()
+                    Text("Soft Edge · \(fields[column].name) — the wider and fainter the halo, the larger the value\(most.map { " (0 – \(DataCubeAxisLabel.short($0)))" } ?? ""); none, no halo")
+                        .font(.system(size: 12, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let column = cube.lines {
+                    Text(cube.isGeographic
+                         ? "Lines · \(fields[column].name) — drawn in the cube's own Shapes, not on the Earth"
+                         : "Lines · \(fields[column].name) — \(cube.lineCount.formatted()) lines, each joining the rows that share a value")
+                        .font(.system(size: 12, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        ForEach(CubeLinePlane.allCases) { plane in
+                            keyButton(open: cube.linePlane == plane) {
+                                DataCubes.shared.setLinePlane(id, plane)
+                            } label: {
+                                Text(plane == .space ? "In Space"
+                                     : plane.axes.map { ["X", "Y", "Z"][$0] }.joined(separator: "–"))
+                                    .font(.system(size: 13))
+                            }
+                            .help(plane == .space ? "Drawn where the points are"
+                                  : "Flat on the frame's plane of \(plane.axes.map { cube.axisTitle($0) }.joined(separator: " and "))")
+                        }
+                    }
+                }
+                Text("Pinch a colour or shape above to choose another. Tap a chosen Size, Colour, Object Shape, Soft Edge or Lines again to let it go.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

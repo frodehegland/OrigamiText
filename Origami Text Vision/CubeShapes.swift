@@ -411,6 +411,8 @@ enum CubeShapes {
         "form": one of "scatter", "terrain", "galaxy", "trueScale", "globe", "map" (map: a small area — a town, a region)
         "x", "y", "z": number columns for the axes (scatter; terrain uses x and z as its floor and y, if given, as the height's mean)
         "size": a number column; "colour": any column; "shape": any column; "flag": a countries column
+        "soft": a number column of uncertainty (an error, a ± range) shown as soft halos round the points
+        "lines": any column whose rows are joined into series (e.g. each country through the years); "linePlane": "space", "xy", "xz" or "yz" (flattened onto that plane)
         "terrainBins": 10 to 80; "terrainLog": true or false
         "galaxy": a list of number columns for the principal components
         "trueWidth", "trueHeight", "trueDepth": number columns of real sizes; "trueUnit": "m", "cm" or "mm"; "trueOrder": a number column

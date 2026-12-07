@@ -2301,6 +2301,10 @@ struct EPUBMapView: View {
            // reader is — the Tray, from reading or from the room.
            ArmMenu.Chip(id: EPUBMapView.liquidSpaceChipID, title: "Liquid Space", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside),
+           // Find Data (7 Dec 2026, Frode: "the user needs to be able to
+           // load almost any data"): always worn, beside Liquid Space.
+           ArmMenu.Chip(id: EPUBMapView.findDataChipID, title: "Find Data", side: .left,
+                        underside: EPUBMapView.toolbarChipUnderside),
            // Open Interatlas (5 Dec 2026, Frode: "on the users arm when the
            // globe is shown"), after Edit, only while a cube is a Globe.
            ArmMenu.Chip(id: EPUBMapView.openInteratlasChipID, title: "Open Interatlas", side: .left,
@@ -2382,7 +2386,7 @@ struct EPUBMapView: View {
     /// The chits a cube leaves on the arm: Fold Cube and Edit, and Open
     /// Interatlas while one is a globe.
     private var cubeChips: [String] {
-        [Self.foldCubeChipID, Self.editCubeChipID, Self.liquidSpaceChipID]
+        [Self.foldCubeChipID, Self.editCubeChipID, Self.liquidSpaceChipID, Self.findDataChipID]
             + (DataCubes.shared.anyGlobe ? [Self.openInteratlasChipID] : [])
     }
 
@@ -2418,8 +2422,9 @@ struct EPUBMapView: View {
             for id in [Self.foldCubeChipID, Self.editCubeChipID, Self.openInteratlasChipID] {
                 armMenu.setChipVisible(id, cubes.isShowing && cubeChips.contains(id))
             }
-            // Liquid Space is worn always.
+            // Liquid Space and Find Data are worn always.
             armMenu.setChipVisible(Self.liquidSpaceChipID, true)
+            armMenu.setChipVisible(Self.findDataChipID, true)
         }
         if !cubes.isShowing { armMenu.setChipTitle(Self.editCubeChipID, "Edit Cube") }
     }
@@ -2732,6 +2737,8 @@ struct EPUBMapView: View {
     static let openInteratlasChipID = "map.arm.openInteratlas"
     /// Liquid Space: the Tray, or put away — always worn.
     static let liquidSpaceChipID = "map.arm.liquidSpace"
+    /// Find Data: its panel, or put away — always worn.
+    static let findDataChipID = "map.arm.findData"
     /// Deselect: every chosen card let go, as the bar's Select ▸ None.
     static let deselectChipID = "map.arm.deselect"
     static let toolbarChipUnderside = false
@@ -4666,6 +4673,11 @@ struct EPUBMapView: View {
             LiquidSpace.shared.unfurl = { entry in unfurlLiquidEntry(entry) }
             LiquidSpace.shared.headPose = { faceTurner.headPose().map { ($0.position, $0.forward) } }
             LiquidSpace.shared.reload()
+            // Find Data (7 Dec 2026): its panel under its own root, its
+            // fetches saved in the community folder's Datasets.
+            content.add(FindData.shared.root)
+            FindData.shared.community = { [model] in model.index.folderURL }
+            FindData.shared.headPose = { faceTurner.headPose().map { ($0.position, $0.forward) } }
             // Its Sculpture (step 2): cards reading from either side, and the
             // room stepping back on asking — never over a cube's own clearing.
             LiquidSculpture.shared.install(in: content)
@@ -13106,6 +13118,10 @@ struct EPUBMapView: View {
         case Self.liquidSpaceChipID:
             LiquidSpace.shared.toggleTray(head: faceTurner.headPose().map { ($0.position, $0.forward) })
             armMenu.setChipActive(Self.liquidSpaceChipID, LiquidSpace.shared.trayOpen)
+            return true
+        case Self.findDataChipID:
+            FindData.shared.togglePanel()
+            armMenu.setChipActive(Self.findDataChipID, FindData.shared.panelOpen)
             return true
         case Self.openInteratlasChipID:
             // The globe to Interatlas, settings and all; the chit says so
