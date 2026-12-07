@@ -4852,6 +4852,8 @@ struct EPUBMapView: View {
             readerPanels.headPosition = { faceTurner.headPose()?.position }
             // Author's AI Analysis in front of a reading (7 Dec 2026).
             ReadingAnalysisRoom.shared.install(in: content, model: model, readerPanels: readerPanels)
+            // Depth beside a reading: its text in layers along z (7 Dec 2026).
+            ReadingDepthRoom.shared.install(in: content, model: model, readerPanels: readerPanels)
             asideCards.install(in: content)
             // A room just made has no readings open in it: any left listed
             // from a room closed with readings standing are let go, or
@@ -15742,6 +15744,7 @@ struct ReaderPadBar: View {
     @State private var hasReferences = true
     @State private var hasObjects = false
     @State private var hasAnalysis = false
+    @State private var hasDepth = false
 
     /// The attachment's height: the bar at its foot, room above it for the
     /// Find and Ask panel — so the bar stays put as the panel opens.
@@ -15757,6 +15760,7 @@ struct ReaderPadBar: View {
             hasImages = !model.expandPictures(of: docID).isEmpty
             hasObjects = !model.objects(of: docID).isEmpty
             hasAnalysis = ReadingAnalysis.read(docID: docID, model: model) != nil
+            hasDepth = DepthText.record(docID: docID, model: model) != nil
             hasReferences = !model.endnotes(of: docID).isEmpty
                 || !(model.document(docID)?.references ?? []).isEmpty
         }
@@ -15782,11 +15786,20 @@ struct ReaderPadBar: View {
             Button { ReadingAnalysisRoom.shared.togglePanel(docID) } label: {
                 PadBarWord(title: "Analysis", isOn: analysing)
             }
-            .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+            .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 14)
             .disabled(!hasAnalysis)
             .opacity(hasAnalysis ? 1 : 0.4)
             .help(hasAnalysis ? "Analysis — what Author's AI found in this book, each thing to pull into the room"
                               : "This book carries no AI Analysis")
+            // Depth (7 Dec 2026, Frode): the text in layers along z beside
+            // the reading, from the book's depth record; flat without one.
+            Button { ReadingDepthRoom.shared.toggle(docID) } label: {
+                PadBarWord(title: "Depth", isOn: ReadingDepthRoom.shared.isOpen(docID))
+            }
+            .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+            .opacity(hasDepth ? 1 : 0.6)
+            .help(hasDepth ? "Depth — the text in layers along z, beside the reading"
+                           : "Depth — this book carries no depth record, so its text stands flat")
             // The pages: Scroll, 2, 3 or All, a pinch each.
             Button(action: nextPages) {
                 HStack(spacing: 5) {

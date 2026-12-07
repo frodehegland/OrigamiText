@@ -27,6 +27,10 @@ A `<link rel="record">` `properties` value. It marks the linked resource as the 
 
 A `<link rel="record">` `properties` value. It marks an optional CSL JSON rendering of the bibliography record, which is derived and never canonical (§11).
 
+## depth
+
+A `<link rel="record">` `properties` value. It marks the linked resource as the depth record, `depth.json`: the layers a publication's text stands in along z, for spatial readers. An additional record under §16.4; see [ORIGAMI-DEPTH-RECORD.md](../ORIGAMI-DEPTH-RECORD.md).
+
 ## Terms that are not defined
 
 A publication MUST NOT use `origami:profile`, `origami:work`,
