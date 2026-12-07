@@ -1997,7 +1997,7 @@ struct OrigamiReadingView: View {
             ?? pages[index].first?.paragraphs.first?.id
     }
 
-    /// Paragraph Fade | Sentence Fade | Sentence Flow Fade, then Clean |
+    /// Paragraph  Sentence  Sentence Flow (the fades), then Clean |
     /// Step after a rule — Author's Focus bar, in the middle of Focus's
     /// page bar. What is on is bold and a point larger, as in every bar.
     private var focusOptionsBar: some View {
@@ -2016,8 +2016,9 @@ struct OrigamiReadingView: View {
             Text("|").font(.system(size: 12)).foregroundStyle(.tertiary)
         }
         return HStack(spacing: 10) {
-            ForEach(Array(FocusFade.choices.enumerated()), id: \.element) { index, fade in
-                if index > 0 { separator() }
+            // One of three, no | between them (7 Dec 2026, Frode): they
+            // read as the choice they are.
+            ForEach(FocusFade.choices, id: \.self) { fade in
                 word(fade.title, on: focusFade == fade, help: fade.help) {
                     // Chosen already: click again and nothing fades.
                     focusFadeRaw = (focusFade == fade ? FocusFade.none : fade).rawValue
@@ -7190,9 +7191,10 @@ enum FocusFade: String {
     var title: String {
         switch self {
         case .none: "No Fade"
-        case .paragraph: "Paragraph Fade"
-        case .sentence: "Sentence Fade"
-        case .sentenceFlow: "Sentence Flow Fade"
+        // Short (7 Dec 2026, Frode): they sat on the bar too wide.
+        case .paragraph: "Paragraph"
+        case .sentence: "Sentence"
+        case .sentenceFlow: "Sentence Flow"
         }
     }
 
