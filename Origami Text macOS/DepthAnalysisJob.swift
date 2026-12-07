@@ -102,6 +102,19 @@ final class DepthAnalysisJob {
         task?.cancel()
     }
 
+    /// The chosen model is small — Apple's, one built in, or one on this
+    /// Mac or the local network — so Depth says so before it runs, as
+    /// Author does (7 Dec 2026).
+    var modelIsLimited: Bool {
+        let id = OrigamiLLM.shared.selectedID
+        if id == "apple" || id.hasPrefix("local|") { return true }
+        guard id.hasPrefix("endpoint|") else { return false }
+        let base = id.split(separator: "|").dropFirst().first.map(String.init) ?? ""
+        let host = URL(string: base)?.host?.lowercased() ?? ""
+        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local")
+            || host.hasPrefix("192.168.") || host.hasPrefix("10.")
+    }
+
     private func report(_ text: String, _ fraction: Double) {
         phase = text
         progress = fraction
@@ -128,8 +141,9 @@ final class DepthAnalysisJob {
             try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: record.folder)),
                             options: .atomic)
         }
-        guard let data = result.recordJSON(describes: record.id, generator: "Origami Text for macOS",
-                                           about: "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author.")
+        let about = "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author."
+            + (result.isDraft ? " A rough draft: " + (result.quality?.reasons.joined(separator: " ") ?? "") : "")
+        guard let data = result.recordJSON(describes: record.id, generator: "Origami Text for macOS", about: about)
         else { return }
         try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.recordFileName(book: record.folder)),
                         options: .atomic)
@@ -247,6 +261,22 @@ struct DepthAnalysisView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(result.axisName) · behind: \(result.behind) · in front: \(result.front)")
                 .font(.headline)
+            if let quality = result.quality, quality.isRough {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Rough draft").font(.callout.weight(.semibold))
+                        ForEach(quality.reasons, id: \.self) { reason in
+                            Text(reason).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("Depth on the headset shows it as a draft. A larger model, chosen in Settings, does much better.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+            }
             if result.isMeaningful {
                 List {
                     ForEach(result.layers.sorted { $0.position < $1.position }) { layer in
@@ -278,6 +308,11 @@ struct DepthAnalysisView: View {
         VStack(alignment: .leading, spacing: 6) {
             if job.isRunning {
                 ProgressView(value: job.progress) { Text(job.phase) }
+            } else if job.modelIsLimited {
+                Label(DepthAnalysis.limitedModelWarning, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let problem = job.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)

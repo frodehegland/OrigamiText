@@ -48,6 +48,7 @@ The kind comes from `properties`, not from the file name. A publication carries 
 | `describes` | yes | The publication's `dc:identifier`, as for every record (principle 13). |
 | `generator` | no | What wrote the record. |
 | `about` | no | Free text: who made the annotation, how, and how sure it is. |
+| `draft` | no | `true` when the record is a rough draft: the AI that made it answered poorly and no one has said it was checked. A reader SHOULD say so. Absent means not a draft. |
 | `axis` | no | What z means. `name` labels the axis; `behind` and `front` say what lies in each direction. |
 | `spread` | no | The suggested total depth in metres. Defaults to `1.0`. |
 | `layers` | yes | The layers, in any order (§3). |

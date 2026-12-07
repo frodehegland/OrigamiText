@@ -84,6 +84,52 @@ nonisolated struct DepthAnalysisResult: Codable, Sendable, Equatable {
     struct PassageAnswer: Codable, Sendable, Equatable {
         var summary: String
         var assignments: [Assignment]
+        /// Placements and splits the AI made, and how many the text did
+        /// not bear out (nil in answers kept before they were counted).
+        var proposed: Int?
+        var dropped: Int?
+    }
+
+    /// How well the AI answered (7 Dec 2026, Frode): a rough draft when
+    /// more than 15% of the passages got no usable answer, more than 25% of
+    /// what it placed was not borne out by the text, or a long text has
+    /// almost nothing, or almost everything, off the page.
+    struct Quality: Codable, Sendable, Equatable {
+        var passages = 0
+        var unanswered = 0
+        var proposed = 0
+        var dropped = 0
+        /// Paragraphs read, and how many were placed off the page.
+        var elements = 0
+        var offPage = 0
+
+        static let unansweredLimit = 0.15
+        static let droppedLimit = 0.25
+
+        var unansweredShare: Double { passages == 0 ? 0 : Double(unanswered) / Double(passages) }
+        var droppedShare: Double { proposed == 0 ? 0 : Double(dropped) / Double(proposed) }
+        var offPageShare: Double { elements == 0 ? 0 : Double(offPage) / Double(elements) }
+
+        /// Why it is rough, in the writer's words; empty when it is not.
+        var reasons: [String] {
+            var reasons: [String] = []
+            if unansweredShare > Self.unansweredLimit {
+                reasons.append(String(format: String(localized: "%d of %d passages got no usable answer.",
+                                                     comment: "Depth quality"), unanswered, passages))
+            }
+            if droppedShare > Self.droppedLimit {
+                reasons.append(String(format: String(localized: "%d%% of what the AI placed was not borne out by the text.",
+                                                     comment: "Depth quality"), Int((droppedShare * 100).rounded())))
+            }
+            if elements >= 40 && offPageShare < 0.01 {
+                reasons.append(String(localized: "Almost nothing was placed off the page.", comment: "Depth quality"))
+            } else if elements >= 40 && offPageShare > 0.9 {
+                reasons.append(String(localized: "Almost everything was placed off the page.", comment: "Depth quality"))
+            }
+            return reasons
+        }
+
+        var isRough: Bool { !reasons.isEmpty }
     }
 
     var axisName = ""
@@ -98,6 +144,13 @@ nonisolated struct DepthAnalysisResult: Codable, Sendable, Equatable {
     var textDigest = ""
     /// Whether it goes into the EPUB as its depth record.
     var includeInExport = true
+    /// How well the AI answered; nil for a result made before it was counted.
+    var quality: Quality?
+    /// The writer has gone through a rough draft and stands by it.
+    var checked: Bool?
+
+    /// Rough, and not checked: a reader is told it is a first reading.
+    var isDraft: Bool { (quality?.isRough ?? false) && checked != true }
 
     var proposalCache: [String: Proposal] = [:]
     var passageCache: [String: PassageAnswer] = [:]
@@ -124,6 +177,7 @@ nonisolated struct DepthAnalysisResult: Codable, Sendable, Equatable {
                                     "position": $0.position, "color": $0.color] },
             "default": defaultLayer,
         ]
+        if isDraft { record["draft"] = true }
         record["assignments"] = assignments.map { assignment -> [String: Any] in
             var entry: [String: Any] = ["ref": assignment.ref, "address": assignment.address, "layer": assignment.layer]
             if !assignment.splits.isEmpty { entry["splits"] = assignment.splits.map { ["at": $0.at, "layer": $0.layer] } }
@@ -144,6 +198,13 @@ nonisolated enum DepthAnalysis {
     /// Characters a passage asked about: room for judgement, small enough
     /// for most local models.
     static let passageSize = 6000
+
+    /// Said before a run when the chosen model is small: Apple's on this
+    /// device, or a local one (7 Dec 2026, Frode).
+    static var limitedModelWarning: String {
+        String(localized: "Depth needs judgement across the whole text: who is telling what, and when. A small model, on this device or local, gives a rough draft. A larger model, chosen in Settings, does much better.",
+               comment: "Depth: before a run with a small model")
+    }
 
     // MARK: - The run
 
@@ -186,6 +247,7 @@ nonisolated enum DepthAnalysis {
         var summary = ""
         var heading = ""
         var answered = 0
+        var quality = DepthAnalysisResult.Quality(passages: passages.count, elements: elements.count)
         var live = Set<String>()
         for (index, passage) in passages.enumerated() {
             if Task.isCancelled { return nil }
@@ -201,13 +263,20 @@ nonisolated enum DepthAnalysis {
                 found = passageAnswer(from: answer, passage: passage, proposal: proposal)
                 if let found { result.passageCache[key] = found }
             }
-            guard let found else { continue }
+            guard let found else {
+                quality.unanswered += 1
+                continue
+            }
             answered += 1
+            quality.proposed += found.proposed ?? found.assignments.count
+            quality.dropped += found.dropped ?? 0
             result.assignments += found.assignments
             if !found.summary.isEmpty { summary = found.summary }
         }
         if Task.isCancelled { return nil }
         if answered == 0 { return nil }
+        quality.offPage = result.assignments.count
+        result.quality = quality
         // Answers only for passages still in the text.
         result.passageCache = result.passageCache.filter { live.contains($0.key) }
         await progress(String(localized: "Done", comment: "Depth analysis progress"), 1)
@@ -357,10 +426,16 @@ nonisolated enum DepthAnalysis {
         let ids = Set(proposal.layers.map(\.id))
         var assignments: [DepthAnalysisResult.Assignment] = []
         var placed = Set<Int>()
+        var proposed = 0
+        var dropped = 0
         for item in json["passages"] as? [[String: Any]] ?? [] {
             let number = (item["n"] as? NSNumber)?.intValue ?? Int(text(item["n"])) ?? 0
             let layer = slug(text(item["layer"]))
-            guard (1...passage.count).contains(number), ids.contains(layer), !placed.contains(number) else { continue }
+            proposed += 1
+            guard (1...passage.count).contains(number), ids.contains(layer), !placed.contains(number) else {
+                dropped += 1
+                continue
+            }
             let element = passage[number - 1]
             // Each split where its words are, in order; the rest dropped.
             var splits: [DepthAnalysisResult.Split] = []
@@ -368,10 +443,14 @@ nonisolated enum DepthAnalysis {
             for split in item["splits"] as? [[String: Any]] ?? [] {
                 let splitLayer = slug(text(split["layer"]))
                 let phrase = text(split["at"])
+                proposed += 1
                 guard ids.contains(splitLayer), !phrase.isEmpty,
                       let range = element.text.range(of: phrase, range: from..<element.text.endIndex)
                         ?? element.text.range(of: phrase, options: [.caseInsensitive, .diacriticInsensitive],
-                                              range: from..<element.text.endIndex) else { continue }
+                                              range: from..<element.text.endIndex) else {
+                    dropped += 1
+                    continue
+                }
                 splits.append(.init(at: String(element.text[range]), layer: splitLayer))
                 from = range.lowerBound
             }
@@ -381,7 +460,7 @@ nonisolated enum DepthAnalysis {
             assignments.append(.init(ref: element.ref, address: element.address, layer: layer, splits: splits,
                                      note: text(item["note"]), excerpt: String(element.text.prefix(140))))
         }
-        return .init(summary: text(json["summary"]), assignments: assignments)
+        return .init(summary: text(json["summary"]), assignments: assignments, proposed: proposed, dropped: dropped)
     }
 
     /// The JSON object in an answer: past any <think> block, code fence or

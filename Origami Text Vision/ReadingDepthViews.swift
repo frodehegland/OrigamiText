@@ -76,6 +76,11 @@ struct DepthControlsPanel: View {
             if let text = room.text {
                 sectionRow(text)
                 Divider()
+                if text.isDraft {
+                    Label("A rough draft: an AI's first reading, not checked.", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 if text.hasRecord {
                     focusRow(text)
                 } else {

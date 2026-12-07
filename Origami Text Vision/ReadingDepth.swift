@@ -78,6 +78,8 @@ nonisolated struct DepthText: Sendable {
     let sections: [DepthSection]
     /// Whether the book carries a depth record at all.
     let hasRecord: Bool
+    /// The record says it is a rough draft.
+    let isDraft: Bool
     /// Assignments that could not be applied.
     let issues: [String]
 
@@ -131,6 +133,8 @@ nonisolated struct DepthRecord: Decodable, Sendable {
     let format: String
     let version: String?
     let about: String?
+    /// A rough draft: the AI answered poorly and no one checked it.
+    let draft: Bool?
     let axis: Axis?
     let spread: Float?
     let layers: [Layer]
@@ -336,7 +340,8 @@ extension DepthText {
                          behind: record?.axis?.behind ?? "Behind", front: record?.axis?.front ?? "In front",
                          about: record?.about ?? "", layers: layers, planeLayer: planeLayer,
                          suggestedSpread: record == nil ? 0 : min(max(record?.spread ?? 1, 0), DepthGeometry.maxSpread),
-                         sections: sections, hasRecord: record != nil, issues: issues)
+                         sections: sections, hasRecord: record != nil, isDraft: record?.draft == true,
+                         issues: issues)
     }
 
     /// The paragraph's words without the reading's light markup.
