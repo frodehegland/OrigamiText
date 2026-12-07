@@ -466,15 +466,8 @@ struct EPUBReaderScreen: View {
     @ViewBuilder private var faithfulPileControls: some View {
         if let record = model.epubRecords.first(where: { $0.folder == book.id }) {
             HStack(spacing: 8) {
-                Button { model.toggleToRead(record) } label: {
-                    Image(systemName: model.isToRead(record) ? "bookmark.fill" : "bookmark")
-                        .foregroundStyle(model.isToRead(record) ? Color.teal : .secondary)
-                }
-                .buttonStyle(.plain)
-                .help(model.isToRead(record) ? "Remove from To Read" : "To Read — first in every list, on every device")
-                .accessibilityLabel(model.isToRead(record) ? "Remove from To Read" : "To Read")
-
-Button { model.toggleTopOfPile(record) } label: {
+                // No To Read (7 Dec 2026, Frode).
+                Button { model.toggleTopOfPile(record) } label: {
                     Image(systemName: model.isTopOfPile(record) ? "pin.fill" : "pin")
                         .foregroundStyle(model.isTopOfPile(record)
                                          ? Color.accentColor : .secondary)

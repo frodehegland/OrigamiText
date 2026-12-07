@@ -451,6 +451,10 @@ struct OrigamiReadingView: View {
     @AppStorage("origamiFocusFade") private var focusFadeRaw = FocusFade.none.rawValue
     @AppStorage("origamiFocusClean") private var focusClean = false
     @AppStorage("origamiFocusStep") private var focusStep = false
+    /// Clean and Step in Spread and Scroll (7 Dec 2026, Frode — Author's
+    /// Write commands, on the foot bar's left): their own, apart from Focus's.
+    @AppStorage(ReadingWriteCommands.cleanKey) private var readClean = false
+    @AppStorage(ReadingWriteCommands.stepKey) private var readStep = false
     /// Focus ▸ Emphasis: the very ordinary words softer, each sentence's
     /// key words bold (FocusEmphasis.swift).
     @AppStorage("origamiFocusEmphasis") private var focusEmphasis = false
@@ -800,10 +804,12 @@ struct OrigamiReadingView: View {
                 contents: { AnyView(contentsList) },
                 typeMenu: { AnyView(typeMenu) },
                 accessoryContent: { AnyView(accessoryBarContent) },
+                leadingContent: { AnyView(pageBarPileControls) },
                 focusContent: { AnyView(focusGroup) },
                 onMap: doc.hasAuthoredMap ? { showsAuthoredMap = true } : nil,
                 annotationAddress: doc.id,
-                onAnnotate: { showsDocumentAnnotation = true })
+                onAnnotate: { showsDocumentAnnotation = true },
+                showsReadingCommands: true)
         }
         // The book's Map stands in place of the reading, foot and all,
         // as Author's Map replaces its text; ⌘M or the Map word returns.
@@ -1403,16 +1409,10 @@ struct OrigamiReadingView: View {
     /// The pile on the page bar's LEFT: pin the book first in its
     /// journal, or set it aside without walking back to the list.
     @ViewBuilder private var pageBarPileControls: some View {
+        // No To Read (7 Dec 2026, Frode). Pin and Set Aside on the foot
+        // bar's left, after Clean | Expanded | Step — off the page bars.
         if let record = model.epubRecord(forAddress: doc.id) {
-            Button { model.toggleToRead(record) } label: {
-                Image(systemName: model.isToRead(record) ? "bookmark.fill" : "bookmark")
-                    .foregroundStyle(model.isToRead(record) ? Color.teal : .secondary)
-            }
-            .buttonStyle(.plain)
-            .help(model.isToRead(record) ? "Remove from To Read" : "To Read — first in every list, on every device")
-            .accessibilityLabel(model.isToRead(record) ? "Remove from To Read" : "To Read")
-
-Button { model.toggleTopOfPile(record) } label: {
+            Button { model.toggleTopOfPile(record) } label: {
                 Image(systemName: model.isTopOfPile(record) ? "pin.fill" : "pin")
                     .foregroundStyle(model.isTopOfPile(record)
                                      ? Color.accentColor : .secondary)
@@ -1431,8 +1431,6 @@ Button { model.toggleTopOfPile(record) } label: {
             .buttonStyle(.plain)
             .help(model.isSetAside(record) ? "Put Back" : "Set Aside")
             .accessibilityLabel(model.isSetAside(record) ? "Put Back" : "Set Aside")
-
-            Divider().frame(height: 14)
         }
         // No Import to Library here. This bar belongs to the DOCUMENT
         // being read — which may be a letter, or a PDF that came in as a
@@ -1888,6 +1886,13 @@ Button { model.toggleTopOfPile(record) } label: {
     }
 
     private var focusFadeOn: Bool { focusOptionsApply && focusFade != .none }
+
+    /// Spread and Scroll — the readings the foot bar's Clean and Step act on.
+    private var readingCommandsApply: Bool {
+        [.faithful, .scroll, .horizontal].contains(readerMode)
+    }
+    private var cleanApplies: Bool { (focusOptionsApply && focusClean) || (readingCommandsApply && readClean) }
+    private var stepApplies: Bool { (focusOptionsApply && focusStep) || (readingCommandsApply && readStep) }
 
     /// The running-text paragraphs of the section on screen — what a
     /// fade can stand on.
@@ -2803,7 +2808,6 @@ Button { model.toggleTopOfPile(record) } label: {
                 .coordinateSpace(name: "origamiPage")
                 Divider()
                 HStack {
-                    pageBarPileControls
                     // ← and → move one panel at a time; ↑ and ↓ jump to
                     // the previous or next article (top-level heading),
                     // which then opens the spread at the left.
@@ -2899,7 +2903,6 @@ Button { model.toggleTopOfPile(record) } label: {
                 // Nav bar — always present so controls are always reachable
                 Divider()
                 HStack {
-                    pageBarPileControls
                     Button {
                         turnPages(by: -1)
                     } label: {
@@ -3756,7 +3759,7 @@ Button { model.toggleTopOfPile(record) } label: {
                 // Focus ▸ Clean: the annotations' inks left off, the
                 // words in the text's own colour — display only.
                 attributed: inlineText(paragraph,
-                                       highlights: focusOptionsApply && focusClean ? [] : annotations,
+                                       highlights: cleanApplies ? [] : annotations,
                                        trailingStretch: trailingStretch,
                                        closeStretch: closeStretch),
                 baseFont: nsFont(for: paragraph),
@@ -3766,7 +3769,7 @@ Button { model.toggleTopOfPile(record) } label: {
                 dimInk: themeDimmed.map(NSColor.init) ?? .secondaryLabelColor,
                 bionicReading: bionicReading,
                 fade: paragraphFade(for: paragraph),
-                stepsSentences: focusOptionsApply && focusStep,
+                stepsSentences: stepApplies,
                 emphasis: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.prepared(for: doc) : nil,
                 // Read here, so the page redraws as each batch of marks lands.
                 emphasisStamp: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.stamp : 0,
@@ -4521,7 +4524,8 @@ Button { model.toggleTopOfPile(record) } label: {
         parts.append(openInlineNotes.sorted().joined(separator: ","))
         parts.append(openStretch.sorted().joined(separator: ","))
         parts.append(contentsOf: [stretchDisplayRaw, coloringModeRaw, colorRulesRaw])
-        parts.append(String(focusOptionsApply && focusClean))
+        parts.append(String(cleanApplies))
+        parts.append(String(stepApplies))
         let signature = parts.joined(separator: "|")
         // The paragraph's own inputs: its words as the view functions
         // show them (splits and flow included) and its stretch frame.
@@ -4753,6 +4757,9 @@ struct ReadingFootBar: View {
     var annotationAddress: String? = nil
     /// Opens the reader's Annotate composer; the reader presents it.
     var onAnnotate: (() -> Void)? = nil
+    /// Clean | Expanded | Step at the left (7 Dec 2026, Frode — Author's
+    /// Write commands), in Spread and Scroll: the native readings only.
+    var showsReadingCommands = false
 
     private var readerMode: EPUBReaderMode {
         EPUBReaderMode(rawValue: readerModeRaw) ?? .faithful
@@ -4804,33 +4811,31 @@ struct ReadingFootBar: View {
         // layout crash, Horizontal-only because the title is.)
         HStack(spacing: 14) {
             HStack(spacing: 14) {
+                // Clean | Expanded | Step first, as Author's Write has them
+                // (7 Dec 2026, Frode); then, after a small break, Pin, Set
+                // Aside and Annotate as icons. No title here any more.
+                if showsReadingCommands, [.faithful, .scroll, .horizontal].contains(readerMode) {
+                    ReadingWriteCommands()
+                        .padding(.trailing, 6)
+                }
                 if let leadingContent {
                     leadingContent()
                 }
                 // Annotate (18 Nov 2026, Frode): the note on the whole
                 // article, in Scroll and Spread — the same note the
-                // headset's Annotate writes. Bold once one is written.
+                // headset's Annotate writes. An icon (7 Dec 2026), filled
+                // once one is written.
                 if let annotationAddress, let onAnnotate,
                    [.faithful, .scroll, .horizontal].contains(readerMode) {
                     let written = !(model.documentAnnotation(forAddress: annotationAddress)?.body?.value ?? "").isEmpty
                     Button(action: onAnnotate) {
-                        Text("Annotate")
-                            .font(.callout.weight(written ? .semibold : .regular))
+                        Image(systemName: written ? "note.text" : "square.and.pencil")
                             .foregroundStyle(written ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                            .fixedSize()
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(written ? "Your note on this article — click to edit" : "Write a note about this article")
-                }
-                if readerMode == .horizontal, let title, !title.isEmpty {
-                    Text(title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 420, alignment: .leading)
-                        .allowsHitTesting(false)
+                    .help(written ? "Your note on this article — click to edit" : "Annotate — write a note about this article")
+                    .accessibilityLabel("Annotate")
                 }
                 if let foldLevelLabel {
                     Text(foldLevelLabel)
@@ -8476,5 +8481,61 @@ struct VolumeArticlesList: View {
             .listStyle(.plain)
         }
         .frame(width: 340, height: 460)
+    }
+}
+
+
+// MARK: - Clean | Expanded | Step (7 Dec 2026, Frode)
+
+/// Author's Write commands on the foot bar's left in Spread and Scroll:
+/// Clean — the annotations' inks left off, the words in the text's own
+/// colour; Expanded — each glossary term's definition after it, in
+/// brackets; Step — each sentence on its own line. Each a word, bold while
+/// on. Clean and Step are Spread and Scroll's own, apart from Focus's.
+struct ReadingWriteCommands: View {
+    static let cleanKey = "origamiReadClean"
+    static let stepKey = "origamiReadStep"
+    /// The glossary display Expanded stood in for, put back when it goes.
+    static let expandedPreviousKey = "origamiReadExpandedPrevious"
+
+    @AppStorage(cleanKey) private var clean = false
+    @AppStorage(stepKey) private var step = false
+    @AppStorage("glossaryDisplay") private var glossaryDisplayRaw = GlossaryDisplay.hidden.rawValue
+    @AppStorage(expandedPreviousKey) private var previousGlossaryRaw = GlossaryDisplay.hidden.rawValue
+
+    private var expanded: Bool { glossaryDisplayRaw == GlossaryDisplay.bracketed.rawValue }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            word("Clean", on: clean, help: "Only the words: annotations' colours left off") { clean.toggle() }
+            separator
+            word("Expanded", on: expanded, help: "Each defined term's definition after it, in brackets") {
+                if expanded {
+                    glossaryDisplayRaw = previousGlossaryRaw == GlossaryDisplay.bracketed.rawValue
+                        ? GlossaryDisplay.hidden.rawValue : previousGlossaryRaw
+                } else {
+                    previousGlossaryRaw = glossaryDisplayRaw
+                    glossaryDisplayRaw = GlossaryDisplay.bracketed.rawValue
+                }
+            }
+            separator
+            word("Step", on: step, help: "Each sentence on a line of its own") { step.toggle() }
+        }
+    }
+
+    private func word(_ title: String, on: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.callout.weight(on ? .semibold : .regular))
+                .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .fixedSize()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private var separator: some View {
+        Text("|").font(.callout).foregroundStyle(.tertiary)
     }
 }
