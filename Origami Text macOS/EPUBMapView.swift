@@ -4838,6 +4838,8 @@ struct EPUBMapView: View {
             floorDecadeLines.install(in: content)
             readerPanels.install(in: content)
             readerPanels.headPosition = { faceTurner.headPose()?.position }
+            // Author's AI Analysis in front of a reading (7 Dec 2026).
+            ReadingAnalysisRoom.shared.install(in: content, model: model, readerPanels: readerPanels)
             asideCards.install(in: content)
             // A room just made has no readings open in it: any left listed
             // from a room closed with readings standing are let go, or
@@ -15723,6 +15725,7 @@ struct ReaderPadBar: View {
     @State private var hasImages = true
     @State private var hasReferences = true
     @State private var hasObjects = false
+    @State private var hasAnalysis = false
 
     /// The attachment's height: the bar at its foot, room above it for the
     /// Find and Ask panel — so the bar stays put as the panel opens.
@@ -15737,6 +15740,7 @@ struct ReaderPadBar: View {
         .task(id: docID) {
             hasImages = !model.expandPictures(of: docID).isEmpty
             hasObjects = !model.objects(of: docID).isEmpty
+            hasAnalysis = ReadingAnalysis.read(docID: docID, model: model) != nil
             hasReferences = !model.endnotes(of: docID).isEmpty
                 || !(model.document(docID)?.references ?? []).isEmpty
         }
@@ -15753,8 +15757,20 @@ struct ReaderPadBar: View {
                 PadBarIcon(symbol: "magnifyingglass", title: "Find",
                            isOn: findOpen || model.findingReadings.contains(docID))
             }
-            .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+            .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 14)
             .help("Find in this document — or Ask about it")
+            // Author's AI Analysis (7 Dec 2026, Frode), by the spyglass: its
+            // panel in front of the reading.
+            separator.padding(.trailing, 14)
+            let analysing = ReadingAnalysisRoom.shared.isPanelOpen(docID)
+            Button { ReadingAnalysisRoom.shared.togglePanel(docID) } label: {
+                PadBarWord(title: "Analysis", isOn: analysing)
+            }
+            .buttonStyle(.plain).modifier(PadBarHover()).padding(.trailing, 34)
+            .disabled(!hasAnalysis)
+            .opacity(hasAnalysis ? 1 : 0.4)
+            .help(hasAnalysis ? "Analysis — what Author's AI found in this book, each thing to pull into the room"
+                              : "This book carries no AI Analysis")
             // The pages: Scroll, 2, 3 or All, a pinch each.
             Button(action: nextPages) {
                 HStack(spacing: 5) {
@@ -16705,6 +16721,8 @@ final class ReaderPanels {
     var openIDs: [String] { Array(roots.keys) }
     /// Where a reading stands in the room, if it does.
     func position(docID: String) -> SIMD3<Float>? { roots[docID]?.position(relativeTo: nil) }
+    /// A reading's page, for what stands in front of it (Analysis, 7 Dec 2026).
+    func page(docID: String) -> Entity? { pages[docID] }
     /// Where each drag began, by document — cleared when it ends.
     var dragStart: [String: SIMD3<Float>] = [:]
     /// The desk found in the room: a table-classified horizontal

@@ -8804,6 +8804,18 @@ struct VisionReaderView: View {
                     }
             }
         }
+        // A paragraph an Analysis card names (7 Dec 2026): it says where it
+        // stands, so the card's line meets it as the page scrolls.
+        .background {
+            if ReadingAnalysisRoom.shared.watches(docID, paragraph.id) {
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(FigureGeometry.pageSpace))
+                    } action: { frame in
+                        ReadingAnalysisRoom.shared.note(docID, paragraph.id, frame: frame)
+                    }
+            }
+        }
         // The lit endnote's mark (16 Nov 2026): its paragraph says where it
         // stands, so the line from the note meets it as the page scrolls.
         .background {
