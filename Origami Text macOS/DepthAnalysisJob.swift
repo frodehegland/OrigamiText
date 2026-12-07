@@ -1,0 +1,302 @@
+//
+//  DepthAnalysisJob.swift
+//  Origami Text
+//
+//  Designed by Frode Hegland.
+//  Copyright © 2026 Frode Alexander Hegland. All rights reserved.
+//
+//  Analyse Depth… (7 Dec 2026, Frode: "we also need it for Origami for
+//  texts not produced in Author, to be kept as an associated JSON"). A
+//  book's row menu runs the same depth analysis as Author's AI Analysis
+//  (DepthAnalysis.swift) with the model chosen in Settings, and keeps the
+//  result beside the book, never inside it: the record a reader needs at
+//  <community>/Depth/<book folder>.depth.json, so the headset's Depth finds
+//  it (ReadingDepth.swift reads it when the book carries no depth record of
+//  its own), and the whole analysis, answers and all, on this Mac, so
+//  analysing again asks only about what changed.
+//
+
+import SwiftUI
+
+/// Where a book's associated depth record is kept. Keep in step with
+/// `DepthText.associatedRecord` on the headset (ReadingDepth.swift).
+nonisolated enum DepthSidecar {
+    static let folderName = "Depth"
+
+    static func recordFileName(book folder: String) -> String { folder + ".depth.json" }
+    static func analysisFileName(book folder: String) -> String { folder + ".depth-analysis.json" }
+
+    /// In the community folder, for every device.
+    static func communityURL(_ community: URL, book folder: String) -> URL {
+        community.appendingPathComponent(folderName, isDirectory: true)
+            .appendingPathComponent(recordFileName(book: folder))
+    }
+}
+
+@MainActor @Observable
+final class DepthAnalysisJob {
+    static let shared = DepthAnalysisJob()
+
+    private(set) var record: EPUBRecord?
+    private(set) var isRunning = false
+    private(set) var phase = ""
+    private(set) var progress = 0.0
+    private(set) var problem: String?
+    private(set) var result: DepthAnalysisResult?
+    /// Where the record was last written, for the window to say.
+    private(set) var savedTo: String?
+
+    private var task: Task<Void, Never>?
+
+    /// This Mac's copies, beside the shelf.
+    static var localFolder: URL {
+        AppModel.annotationsRootURL.deletingLastPathComponent()
+            .appendingPathComponent(DepthSidecar.folderName, isDirectory: true)
+    }
+
+    /// The book to analyse; what was found before, if anything.
+    func select(_ record: EPUBRecord) {
+        guard !isRunning else { return }
+        self.record = record
+        problem = nil
+        savedTo = nil
+        progress = 0
+        let url = Self.localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: record.folder))
+        result = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(DepthAnalysisResult.self, from: $0) }
+    }
+
+    func start(model: AppModel) {
+        guard !isRunning, let record else { return }
+        guard let body = model.searchableDoc(for: record)?.body, !body.isEmpty else {
+            problem = String(localized: "This book has not been read into the library yet. Open it once, then try again.")
+            return
+        }
+        let elements = Self.elements(of: body)
+        let title = record.title
+        let earlier = result
+        let community = model.index.folderURL
+        isRunning = true
+        problem = nil
+        task = Task {
+            defer {
+                isRunning = false
+                phase = ""
+            }
+            let found = await DepthAnalysis.run(
+                title: title, elements: elements, earlier: earlier,
+                ask: { [weak self] prompt in await self?.ask(prompt) },
+                progress: { [weak self] text, fraction in await self?.report(text, fraction) })
+            guard var found else {
+                if problem == nil && !Task.isCancelled {
+                    problem = String(localized: "The model did not answer. Check Settings ▸ Models.")
+                }
+                return
+            }
+            found.model = OrigamiLLM.shared.selectedDisplayName
+            result = found
+            save(found, record: record, community: community)
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+    }
+
+    private func report(_ text: String, _ fraction: Double) {
+        phase = text
+        progress = fraction
+    }
+
+    private func ask(_ prompt: String) async -> String? {
+        do {
+            let answer = try await OrigamiLLM.shared.respond(instructions: nil, to: prompt, transformingContent: true)
+            return answer.text.isEmpty ? nil : answer.text
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    // MARK: - Keeping it
+
+    /// The whole analysis on this Mac; the record, in the community folder
+    /// (and here too, for a Mac without one).
+    private func save(_ result: DepthAnalysisResult, record: EPUBRecord, community: URL?) {
+        let fileManager = FileManager.default
+        try? fileManager.createDirectory(at: Self.localFolder, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(result) {
+            try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: record.folder)),
+                            options: .atomic)
+        }
+        guard let data = result.recordJSON(describes: record.id, generator: "Origami Text for macOS",
+                                           about: "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author.")
+        else { return }
+        try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.recordFileName(book: record.folder)),
+                        options: .atomic)
+        savedTo = String(localized: "Kept on this Mac only: choose a community folder to share it with the headset.")
+
+        guard let community else { return }
+        let scoped = community.startAccessingSecurityScopedResource()
+        defer { if scoped { community.stopAccessingSecurityScopedResource() } }
+        let url = DepthSidecar.communityURL(community, book: record.folder)
+        try? fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var coordinationError: NSError?
+        var written = false
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
+            written = (try? data.write(to: target, options: .atomic)) != nil
+        }
+        if written {
+            savedTo = String(format: String(localized: "Saved beside the book: %@ in the community folder."),
+                             DepthSidecar.folderName + "/" + DepthSidecar.recordFileName(book: record.folder))
+        }
+    }
+
+    // MARK: - The text
+
+    /// The reading's paragraphs as the headset numbers them
+    /// (`DepthText.make`): ids after the "#", headings of level 1–3 opening
+    /// sections, tables left out; an id seen before is not placed twice.
+    static func elements(of body: [LiquidDoc.Paragraph]) -> [DepthAnalysisElement] {
+        func letters(_ ordinal: Int) -> String {
+            var n = ordinal, out = ""
+            while n > 0 {
+                out = String(UnicodeScalar(UInt8(65 + (n - 1) % 26))) + out
+                n = (n - 1) / 26
+            }
+            return out
+        }
+        var out: [DepthAnalysisElement] = []
+        var seen = Set<String>()
+        var section = 0
+        var ordinal = 1
+        for paragraph in body where paragraph.tableID == nil {
+            var text = paragraph.text
+            var level = paragraph.heading
+            if let markdown = LiquidDoc.markdownHeading(in: text) {
+                level = level ?? markdown.level
+                text = markdown.text
+            }
+            text = text.replacingOccurrences(of: "**", with: "")
+            if text.hasPrefix("> ") { text.removeFirst(2) }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let address: String
+            if let level, (1...3).contains(level) {
+                section += 1
+                ordinal = 1
+                address = "\(section)"
+            } else {
+                if section == 0 { section = 1; ordinal = 1 }
+                ordinal += 1
+                address = "\(section)\(letters(ordinal))"
+            }
+            let ref = paragraph.id.split(separator: "#").last.map(String.init) ?? paragraph.id
+            guard !text.isEmpty, seen.insert(ref).inserted else { continue }
+            out.append(DepthAnalysisElement(ref: ref, address: address, text: text, headingLevel: level))
+        }
+        return out
+    }
+}
+
+// MARK: - The window
+
+/// Analyse Depth: the book, the model, the run, and what it found.
+struct DepthAnalysisView: View {
+    @Environment(AppModel.self) private var model
+    private var job: DepthAnalysisJob { DepthAnalysisJob.shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            Divider()
+            if let result = job.result {
+                found(result)
+            } else if !job.isRunning {
+                ContentUnavailableView {
+                    Label("Not Analysed Yet", systemImage: "square.3.layers.3d")
+                } description: {
+                    Text("Depth places the text in layers along z for the headset: for a story, the past of the tale behind the page and prophecy in front of it. The model chooses the layers, then reads the book in passages. A long book takes a while.")
+                }
+            }
+            Spacer(minLength: 0)
+            footer
+        }
+        .padding(20)
+        .frame(minWidth: 640, minHeight: 480)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(job.record?.title ?? String(localized: "No book chosen"))
+                    .font(.title2.weight(.semibold))
+                Text("Model: \(OrigamiLLM.shared.selectedDisplayName)")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if job.isRunning {
+                Button("Stop") { job.stop() }
+            } else {
+                Button(job.result == nil ? "Analyse" : "Analyse Again") { job.start(model: model) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(job.record == nil || !OrigamiLLM.shared.canRespond)
+            }
+        }
+    }
+
+    private func found(_ result: DepthAnalysisResult) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(result.axisName) · behind: \(result.behind) · in front: \(result.front)")
+                .font(.headline)
+            if result.isMeaningful {
+                List {
+                    ForEach(result.layers.sorted { $0.position < $1.position }) { layer in
+                        let count = result.assignments.filter { $0.layer == layer.id }.count
+                        HStack {
+                            Circle().fill(Color(depthHex: layer.color)).frame(width: 10, height: 10)
+                            VStack(alignment: .leading) {
+                                Text(layer.label)
+                                Text(layer.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(layer.id == result.defaultLayer ? String(localized: "the rest") : "\(count)")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(minHeight: 200)
+                Text("\(result.assignments.count) passages stand off the page.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("The model found nothing in this book that calls for depth: it stands on the page.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if job.isRunning {
+                ProgressView(value: job.progress) { Text(job.phase) }
+            }
+            if let problem = job.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            if let savedTo = job.savedTo {
+                Label(savedTo, systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            }
+            Text("Kept beside the book as an associated record, never written into the EPUB. A book made in Author carries its own depth record, which comes first.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private extension Color {
+    /// "#RRGGBB".
+    init(depthHex hex: String) {
+        let value = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x999999
+        self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255)
+    }
+}

@@ -91,6 +91,18 @@ Each assignment names one element by its stable id and gives it a layer.
 - A reader MAY let the person change the spread, hide a layer, show only some layers, or bring one depth into focus. These are reader state and MUST NOT be written back into the publication (§10, §15).
 - Assignments are authored data. They change only when the author or editor changes them, for example in Author, and are then written out again with the publication.
 
-## 6. Relation to authored layouts
+## 6. Associated records
+
+A publication not made with a depth record can still be given one, outside it. Origami Text's Analyse Depth (on the Mac, in a book's row menu) writes the same JSON as an **associated record** in the library's community folder, never into the EPUB:
+
+```
+<community folder>/Depth/<book folder>.depth.json
+```
+
+`<book folder>` is the library's name for the book (`EPUBRecord.folder`), the same on every device. A reader looks for the publication's own record first and uses an associated one only when there is none. An associated record's `generator` names the reader that made it, and its `about` says that the author did not review it.
+
+Author makes its depth record in Export ▸ EPUB ▸ AI Analysis ▸ Depth, where the writer reviews it, and writes it into the EPUB as §1 describes.
+
+## 7. Relation to authored layouts
 
 `map.views[].nodes[].z` in the interaction record (§10.3) places a node of a map in space. The depth record instead places the *text itself* along z, in named layers, so a reader can show or hide each layer and the person can see what each depth means. The two do not interact.

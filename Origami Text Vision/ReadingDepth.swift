@@ -140,7 +140,7 @@ nonisolated struct DepthRecord: Decodable, Sendable {
 
 extension DepthText {
     /// Colours for layers the record leaves without one.
-    private static let fallbackColors = ["#ECE8DF", "#FF6B45", "#5FB3FF", "#F2B237", "#3FD0B0",
+    nonisolated private static let fallbackColors = ["#ECE8DF", "#FF6B45", "#5FB3FF", "#F2B237", "#3FD0B0",
                                          "#9B8CFF", "#FF7AC8", "#C6F26B", "#B7C4D6"]
 
     /// The reading's text and its book's depth record, read leniently: a
@@ -151,17 +151,40 @@ extension DepthText {
         return make(docID: docID, body: body, record: record(docID: docID, model: model))
     }
 
-    /// The book's depth record, if it carries one.
+    /// The book's depth record: its own, if it carries one (Author's),
+    /// else the one kept beside it by the Mac's Analyse Depth.
     @MainActor
     static func record(docID: String, model: VisionModel) -> DepthRecord? {
         let bookID = BoundVolume.split(articleDocID: docID)?.volume ?? docID
         guard let entry = model.epubRecords.first(where: { $0.id == bookID }) else { return nil }
         let folder = VisionModel.epubsRoot.appendingPathComponent(entry.folder, isDirectory: true)
-        guard let data = OrigamiEPUBImporter.recordData(inUnpackedFolder: folder, properties: "origami:depth",
-                                                        fileName: "depth.json"),
-              let record = try? JSONDecoder().decode(DepthRecord.self, from: data),
+        let data = OrigamiEPUBImporter.recordData(inUnpackedFolder: folder, properties: "origami:depth",
+                                                  fileName: "depth.json")
+            ?? associatedRecord(book: entry.folder, model: model)
+        guard let data, let record = try? JSONDecoder().decode(DepthRecord.self, from: data),
               record.format == "origami-depth", !record.layers.isEmpty else { return nil }
         return record
+    }
+
+    /// A book's associated depth record (7 Dec 2026): written by the Mac's
+    /// Analyse Depth to <community>/Depth/<book folder>.depth.json, for a
+    /// book not made in Author. Keep in step with DepthSidecar on the Mac.
+    @MainActor
+    static func associatedRecord(book folder: String, model: VisionModel) -> Data? {
+        let name = folder + ".depth.json"
+        if let community = model.index.folderURL {
+            let scoped = community.startAccessingSecurityScopedResource()
+            defer { if scoped { community.stopAccessingSecurityScopedResource() } }
+            let url = community.appendingPathComponent("Depth", isDirectory: true).appendingPathComponent(name)
+            var read: Data?
+            var coordinationError: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { target in
+                read = try? Data(contentsOf: target)
+            }
+            if let read { return read }
+        }
+        let local = VisionModel.epubsRoot.appendingPathComponent("Depth", isDirectory: true).appendingPathComponent(name)
+        return try? Data(contentsOf: local)
     }
 
     nonisolated static func make(docID: String, body: [LiquidDoc.Paragraph], record: DepthRecord?) -> DepthText {

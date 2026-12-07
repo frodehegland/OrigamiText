@@ -130,6 +130,12 @@ struct EPUBPileMenu: View {
             openWindow(id: "articleMetadata")
         }
         .disabled(bound == nil)
+        // Depth for the headset (7 Dec 2026): the book's text in layers
+        // along z, kept beside it (DepthAnalysisJob.swift). Any book.
+        Button("Analyse Depth\u{2026}") {
+            DepthAnalysisJob.shared.select(record)
+            openWindow(id: "depthAnalysis")
+        }
         // Who cites what across the volume's series — published beside
         // the books for the headset's cards. Dimmed for an unbound book.
         Button("Build Corpus Relations\u{2026}") {

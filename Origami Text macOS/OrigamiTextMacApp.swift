@@ -258,6 +258,14 @@ struct OrigamiTextMacApp: App {
         }
         .defaultSize(width: 980, height: 680)
 
+        // Analyse Depth… (a book's row menu): its text in layers along z
+        // for the headset, kept beside it (DepthAnalysisJob.swift).
+        Window("Analyse Depth", id: "depthAnalysis") {
+            DepthAnalysisView()
+                .environment(model)
+        }
+        .defaultSize(width: 720, height: 560)
+
         // Build Corpus Relations… (a bound volume's row menu): who cites
         // what across a series, published beside the books
         // (CorpusRelationsBuild.swift).
