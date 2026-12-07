@@ -3770,7 +3770,8 @@ struct OrigamiReadingView: View {
                 dimInk: themeDimmed.map(NSColor.init) ?? .secondaryLabelColor,
                 bionicReading: bionicReading,
                 fade: paragraphFade(for: paragraph),
-                stepsSentences: stepApplies,
+                // Never a heading (7 Dec 2026, Frode): it reads whole.
+                stepsSentences: stepApplies && paragraph.effectiveHeading == nil,
                 emphasis: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.prepared(for: doc) : nil,
                 // Read here, so the page redraws as each batch of marks lands.
                 emphasisStamp: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.stamp : 0,
