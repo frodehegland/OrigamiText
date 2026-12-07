@@ -7254,14 +7254,34 @@ enum FocusFadeText {
         while j > 0, closers.contains(text.character(at: j)), skipped < 3 { j -= 1; skipped += 1 }
         let end = text.character(at: j)
         guard end == 0x2E || end == 0x21 || end == 0x3F || end == 0x2026 else { return false }
-        if end == 0x2E, j > 0, let before = UnicodeScalar(text.character(at: j - 1)),
-           CharacterSet.uppercaseLetters.contains(before),
-           j < 2 || !CharacterSet.letters.contains(UnicodeScalar(text.character(at: j - 2)) ?? " ") { return false }
-        guard let next = UnicodeScalar(text.character(at: index + 1)) else { return false }
+        // Only at a sentence's end (7 Dec 2026, Frode: "John xi. 25, 26.
+        // former" broke twice): never after an abbreviation — an initial,
+        // "e.g.", a Roman numeral ("xi.", "IV."), "vol.", "p.", "Dr."…
+        if end == 0x2E {
+            var k = j
+            while k > 0, let scalar = UnicodeScalar(text.character(at: k - 1)),
+                  CharacterSet.letters.contains(scalar) || scalar == "." { k -= 1 }
+            let word = text.substring(with: NSRange(location: k, length: j - k))
+            if word.count == 1 || word.contains(".") || stepAbbreviations.contains(word.lowercased())
+                || (!word.isEmpty && word.count <= 6 && word.lowercased().allSatisfy({ "ivxlcdm".contains($0) })) { return false }
+        }
+        // And the next sentence begins with a capital — after an opening
+        // quote or bracket, if one comes first. A number, or a word in
+        // lower case, carries the sentence on.
         let openers: Set<unichar> = [0x22, 0x27, 0x28, 0x5B, 0x201C, 0x2018, 0xAB]
-        return CharacterSet.uppercaseLetters.contains(next) || CharacterSet.decimalDigits.contains(next)
-            || openers.contains(text.character(at: index + 1))
+        var n = index + 1
+        while n < text.length, openers.contains(text.character(at: n)), n - index <= 3 { n += 1 }
+        guard n < text.length, let next = UnicodeScalar(text.character(at: n)) else { return false }
+        return CharacterSet.uppercaseLetters.contains(next)
     }
+
+    /// Words a full stop shortens, not ends: no line break after them.
+    static let stepAbbreviations: Set<String> = [
+        "mr", "mrs", "ms", "dr", "st", "prof", "rev", "hon", "sr", "jr", "gen", "col", "capt", "lt",
+        "vol", "vols", "p", "pp", "ch", "chap", "cf", "viz", "vs", "no", "nos", "fig", "figs", "ed", "eds",
+        "op", "cit", "ibid", "ff", "sec", "art", "ca", "al", "approx", "esp", "repr", "trans",
+        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    ]
 }
 
 private struct SelectableParagraph: NSViewRepresentable {
