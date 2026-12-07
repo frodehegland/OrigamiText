@@ -2390,11 +2390,13 @@ private struct DataCubeColumnsPanel: View {
     /// wears a faint ground.
     private func keyButton<Label: View>(open: Bool, action: @escaping () -> Void,
                                         @ViewBuilder label: () -> Label) -> some View {
+        // Big enough to look at and pinch (7 Dec 2026, Frode: a colour or
+        // shape in the key could not be pinched to choose another).
         Button(action: action) {
-            HStack(spacing: 6) { label() }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(open ? Color.white.opacity(0.15) : Color.clear, in: Capsule())
+            HStack(spacing: 8) { label() }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 36)
+                .background(open ? Color.accentColor.opacity(0.45) : Color.white.opacity(0.08), in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -2414,14 +2416,14 @@ private struct DataCubeColumnsPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let column = cube.colour {
                     Text("Colour · \(fields[column].name)").font(.system(size: 12, weight: .semibold))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 4) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 6) {
                         ForEach(cube.colourKey.indices, id: \.self) { index in
                             let entry = cube.colourKey[index]
                             keyButton(open: cube.picking == .colour(entry.label)) {
                                 DataCubes.shared.togglePicking(.colour(entry.label), for: id)
                             } label: {
-                                Circle().fill(Color(uiColor: entry.color)).frame(width: 14, height: 14)
-                                Text(entry.label).font(.system(size: 11)).lineLimit(1)
+                                Circle().fill(Color(uiColor: entry.color)).frame(width: 22, height: 22)
+                                Text(entry.label).font(.system(size: 13)).lineLimit(1)
                             }
                         }
                     }
@@ -2436,9 +2438,9 @@ private struct DataCubeColumnsPanel: View {
                                 } label: {
                                     Circle()
                                         .fill(Color(uiColor: colour))
-                                        .frame(width: 24, height: 24)
-                                        .overlay(Circle().stroke(.white, lineWidth: colour == current ? 2.5 : 0))
-                                        .padding(2)
+                                        .frame(width: 30, height: 30)
+                                        .overlay(Circle().stroke(.white, lineWidth: colour == current ? 3 : 0))
+                                        .padding(3)
                                         .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
@@ -2451,16 +2453,16 @@ private struct DataCubeColumnsPanel: View {
                 }
                 if let column = cube.shape {
                     Text("Object Shape · \(fields[column].name)").font(.system(size: 12, weight: .semibold))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 4) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 6) {
                         ForEach(cube.shapeKey.indices, id: \.self) { index in
                             let label = cube.shapeKey[index]
                             keyButton(open: cube.picking == .shape(label)) {
                                 DataCubes.shared.togglePicking(.shape(label), for: id)
                             } label: {
                                 Image(systemName: DataCubes.pointShapes[shapeIndex(label, at: index, in: cube)].symbol)
-                                    .font(.system(size: 11))
-                                    .frame(width: 14)
-                                Text(label).font(.system(size: 11)).lineLimit(1)
+                                    .font(.system(size: 17))
+                                    .frame(width: 22)
+                                Text(label).font(.system(size: 13)).lineLimit(1)
                             }
                         }
                     }
@@ -2474,8 +2476,8 @@ private struct DataCubeColumnsPanel: View {
                                     DataCubes.shared.choose(shape: shape, for: label, in: id)
                                 } label: {
                                     Image(systemName: DataCubes.pointShapes[shape].symbol)
-                                        .font(.system(size: 18))
-                                        .frame(width: 34, height: 30)
+                                        .font(.system(size: 20))
+                                        .frame(width: 42, height: 38)
                                         .background(shape == current ? Color.accentColor : Color.clear,
                                                     in: RoundedRectangle(cornerRadius: 8))
                                         .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -2499,8 +2501,8 @@ private struct DataCubeColumnsPanel: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 Text("Pinch a colour or shape above to choose another. Tap a chosen Size, Colour or Object Shape again to let it go.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
         }
     }
