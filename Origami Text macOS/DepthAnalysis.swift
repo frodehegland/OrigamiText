@@ -218,6 +218,9 @@ nonisolated struct DepthAnalysisResult: Codable, Sendable, Equatable {
             "default": defaultLayer,
         ]
         if isDraft { record["draft"] = true }
+        // What it is based on (8 Dec 2026): the headset shows a picked
+        // element's sentences unless the depth is time.
+        record["basis"] = (basis ?? .time).rawValue
         record["assignments"] = assignments.map { assignment -> [String: Any] in
             var entry: [String: Any] = ["ref": assignment.ref, "address": assignment.address, "layer": assignment.layer]
             if !assignment.splits.isEmpty { entry["splits"] = assignment.splits.map { ["at": $0.at, "layer": $0.layer] } }

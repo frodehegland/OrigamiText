@@ -504,6 +504,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         isTerminating = true
+        #if canImport(MLXLLM) && canImport(MLXLMCommon) && canImport(MLXEmbedders) && canImport(MLXHuggingFace) && canImport(Tokenizers) && canImport(HuggingFace)
+        // A model on this Mac mid-run: stop it first (8 Dec 2026 crash —
+        // the exit took MLX's GPU device from under the generation).
+        if LocalModels.shared.isRunning {
+            Task { @MainActor in
+                await LocalModels.shared.stopForQuit()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+        #endif
         return .terminateNow
     }
 

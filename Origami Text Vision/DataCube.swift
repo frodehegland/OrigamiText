@@ -1483,6 +1483,8 @@ final class DataCubes {
         if entity.name == LiquidSpace.rootName { return true }
         // So does Find Data, to fetch the next while one stands (7 Dec 2026).
         if entity.name == FindData.rootName { return true }
+        // Depth clears the room with this too (8 Dec 2026), and stands in it.
+        if entity.name == ReadingDepthRoom.rootName { return true }
         if let anchor = entity as? AnchorEntity, case .hand = anchor.anchoring.target { return true }
         return false
     }

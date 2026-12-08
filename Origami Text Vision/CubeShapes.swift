@@ -676,10 +676,24 @@ final class CubeAirPinch {
         return (thumb.position(relativeTo: nil) + index.position(relativeTo: nil)) / 2
     }
 
+    /// What two pinches take: the cubes while one stands, else Depth's
+    /// stage (8 Dec 2026, Frode: "re-size the full view with two hand
+    /// pinch … as normal").
+    private enum Target { case cubes, depth }
+    private var target: Target = .cubes
+
+    private func begin(_ on: Bool) {
+        switch target {
+        case .cubes: DataCubes.shared.airPinch(begin: on)
+        case .depth: ReadingDepthRoom.shared.airPinch(begin: on)
+        }
+    }
+
     private func tick() {
         let cubes = DataCubes.shared
-        guard tips.count == 2, cubes.isShowing else {
-            if holding { holding = false; cubes.airPinch(begin: false) }
+        let depth = ReadingDepthRoom.shared
+        guard tips.count == 2, cubes.isShowing || depth.isShowing else {
+            if holding { holding = false; begin(false) }
             return
         }
         let now = CACurrentMediaTime()
@@ -700,7 +714,7 @@ final class CubeAirPinch {
         if holding {
             guard pinched[0], pinched[1], let a = pinchPoint(0), let b = pinchPoint(1) else {
                 holding = false
-                cubes.airPinch(begin: false)
+                begin(false)
                 return
             }
             let distance = max(0.01, simd_distance(a, b))
@@ -710,14 +724,18 @@ final class CubeAirPinch {
             let yaw = turning ? angle - (angle > 0 ? Self.deadZone : -Self.deadZone) : 0
             // The same sense as the hands: a turn about the upright by θ
             // moves the hands' bearing (atan2 x, z) by θ too.
-            cubes.airPinch(factor: distance / startDistance, yaw: yaw)
+            switch target {
+            case .cubes: cubes.airPinch(factor: distance / startDistance, yaw: yaw)
+            case .depth: depth.airPinch(factor: distance / startDistance, yaw: yaw)
+            }
         } else if pinched[0], pinched[1], abs(began[0] - began[1]) <= Self.together,
                   let a = pinchPoint(0), let b = pinchPoint(1) {
             holding = true
             turning = false
             startDistance = max(0.01, simd_distance(a, b))
             startAngle = atan2(b.x - a.x, b.z - a.z)
-            cubes.airPinch(begin: true)
+            target = cubes.isShowing ? .cubes : .depth
+            begin(true)
         }
     }
 }

@@ -2999,10 +2999,6 @@ final class VisionModel {
     var roomIsOpen = false
     /// Asked for and not yet standing, so it is never asked for twice.
     var roomOpening = false
-    /// The main panel placed by the reader this session (8 Dec 2026, Frode:
-    /// "on startup make the user place the main panel"). Until then the
-    /// panel shows only how to place it; each launch asks again.
-    var mainPanelPlaced = false
     /// Show Hidden (1 Dec 2026, Frode): on, what was put away with Hide This
     /// stands again; off, it is not seen at all — not even its shadow.
     var showHidden = false
@@ -5354,13 +5350,6 @@ struct VisionOpeningView: View {
                 }
             }
         }
-        // On startup the reader places the panel before anything else
-        // (8 Dec 2026, Frode: "too many issues associated with not finding
-        // the main panel") — it stands where they chose, not where the
-        // system guessed.
-        .overlay {
-            if !model.mainPanelPlaced { placementCover }
-        }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { model.openFolder(url) }
         }
@@ -5412,33 +5401,6 @@ struct VisionOpeningView: View {
         .task {
             await model.openRoom(with: openImmersiveSpace)
         }
-    }
-
-    /// Covers the panel until it is placed: how to move it by its window
-    /// bar, and Place Here to uncover the shelf.
-    private var placementCover: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            Image(systemName: "hand.pinch")
-                .font(.system(size: 64))
-            Text("Choose Where You Work")
-                .font(.largeTitle)
-            Text("Pinch the bar beneath this panel and move it to where you want to work — in reach, at a comfortable height. Then tap Place Here.\n\nWhen you open a journal or a document, the toolbar takes this place. The Documents chip on your right arm brings the Library back.")
-                .font(.title3)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 40)
-            Button("Place Here") { model.mainPanelPlaced = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.extraLarge)
-            Spacer()
-            Image(systemName: "arrow.down")
-                .font(.title)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 12)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial)
     }
 
     /// Opens something new from the panel (5 Dec 2026, Frode: "close

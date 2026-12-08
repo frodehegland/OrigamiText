@@ -12,6 +12,13 @@
 //  pinch a word on the Page for its card. Either turns the reading there.
 //  Gone with the reading.
 //
+//  Alone in the room (8 Dec 2026, Frode: "close the document that spawned
+//  it, so it is the only thing in the space"): opened, the stage takes the
+//  reading's place and everything else steps aside — the reading, the
+//  room, the toolbar (EPUBMapView's depthClearsRoom, through the cube's
+//  clearing). Its grab row beneath, ✕ left and angle right, as a
+//  reading's; closed, the reading comes back as it stood.
+//
 
 #if os(visionOS)
 import SwiftUI
@@ -72,13 +79,22 @@ final class ReadingDepthRoom {
     var visibility: [Int: Visibility] = [:]
     var passage: Passage?
     var word: WordPick?
+    /// The stage's angle, from its grab row: standing, leaning back like a
+    /// drafting board, or lying flat — as a reading's.
+    var pose: PanelPose = .upright
+    /// The controls panel ("Depth", sections, focus, spread, layers),
+    /// shown only from Settings under the right column (8 Dec 2026).
+    var settingsShown = false
+
+    /// The root's name, which the room's clearing leaves standing.
+    static let rootName = "depth.room"
 
     @ObservationIgnored private weak var model: VisionModel?
     @ObservationIgnored private weak var readerPanels: ReaderPanels?
     @ObservationIgnored private var tick: EventSubscription?
     @ObservationIgnored private let root: Entity = {
         let entity = Entity()
-        entity.name = "depth.room"
+        entity.name = ReadingDepthRoom.rootName
         return entity
     }()
     @ObservationIgnored private var stage: Entity?
@@ -104,6 +120,10 @@ final class ReadingDepthRoom {
     /// was drawn for them.
     @ObservationIgnored private var elementOverlays: [Entity] = []
     @ObservationIgnored private var appliedPicks: [DepthElements.Pick]?
+    /// The picked elements' sentences, unless the depth is time.
+    @ObservationIgnored private var sentences: [DepthElementSentences.Standing] = []
+    /// What the sentences were last placed for: spread, visibility, page.
+    @ObservationIgnored private var sentencesPlacedFor: (spread: Float, visibility: [Int: Visibility], onPage: Bool)?
 
     func install(in content: RealityViewContent, model: VisionModel, readerPanels: ReaderPanels) {
         self.model = model
@@ -126,6 +146,8 @@ final class ReadingDepthRoom {
     func open(_ docID: String) {
         close()
         guard let model, let text = DepthText.read(docID: docID, model: model) else { return }
+        // Where the reading stands, taken now: it steps aside as Depth opens.
+        if let page = readingPage(docID) { stagePlace = place(of: page) }
         self.docID = docID
         self.text = text
         DepthElements.shared.load(docID: docID, model: model)
@@ -158,6 +180,9 @@ final class ReadingDepthRoom {
         visibility = [:]
         passage = nil
         word = nil
+        pose = .upright
+        settingsShown = false
+        heldPlace = nil
         pendingParagraph = nil
         appliedOverviewSpread = nil
         appliedPageSpread = nil
@@ -167,6 +192,8 @@ final class ReadingDepthRoom {
         shownWord = nil
         elementOverlays = []
         appliedPicks = nil
+        sentences = []
+        sentencesPlacedFor = nil
         DepthElements.shared.reset()
     }
 
@@ -258,8 +285,56 @@ final class ReadingDepthRoom {
         let start = stageDragStart ?? stage.position(relativeTo: nil)
         stageDragStart = ended ? nil : start
         let position = start + travel
-        stagePlace = Transform(scale: .one, rotation: facingHead(from: position) ?? stage.orientation(relativeTo: nil),
+        stagePlace = Transform(scale: stagePlace?.scale ?? .one,
+                               rotation: facingHead(from: position) ?? stagePlace?.rotation
+                               ?? simd_quatf(angle: 0, axis: [0, 1, 0]),
                                translation: position)
+    }
+
+    /// Whether Depth stands in the room, for the hands' gestures.
+    var isShowing: Bool { docID != nil && stagePlace != nil }
+
+    /// The two fists' carry (8 Dec 2026, Frode: "move it with two fist, as
+    /// normal"): the stage goes with them.
+    func carry(by delta: SIMD3<Float>) {
+        stagePlace?.translation += delta
+    }
+
+    /// Two pinches in the air, as a cube's (CubeAirPinch): spreading the
+    /// hands scales the whole stage about its centre, turning them turns
+    /// it about the upright.
+    @ObservationIgnored private var heldPlace: Transform?
+
+    func airPinch(begin: Bool) {
+        heldPlace = begin ? stagePlace : nil
+    }
+
+    func airPinch(factor: Float, yaw: Float) {
+        guard let held = heldPlace else { return }
+        let scale = min(max(held.scale.x * factor, 0.25), 4)
+        stagePlace = Transform(scale: SIMD3<Float>(repeating: scale),
+                               rotation: simd_quatf(angle: yaw, axis: [0, 1, 0]) * held.rotation,
+                               translation: held.translation)
+    }
+
+    /// The grab row's angle: upright, a drafting board, flat, and back.
+    func nextPose() {
+        switch pose {
+        case .upright: pose = .tilted
+        case .tilted: pose = .flat
+        case .flat: pose = .upright
+        }
+    }
+
+    /// The lean the pose gives, about the stage's own x: its top away
+    /// from the reader, as a reading's (45° tilted, 90° flat).
+    private var lean: simd_quatf {
+        let angle: Float = switch pose {
+        case .upright: 0
+        case .tilted: -.pi / 4
+        case .flat: -.pi / 2
+        }
+        return simd_quatf(angle: angle, axis: [1, 0, 0])
     }
 
     private func readingPage(_ docID: String) -> Entity? {
@@ -276,12 +351,23 @@ final class ReadingDepthRoom {
         return simd_quatf(angle: atan2(direction.x, direction.z), axis: [0, 1, 0])
     }
 
-    /// To the reading's right, as wide again as the Overview, turned to the reader.
-    private func firstPlace(beside page: Entity) -> Transform {
-        let right = simd_normalize(page.convert(direction: [1, 0, 0], to: nil))
-        let width = page.visualBounds(relativeTo: nil).extents.x
-        let position = page.position(relativeTo: nil) + right * (width / 2 + DepthOverviewLayout.width / 2 + 0.12)
+    /// Where the reading stands, turned to the reader: the reading steps
+    /// aside and Depth takes its place.
+    private func place(of page: Entity) -> Transform {
+        let position = page.position(relativeTo: nil)
         return Transform(scale: .one, rotation: facingHead(from: position) ?? page.orientation(relativeTo: nil),
+                         translation: position)
+    }
+
+    /// With no reading to stand in for: a metre and a half before the
+    /// reader, at eye height less a little.
+    private func placeBeforeHead() -> Transform? {
+        guard let head = readerPanels?.headPose() else { return nil }
+        var ahead = head.forward
+        ahead.y = 0
+        guard simd_length(ahead) > 0.01 else { return nil }
+        let position = head.position + simd_normalize(ahead) * 1.5 - SIMD3<Float>(0, 0.15, 0)
+        return Transform(scale: .one, rotation: facingHead(from: position) ?? simd_quatf(angle: 0, axis: [0, 1, 0]),
                          translation: position)
     }
 
@@ -289,18 +375,23 @@ final class ReadingDepthRoom {
 
     private func frame() {
         guard let docID, let text else { return }
-        guard let readingPage = readingPage(docID) else {
-            // The reading put away: Depth with it.
-            if model?.openDocIDs.contains(docID) != true { close() }
+        // The reading closed: Depth with it. (Only stepped aside while
+        // Depth stands, it is still open.)
+        guard model?.openDocIDs.contains(docID) == true else {
+            close()
             return
         }
-        guard let overview else { return }
+        if stagePlace == nil { stagePlace = placeBeforeHead() }
+        guard let overview, let stagePlace else { return }
 
         let stage = self.stage ?? buildStage(text: text, overview: overview)
-        if stagePlace == nil { stagePlace = firstPlace(beside: readingPage) }
-        if let stagePlace { stage.setTransformMatrix(stagePlace.matrix, relativeTo: nil) }
+        var placed = stagePlace
+        placed.rotation = stagePlace.rotation * lean
+        stage.setTransformMatrix(placed.matrix, relativeTo: nil)
 
         let animate = !isAdjustingSpread
+        // The controls stand only while Settings asks for them.
+        if controls?.isEnabled != settingsShown { controls?.isEnabled = settingsShown }
 
         // Page: opened, changed or closed.
         if section != page?.section.id {
@@ -372,12 +463,35 @@ final class ReadingDepthRoom {
 
         // Elements picked round the stage: their words over their strokes.
         let picks = DepthElements.shared.picks
+        // Unless the depth is time (8 Dec 2026, Frode): the strokes step
+        // back and each sentence an element stands in is shown whole in
+        // front of them, only the element's words coloured.
+        let showsSentences = !text.isTimeBased
         if picks != appliedPicks, let entities = overviewEntities {
             elementOverlays.forEach { $0.removeFromParent() }
             elementOverlays = DepthElementOverlays.make(picks: picks, text: text, layout: overview,
-                                                        layers: entities.layers,
+                                                        layers: entities.layers, labels: !showsSentences,
                                                         colour: { DepthElements.shared.colour(ofPart: $0) })
+            sentences.forEach { $0.entity.removeFromParent() }
+            sentences = showsSentences
+                ? DepthElementSentences.make(picks: picks, text: text, layout: overview,
+                                             colour: { DepthElements.shared.colour(ofPart: $0) })
+                : []
+            sentences.forEach { stage.addChild($0.entity) }
+            sentencesPlacedFor = nil
+            var place = entities.root.transform
+            place.translation.z = sentences.isEmpty ? 0 : -DepthElementSentences.strokesBack
+            entities.root.move(to: place, relativeTo: entities.root.parent, duration: 0.3, timingFunction: .easeInOut)
             appliedPicks = picks
+        }
+        if !sentences.isEmpty,
+           sentencesPlacedFor.map({ $0.spread != spread || $0.visibility != visibility || $0.onPage != (page != nil) }) ?? true {
+            for standing in sentences where text.layers.indices.contains(standing.layer) {
+                let z = DepthGeometry.z(for: text.layers[standing.layer], spread: spread)
+                standing.entity.position = [standing.point.x, standing.point.y, z + DepthElementSentences.forward]
+                standing.entity.isEnabled = page == nil && isVisible(standing.layer)
+            }
+            sentencesPlacedFor = (spread, visibility, page != nil)
         }
 
         updatePassageCard(text: text, stage: stage)
@@ -426,16 +540,27 @@ final class ReadingDepthRoom {
             entity.position = place
             stage.addChild(entity)
         }
-        // Edit, at the bottom left: beyond the left column, its foot level
-        // with the bottom row's.
+        // Edit right under the left column, Settings right under the right
+        // (8 Dec 2026, Frode); Edit's choices open downwards from it.
         let edit = Entity()
         edit.name = "depth.elements.edit"
         edit.components.set(ViewAttachmentComponent(rootView: DepthElementsEditPanel()))
-        let editWidth = Float(DepthElementsEditPanel.width) / 1360
         let editHeight = Float(DepthElementsEditPanel.height) / 1360
-        edit.position = [-halfWidth - gap - column - gap - editWidth / 2,
-                         -halfHeight - gap - DepthElementsSidePanel.bottomHeight + editHeight / 2, 0.02]
+        edit.position = [-halfWidth - gap - column / 2, -halfHeight - 0.02 - editHeight / 2, 0.02]
         stage.addChild(edit)
+        let settings = Entity()
+        settings.name = "depth.settings"
+        settings.components.set(ViewAttachmentComponent(rootView: DepthSettingsButton()))
+        settings.position = [halfWidth + gap + column / 2, -halfHeight - 0.02 - DepthSettingsButton.height / 2, 0.02]
+        stage.addChild(settings)
+        // The grab row beneath it all, as under a reading (8 Dec 2026,
+        // Frode): ✕ closes Depth and brings the reading back, the bar
+        // carries the stage, the angle leans it.
+        let grab = Entity()
+        grab.name = "depth.grab"
+        grab.components.set(ViewAttachmentComponent(rootView: DepthGrabRow()))
+        grab.position = [0, -halfHeight - gap - DepthElementsSidePanel.bottomHeight - 0.05, 0.02]
+        stage.addChild(grab)
         return stage
     }
 

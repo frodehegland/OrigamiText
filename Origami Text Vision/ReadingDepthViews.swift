@@ -61,6 +61,84 @@ struct DepthSurfaceInput: View {
     }
 }
 
+// MARK: - The grab row
+
+/// Under the stage, as under a reading (ReaderPadGrabRow): the grab bar
+/// between two outline dots that open, looked at, into ✕ at the left
+/// (close Depth; the reading comes back) and the angle at the right.
+struct DepthGrabRow: View {
+    @Namespace private var look
+    @Environment(\.physicalMetrics) private var metrics
+
+    private var room: ReadingDepthRoom { ReadingDepthRoom.shared }
+
+    var body: some View {
+        let group = HoverEffectGroup(look)
+        HStack(spacing: 14) {
+            ReaderPadCornerControl(symbol: "xmark", group: group) { room.close() }
+                .help("Close Depth — the reading comes back")
+                .accessibilityLabel("Close")
+            Capsule()
+                .strokeBorder(.white, lineWidth: 2)
+                .background(Capsule().fill(.white.opacity(0.01)))
+                .hoverEffect(in: group) { effect, isActive, _ in
+                    effect.animation(.easeOut(duration: 0.15)) {
+                        $0.opacity(isActive ? 0.9 : 0.35).scaleEffect(x: 1, y: isActive ? 1.2 : 1)
+                    }
+                }
+                .frame(width: 260, height: 16)
+                .padding(.vertical, 22)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .immersiveSpace)
+                    .onChanged { room.dragStage(by: depthRoomTravel($0.translation3D, metrics), ended: false) }
+                    .onEnded { room.dragStage(by: depthRoomTravel($0.translation3D, metrics), ended: true) })
+                .accessibilityLabel("Move Depth")
+            ReaderPadCornerControl(symbol: poseSymbol, group: group) { room.nextPose() }
+                .help(poseHelp)
+                .accessibilityLabel("Angle")
+        }
+        .hoverEffectGroup(group)
+    }
+
+    private var poseSymbol: String {
+        switch room.pose {
+        case .upright: "arrow.down.to.line.compact"
+        case .tilted: "arrow.down.to.line"
+        case .flat: "arrow.up.to.line.compact"
+        }
+    }
+
+    private var poseHelp: String {
+        switch room.pose {
+        case .upright: "Lean Depth back like a drafting board"
+        case .tilted: "Lay Depth flat"
+        case .flat: "Stand Depth back up"
+        }
+    }
+}
+
+// MARK: - Settings
+
+/// Right under the right column, as Edit stands under the left (8 Dec
+/// 2026, Frode): shows the controls panel, or puts it away.
+struct DepthSettingsButton: View {
+    /// Its height in metres, for where the room puts it.
+    static let height: Float = 0.05
+
+    private var room: ReadingDepthRoom { ReadingDepthRoom.shared }
+
+    var body: some View {
+        Button {
+            room.settingsShown.toggle()
+        } label: {
+            Label("Settings", systemImage: room.settingsShown ? "checkmark" : "gearshape")
+                .padding(.horizontal, 6)
+        }
+        .glassBackgroundEffect(in: Capsule())
+        .help(room.settingsShown ? "Put Depth's settings away" : "Depth's settings: sections, focus, spread and layers")
+    }
+}
+
 // MARK: - The controls
 
 /// Beside the stage: sections, focus, spread and the layers.
@@ -127,7 +205,9 @@ struct DepthControlsPanel: View {
                 }
             }
             Spacer()
-            Button("Close", systemImage: "xmark") { room.close() }
+            // Puts the panel away; Settings brings it back (8 Dec 2026).
+            // Depth itself closes from its grab row's ✕.
+            Button("Close", systemImage: "xmark") { room.settingsShown = false }
                 .labelStyle(.iconOnly)
                 .buttonBorderShape(.circle)
         }

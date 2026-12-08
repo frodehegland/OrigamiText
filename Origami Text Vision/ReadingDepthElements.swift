@@ -154,6 +154,31 @@ final class DepthElements {
         }
         return found
     }
+
+    /// The sentence a run of words stands in: back to the word after the
+    /// last full stop, question or exclamation mark, on to the next one,
+    /// within its paragraph — and no further than 60 words either way.
+    nonisolated static func sentence(around range: Range<Int>, in section: DepthSection) -> Range<Int> {
+        let words = section.words
+        guard !range.isEmpty, range.upperBound <= words.count else { return range }
+        let paragraph = words[range.lowerBound].paragraph
+        let closers = CharacterSet(charactersIn: "\"'\u{201D}\u{2019}\u{00BB})]")
+        func ends(_ word: String) -> Bool {
+            let bare = word.trimmingCharacters(in: closers)
+            return bare.hasSuffix(".") || bare.hasSuffix("?") || bare.hasSuffix("!") || bare.hasSuffix("\u{2026}")
+        }
+        var start = range.lowerBound
+        while start > 0, words[start - 1].paragraph == paragraph, !ends(words[start - 1].text),
+              range.lowerBound - start < 60 {
+            start -= 1
+        }
+        var end = range.upperBound
+        while !ends(words[end - 1].text), end < words.count, words[end].paragraph == paragraph,
+              end - range.upperBound < 60 {
+            end += 1
+        }
+        return start..<end
+    }
 }
 
 // MARK: - Round the stage
@@ -241,7 +266,9 @@ struct DepthElementsSidePanel: View {
     }
 }
 
-/// Edit, at the bottom left: which part stands on which side, or none.
+/// Edit, right under the left column (8 Dec 2026, Frode), as Settings
+/// stands under the right: which part stands on which side, or none —
+/// opening downwards, clear of the column.
 struct DepthElementsEditPanel: View {
     private var elements: DepthElements { DepthElements.shared }
 
@@ -249,8 +276,16 @@ struct DepthElementsEditPanel: View {
     static let height: CGFloat = 640
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Spacer(minLength: 0)
+        VStack(spacing: 10) {
+            Button {
+                elements.editing.toggle()
+            } label: {
+                Label(elements.editing ? "Done" : "Edit", systemImage: elements.editing ? "checkmark" : "slider.horizontal.3")
+                    .padding(.horizontal, 6)
+            }
+            .disabled(elements.analysis == nil)
+            .glassBackgroundEffect(in: Capsule())
+            .help("Choose which elements stand on which side of Depth")
             if elements.editing, let parts = elements.analysis?.parts {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Where each part stands")
@@ -278,17 +313,9 @@ struct DepthElementsEditPanel: View {
                 .padding(16)
                 .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 22))
             }
-            Button {
-                elements.editing.toggle()
-            } label: {
-                Label(elements.editing ? "Done" : "Edit", systemImage: elements.editing ? "checkmark" : "slider.horizontal.3")
-                    .padding(.horizontal, 6)
-            }
-            .disabled(elements.analysis == nil)
-            .glassBackgroundEffect(in: Capsule())
-            .help("Choose which elements stand on which side of Depth")
+            Spacer(minLength: 0)
         }
-        .frame(width: Self.width, height: Self.height, alignment: .bottomLeading)
+        .frame(width: Self.width, height: Self.height, alignment: .top)
     }
 }
 
@@ -300,12 +327,23 @@ struct DepthElementsEditPanel: View {
 /// focus and Show / Hide carry them.
 @MainActor
 enum DepthElementOverlays {
-    static let fontSize: CGFloat = 0.011
+    /// Smaller than first made, and in serif (8 Dec 2026, Frode: "do not
+    /// show it as large as it does now, and make it a serif font").
+    static let fontSize: CGFloat = 0.006
 
+    /// The system's serif (New York), semibold, at the words' size.
+    static var font: UIFont {
+        let plain = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+        return plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: fontSize) } ?? plain
+    }
+
+    /// `labels`: the element's words over the first of them; off when the
+    /// sentences stand instead (DepthElementSentences).
     static func make(picks: [DepthElements.Pick], text: DepthText, layout: DepthOverviewLayout,
-                     layers: [Entity?], colour: (String) -> UIColor) -> [Entity] {
+                     layers: [Entity?], labels: Bool = true, colour: (String) -> UIColor) -> [Entity] {
         var made: [Entity] = []
         var meshes: [String: MeshResource] = [:]
+        let font = Self.font
         for pick in picks {
             let tint = colour(pick.part)
             var bar = UnlitMaterial(color: tint.withAlphaComponent(0.9))
@@ -328,6 +366,7 @@ enum DepthElementOverlays {
                     made.append(plane)
                 }
                 // The words, as the text writes them, above the first word.
+                guard labels else { continue }
                 let first = occurrence.words.lowerBound
                 guard strokes.indices.contains(first), let layer = layers[section.words[first].layer] else { continue }
                 let written = occurrence.words.map { section.words[$0].text }.joined(separator: " ")
@@ -336,7 +375,7 @@ enum DepthElementOverlays {
                     mesh = cached
                 } else {
                     mesh = MeshResource.generateText(written, extrusionDepth: 0.0002,
-                                                     font: .systemFont(ofSize: fontSize, weight: .semibold))
+                                                     font: font)
                     meshes[written] = mesh
                 }
                 let bounds = mesh.bounds
@@ -345,10 +384,10 @@ enum DepthElementOverlays {
                 label.position = [stroke.x, stroke.y + 0.002, 0.003]
                 let glyphs = ModelEntity(mesh: mesh, materials: [words])
                 glyphs.position = [-bounds.min.x + 0.002, -bounds.min.y + 0.001, 0.0005]
-                let back = ModelEntity(mesh: .generatePlane(width: bounds.extents.x + 0.004,
-                                                            height: bounds.extents.y + 0.002, cornerRadius: 0.001),
+                let back = ModelEntity(mesh: .generatePlane(width: bounds.extents.x + 0.003,
+                                                            height: bounds.extents.y + 0.002, cornerRadius: 0.0008),
                                        materials: [backing])
-                back.position = [(bounds.extents.x + 0.004) / 2, (bounds.extents.y + 0.002) / 2, 0]
+                back.position = [(bounds.extents.x + 0.003) / 2, (bounds.extents.y + 0.002) / 2, 0]
                 label.addChild(back)
                 label.addChild(glyphs)
                 layer.addChild(label)
@@ -356,6 +395,107 @@ enum DepthElementOverlays {
             }
         }
         return made
+    }
+}
+
+// MARK: - Its sentences
+
+/// Unless the depth is time (8 Dec 2026, Frode): a picked element's
+/// sentences in full, standing in front of the Overview's strokes (which
+/// step back) where each one is in the text — only the element's own
+/// words coloured, the rest plain.
+@MainActor
+enum DepthElementSentences {
+    /// How far the strokes step back while sentences stand, in metres.
+    static let strokesBack: Float = 0.05
+    /// How far in front of its layer a sentence stands.
+    static let forward: Float = 0.03
+    /// At most this many sentences at once, so the room stays readable.
+    static let limit = 40
+
+    /// One sentence standing: its entity, its layer, and where it stands
+    /// on the Overview (x, y in its metres).
+    struct Standing {
+        let entity: Entity
+        let layer: Int
+        let point: SIMD2<Float>
+    }
+
+    static func make(picks: [DepthElements.Pick], text: DepthText, layout: DepthOverviewLayout,
+                     colour: (String) -> UIColor) -> [Standing] {
+        var made: [Standing] = []
+        // One card per sentence: every pick's words in it coloured.
+        struct Key: Hashable { let section: Int; let start: Int; let end: Int }
+        var sentences: [Key: [(range: Range<Int>, colour: UIColor)]] = [:]
+        var order: [Key] = []
+        for pick in picks {
+            let tint = colour(pick.part)
+            for occurrence in DepthElements.occurrences(of: pick.item.phrase, in: text) {
+                let section = text.sections[occurrence.section]
+                let span = DepthElements.sentence(around: occurrence.words, in: section)
+                let key = Key(section: occurrence.section, start: span.lowerBound, end: span.upperBound)
+                if sentences[key] == nil {
+                    guard order.count < limit else { continue }
+                    order.append(key)
+                }
+                sentences[key, default: []].append((occurrence.words, tint))
+            }
+        }
+        for key in order {
+            guard layout.wordStrokes.indices.contains(key.section) else { continue }
+            let section = text.sections[key.section]
+            let marks = sentences[key] ?? []
+            // Where it stands: over its element's first word.
+            guard let first = marks.first?.range.lowerBound,
+                  layout.wordStrokes[key.section].indices.contains(first) else { continue }
+            let stroke = layout.wordStrokes[key.section][first]
+            let words = (key.start..<key.end).map { index -> DepthSentenceCard.Word in
+                let mark = marks.first { $0.range.contains(index) }
+                return .init(text: section.words[index].text, colour: mark.map { Color(uiColor: $0.colour) })
+            }
+            let entity = Entity()
+            entity.name = "depth.sentence"
+            entity.components.set(ViewAttachmentComponent(rootView: DepthSentenceCard(words: words)))
+            made.append(Standing(entity: entity, layer: section.words[first].layer,
+                                 point: [stroke.x, stroke.y + 0.03]))
+        }
+        return made
+    }
+}
+
+/// A sentence in serif on a dark card: the element's words in their
+/// part's colour, the others plain.
+struct DepthSentenceCard: View {
+    struct Word {
+        let text: String
+        let colour: Color?
+    }
+    let words: [Word]
+
+    private var sentence: AttributedString {
+        var out = AttributedString()
+        for (index, word) in words.enumerated() {
+            var run = AttributedString((index == 0 ? "" : " ") + word.text)
+            if let colour = word.colour {
+                run.foregroundColor = colour
+                run.font = .system(size: 11, weight: .bold, design: .serif)
+            } else {
+                run.foregroundColor = .white.opacity(0.88)
+            }
+            out += run
+        }
+        return out
+    }
+
+    var body: some View {
+        Text(sentence)
+            .font(.system(size: 11, design: .serif))
+            .multilineTextAlignment(.leading)
+            .frame(width: 300, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.72)))
     }
 }
 #endif

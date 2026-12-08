@@ -1875,11 +1875,22 @@ struct EPUBMapView: View {
     /// every article it speaks for, as the Mac's bar does.
     private func buildTopicItems() -> [EPUBMapItem] {
         guard let venue = model.openJournalVenue else { return [] }
+        // No people among the magnets (8 Dec 2026, Frode: "author names
+        // should only be in full cards") — the AI's labels name authors
+        // too, and one stood as a bare name in the air. A kept person's
+        // slot is left empty for the next name to fill.
+        let isPerson: (String) -> Bool = { name in
+            let keys = OrigamiPortraits.keys(name)
+            return keys.contains { Self.roomAuthorCounts[$0] != nil || model.portraitPaths[$0] != nil }
+                || model.conceptIsPerson(name)
+        }
         let standing = topicStandingArticles(venue: venue)
+            .map { paper -> MapTopics.Paper in (paper.id, paper.title, paper.topics.filter { !isPerson($0) }) }
         guard !standing.isEmpty else { return [] }
         // The reader's kept names on this device take their slots first,
         // through the same key the Mac's bar keeps its edits under.
-        let kept = UserDefaults.standard.stringArray(forKey: "mapMagnets:\(venue)") ?? []
+        let kept = (UserDefaults.standard.stringArray(forKey: "mapMagnets:\(venue)") ?? [])
+            .map { isPerson($0) ? "" : $0 }
         var hasher = Hasher()
         hasher.combine(venue)
         hasher.combine(kept)
@@ -2378,6 +2389,28 @@ struct EPUBMapView: View {
 
     /// Whether the toolbar was hidden before the first data cube stood.
     @State private var toolbarBeforeCube: Bool?
+    /// Whether the toolbar was hidden before Depth stood.
+    @State private var toolbarBeforeDepth: Bool?
+
+    /// Depth stands alone (8 Dec 2026, Frode: "close the document that
+    /// spawned it, so it is the only thing in the space … on close show
+    /// the document that spawned it"): the reading, the rest of the room
+    /// and the toolbar step aside through the cube's clearing, and come
+    /// back as they stood when Depth closes — unless a cube still clears.
+    private func depthClearsRoom(_ on: Bool) {
+        if !DataCubes.shared.clearsRoom { DataCubes.shared.clearRoom(on) }
+        if on {
+            guard toolbarBeforeDepth == nil else { return }
+            toolbarBeforeDepth = model.toolbarHidden
+            model.toolbarHidden = true
+        } else {
+            guard let before = toolbarBeforeDepth else { return }
+            toolbarBeforeDepth = nil
+            model.toolbarHidden = before
+        }
+        syncVolumeBar()
+        nameToolbarChip()
+    }
     /// When Edit Cube last switched, so one pinch switches it once.
     @State private var lastEditCubeTap: CFTimeInterval = 0
     /// Two pinches held in the air: a cube's scale and turn.
@@ -2395,7 +2428,8 @@ struct EPUBMapView: View {
     /// left arm only show one command: Fold Cube"); the last cube folded,
     /// everything comes back as it stood.
     private func cubeClearsRoom(_ on: Bool) {
-        DataCubes.shared.clearRoom(on)
+        // Depth still standing keeps the room clear past the last cube.
+        if on || ReadingDepthRoom.shared.docID == nil { DataCubes.shared.clearRoom(on) }
         syncCubeChips()
         if on {
             guard toolbarBeforeCube == nil else { return }
@@ -3474,6 +3508,7 @@ struct EPUBMapView: View {
             // Only a cube that is not a globe clears the room (5 Dec 2026,
             // Frode: "leave the document open when the globe is open").
             .onChange(of: DataCubes.shared.clearsRoom) { cubeClearsRoom(DataCubes.shared.clearsRoom) }
+            .onChange(of: ReadingDepthRoom.shared.docID != nil) { _, open in depthClearsRoom(open) }
             // A cube standing or gone, turned to a globe or back: the arm's
             // cube chits follow.
             .onChange(of: DataCubes.shared.isShowing) { syncCubeChips() }
@@ -4964,7 +4999,8 @@ struct EPUBMapView: View {
                 grip: { palm in
                     // A data cube standing: the fists carry it alone (5 Dec
                     // 2026, Frode: "the same interaction as everywhere").
-                    if DataCubes.shared.isShowing { return }
+                    // Depth standing alone: the fists carry its stage (8 Dec 2026).
+                    if DataCubes.shared.isShowing || ReadingDepthRoom.shared.isShowing { return }
                     cardSizes.fistNodes = nil
                     spaceJelly.grip = palm
                     spaceJelly.takeHold()
@@ -4980,8 +5016,9 @@ struct EPUBMapView: View {
                 move: { proposed, part in
                     // Liquid Space's sculpture goes with whatever the fists carry.
                     LiquidSculpture.shared.carry(by: proposed)
-                    if DataCubes.shared.isShowing {
+                    if DataCubes.shared.isShowing || ReadingDepthRoom.shared.isShowing {
                         DataCubes.shared.carryAll(by: proposed)
+                        ReadingDepthRoom.shared.carry(by: proposed)
                         return proposed
                     }
                     // Time keeps its order: the citations stand behind
@@ -5025,7 +5062,7 @@ struct EPUBMapView: View {
                 },
                 release: { carried, part in
                     // The cube's carry is its own; the room's places stand.
-                    if DataCubes.shared.isShowing { return }
+                    if DataCubes.shared.isShowing || ReadingDepthRoom.shared.isShowing { return }
                     cardSizes.fistNodes = nil
                     spaceJelly.letGo()
                     switch part {
@@ -16216,7 +16253,8 @@ struct ReaderPadGrabRow: View {
 /// A dot at the grab bar's end that opens into a circle under a look: at
 /// rest a 10-point outline dot; looked at (any part of the row), a 36-point
 /// outline circle with its glyph. Its target is the circle's, always.
-private struct ReaderPadCornerControl: View {
+/// (Depth's grab row wears them too.)
+struct ReaderPadCornerControl: View {
     let symbol: String
     let group: HoverEffectGroup
     let action: () -> Void

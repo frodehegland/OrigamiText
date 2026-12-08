@@ -109,6 +109,16 @@ final class LocalModels {
     @ObservationIgnored private var lastUse = Date.distantPast
     @ObservationIgnored private var releaseTask: Task<Void, Never>?
 
+    /// Runs under way — a reply or a measuring — and whether the app is
+    /// quitting. Quitting with a model mid-word crashed (8 Dec 2026): the
+    /// exit tore down MLX's Metal device while the generation thread still
+    /// used it. So quitting asks the runs to stop and waits for them.
+    @ObservationIgnored private var running = 0
+    @ObservationIgnored private var quitting = false
+    /// Read by the measuring loop, off the main actor.
+    private nonisolated(unsafe) static var quittingFlag = false
+    var isRunning: Bool { running > 0 }
+
     private static let patterns = ["*.safetensors", "*.json", "*.jinja", "*.txt", "*.model"]
 
     private nonisolated static var downloader: any Downloader { #hubDownloader() }
@@ -167,6 +177,9 @@ final class LocalModels {
     func respond(_ choice: LocalModelChoice, instructions: String?, prompt: String,
                  temperature: Float? = nil,
                  onPartial: (@MainActor (String) -> Void)?) async throws -> String {
+        guard !quitting else { throw CancellationError() }
+        running += 1
+        defer { running -= 1 }
         let container = try await chatContainer(choice)
         let session = ChatSession(
             container, instructions: instructions,
@@ -174,6 +187,8 @@ final class LocalModels {
             additionalContext: ["enable_thinking": false])
         var text = ""
         for try await chunk in session.streamResponse(to: prompt) {
+            // Leaving the stream cancels the generation behind it.
+            if quitting { throw CancellationError() }
             text += chunk
             if let onPartial { onPartial(Self.answer(in: text)) }
         }
@@ -197,11 +212,15 @@ final class LocalModels {
     /// Each text as a unit vector, one at a time (no padding to get
     /// wrong), by the pair's embedding model.
     func embed(_ choice: LocalModelChoice, _ texts: [String]) async throws -> [[Float]] {
+        guard !quitting else { throw CancellationError() }
+        running += 1
+        defer { running -= 1 }
         let container = try await embedderContainer(choice)
         let vectors = try await container.perform { context -> [[Float]] in
             var out: [[Float]] = []
             for text in texts {
                 try Task.checkCancellation()
+                if LocalModels.quittingFlag { throw CancellationError() }
                 var tokens = context.tokenizer.encode(text: text, addSpecialTokens: true)
                 if let limit = context.model.maxPositionEmbeddings, tokens.count > limit {
                     tokens = Array(tokens.prefix(limit))
@@ -238,6 +257,20 @@ final class LocalModels {
             configuration: ModelConfiguration(id: choice.embedRepo))
         embedder = (choice.embedRepo, container)
         return container
+    }
+
+    /// Quitting: every run asked to stop, and waited for — up to five
+    /// seconds — then a moment more for the generation thread to finish
+    /// the token it is on, so nothing touches the GPU as the app exits.
+    func stopForQuit() async {
+        quitting = true
+        Self.quittingFlag = true
+        releaseTask?.cancel()
+        let deadline = Date.now.addingTimeInterval(5)
+        while running > 0, Date.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
     }
 
     /// Used just now: the models stay; ten idle minutes and they go.

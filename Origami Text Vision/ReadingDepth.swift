@@ -82,6 +82,9 @@ nonisolated struct DepthText: Sendable {
     let isDraft: Bool
     /// Assignments that could not be applied.
     let issues: [String]
+    /// The record places the text by time in the text (the AI's reading of
+    /// when what is told happens) — not quotes, and not flat.
+    let isTimeBased: Bool
 
     var totalWords: Int { sections.reduce(0) { $0 + $1.words.count } }
 
@@ -133,6 +136,10 @@ nonisolated struct DepthRecord: Decodable, Sendable {
     let format: String
     let version: String?
     let about: String?
+    /// What the depth is based on: "time" or "quotes" (8 Dec 2026); a
+    /// record made before says nothing — time, unless its layers are the
+    /// quotes analysis's own.
+    let basis: String?
     /// A rough draft: the AI answered poorly and no one checked it.
     let draft: Bool?
     let axis: Axis?
@@ -341,7 +348,15 @@ extension DepthText {
                          about: record?.about ?? "", layers: layers, planeLayer: planeLayer,
                          suggestedSpread: record == nil ? 0 : min(max(record?.spread ?? 1, 0), DepthGeometry.maxSpread),
                          sections: sections, hasRecord: record != nil, isDraft: record?.draft == true,
-                         issues: issues)
+                         issues: issues, isTimeBased: isTimeBased(record))
+    }
+
+    /// Time-based: said so, or — a record from before the basis was
+    /// written — any record but the quotes analysis's (its "quotes" layer).
+    private nonisolated static func isTimeBased(_ record: DepthRecord?) -> Bool {
+        guard let record else { return false }
+        if let basis = record.basis { return basis == "time" }
+        return !record.layers.contains { $0.id == "quotes" }
     }
 
     /// The paragraph's words without the reading's light markup.
