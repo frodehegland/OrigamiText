@@ -226,16 +226,29 @@ final class DepthBatchJob {
                 whoIsTalking(index, book: book, community: community)
                 if !Task.isCancelled { items[index].stage = .waiting }
             }
-            // Then Time, a book at a time, for as long as it takes.
+            // The model loaded before Time asks anything, with all the time
+            // a large one needs (9 Dec 2026: a 74 GB model loading inside
+            // the first book's request ran out its clock, and the next's).
             var refreshed = 0
-            for index in items.indices where chosen.contains(items[index].id) && items[index].madeQuotes {
-                if Task.isCancelled { break }
-                guard let book = await read(index) else { continue }
-                await time(index, book: book, community: community)
-                // The library's own copy read again, with its references.
-                if refresh, model.epubRecords.contains(where: { $0.folder == items[index].folder }) {
-                    model.clearReadingDocFailure(for: items[index].folder)
-                    refreshed += 1
+            if !Task.isCancelled, await warmUp() {
+                // Then Time, a book at a time, for as long as it takes; a
+                // book that failed is tried once more at the end.
+                var pending = items.indices.filter { chosen.contains(items[$0].id) && items[$0].madeQuotes }
+                for pass in 0..<2 {
+                    for index in pending {
+                        if Task.isCancelled { break }
+                        guard let book = await read(index) else { continue }
+                        if pass == 1 { phase = String(format: String(localized: "Trying %@ again…"), book.title) }
+                        await time(index, book: book, community: community)
+                        // The library's own copy read again, with its references.
+                        if refresh, items[index].stage == .done,
+                           model.epubRecords.contains(where: { $0.folder == items[index].folder }) {
+                            model.clearReadingDocFailure(for: items[index].folder)
+                            refreshed += 1
+                        }
+                    }
+                    pending = pending.filter { if case .failed = items[$0].stage { true } else { false } }
+                    if pending.isEmpty || Task.isCancelled { break }
                 }
             }
             if refreshed > 0 { model.rebuildEPUBIndex() }
@@ -307,6 +320,7 @@ final class DepthBatchJob {
         items[index].stage = .time(0)
         timeouts = 0
         letGo = false
+        problem = nil
         let title = book.title
         let found = await DepthAnalysis.run(
             title: title, elements: book.elements,
@@ -322,7 +336,7 @@ final class DepthBatchJob {
         guard var found else {
             items[index].stage = Task.isCancelled ? .waiting
                 : .failed(letGo ? String(localized: "The model stopped answering")
-                                : String(localized: "The model did not answer. Check Settings ▸ Models."))
+                          : problem ?? String(localized: "The model's answers could not be read as layers"))
             return
         }
         found.model = OrigamiLLM.shared.selectedDisplayName
@@ -339,17 +353,23 @@ final class DepthBatchJob {
     /// has been let go.
     private var timeouts = 0
     private var letGo = false
+    /// Why the model last failed this book, in its own words.
+    private var problem: String?
 
     /// The model asked, within the time allowed.
     private func ask(_ prompt: String) async -> String? {
         if letGo { return nil }
-        let answer = await Self.ask(prompt, within: Self.answerTimeLimit)
-        switch answer {
-        case .some(let text):
+        switch await Self.ask(prompt, within: Self.answerTimeLimit) {
+        case .answer(let text):
             timeouts = 0
             return text
-        case .none:
+        case .failed(let why):
+            timeouts = 0
+            problem = why
+            return nil
+        case .timedOut:
             timeouts += 1
+            problem = String(localized: "The model took longer than six minutes on a passage")
             if timeouts >= 3 {
                 letGo = true
                 phase = String(localized: "The model stopped answering: going on to the next book.")
@@ -357,29 +377,61 @@ final class DepthBatchJob {
             return nil
         }
     }
+
+    /// The model loaded and answering before Time begins — loading a large
+    /// one from disk takes minutes, and must not count against a passage.
+    /// Not loaded in half an hour, or failing: every book waiting is told
+    /// why, and Time is not begun.
+    private func warmUp() async -> Bool {
+        phase = String(format: String(localized: "Loading %@ — a large model takes some minutes…"),
+                       OrigamiLLM.shared.selectedDisplayName)
+        let why: String
+        switch await Self.ask("Reply with the single word: ready", within: .seconds(30 * 60)) {
+        case .answer: return true
+        case .failed(let reason): why = reason
+        case .timedOut: why = String(localized: "The model did not load within half an hour")
+        }
+        if Task.isCancelled { return false }
+        for index in items.indices where items[index].madeQuotes && !items[index].madeTime && items[index].stage == .waiting {
+            items[index].stage = .failed(why)
+        }
+        return false
+    }
 }
 
 extension DepthBatchJob {
-    /// The model chosen in Settings, asked; no answer — or none within
-    /// `limit` — is nil. An answer that has not come is given up on and
-    /// its request cancelled.
-    static func ask(_ prompt: String, within limit: Duration) async -> String?? {
+    /// What asking the model came to.
+    enum Reply {
+        case answer(String)
+        /// It answered with nothing, or said why it could not.
+        case failed(String)
+        case timedOut
+    }
+
+    /// The model chosen in Settings, asked within `limit`. An answer that
+    /// has not come is given up on and its request cancelled.
+    static func ask(_ prompt: String, within limit: Duration) async -> Reply {
         // A race the clock can win even if the request never ends: whichever
         // finishes first answers, the other's word is ignored. (A task
         // group would wait for a request that will not stop.)
         let once = AnswerOnce()
-        return await withCheckedContinuation { (answer: CheckedContinuation<String??, Never>) in
+        return await withCheckedContinuation { (answer: CheckedContinuation<Reply, Never>) in
             let request = Task {
-                let reply = try? await OrigamiLLM.shared.respond(instructions: nil, to: prompt,
-                                                                 transformingContent: true)
-                let text = reply.flatMap { $0.text.isEmpty ? nil : $0.text }
-                if once.claim() { answer.resume(returning: .some(text)) }
+                let reply: Reply
+                do {
+                    let text = try await OrigamiLLM.shared.respond(instructions: nil, to: prompt,
+                                                                   transformingContent: true).text
+                    reply = text.isEmpty ? .failed(String(localized: "The model gave an empty answer")) : .answer(text)
+                } catch {
+                    reply = .failed(error.localizedDescription)
+                }
+                if once.claim() { answer.resume(returning: reply) }
             }
             Task {
                 try? await Task.sleep(for: limit)
                 if once.claim() {
                     request.cancel()
-                    answer.resume(returning: .none)
+                    answer.resume(returning: .timedOut)
                 }
             }
         }

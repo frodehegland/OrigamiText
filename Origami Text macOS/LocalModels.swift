@@ -245,6 +245,7 @@ final class LocalModels {
         let container = try await LLMModelFactory.shared.loadContainer(
             from: Self.downloader, using: Self.tokenizerLoader,
             configuration: ModelConfiguration(id: choice.chatRepo))
+        Self.leaveAtExitWithoutTeardown()
         chat = (choice.chatRepo, container)
         return container
     }
@@ -255,6 +256,7 @@ final class LocalModels {
         let container = try await EmbedderModelFactory.shared.loadContainer(
             from: Self.downloader, using: Self.tokenizerLoader,
             configuration: ModelConfiguration(id: choice.embedRepo))
+        Self.leaveAtExitWithoutTeardown()
         embedder = (choice.embedRepo, container)
         return container
     }
@@ -271,6 +273,27 @@ final class LocalModels {
             try? await Task.sleep(for: .milliseconds(50))
         }
         try? await Task.sleep(for: .milliseconds(500))
+    }
+
+    /// Once a model has been loaded, the app's exit leaves at once rather
+    /// than tearing the libraries down (9 Dec 2026: quitting mid-run still
+    /// crashed — a 122B model's GPU step outlasts any wait, and exit's C++
+    /// teardown freed MLX's Metal state under it, EXC_BAD_ACCESS in
+    /// get_command_encoder). `leaveAtExitWithoutTeardown` notes a load;
+    /// `armForQuit`, called as the app agrees to quit, registers the
+    /// handler — exit runs its handlers newest first, so registered then it
+    /// runs before any teardown MLX registered while working. Everything
+    /// the app saves on quitting is done before exit is reached; what is
+    /// skipped is only teardown a process ending does not need.
+    private static var modelWasLoaded = false
+    private static var armed = false
+    static func leaveAtExitWithoutTeardown() {
+        modelWasLoaded = true
+    }
+    static func armForQuit() {
+        guard modelWasLoaded, !armed else { return }
+        armed = true
+        atexit { _exit(0) }
     }
 
     /// Used just now: the models stay; ten idle minutes and they go.

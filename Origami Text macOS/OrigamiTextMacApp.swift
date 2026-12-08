@@ -520,10 +520,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LocalModels.shared.isRunning {
             Task { @MainActor in
                 await LocalModels.shared.stopForQuit()
+                LocalModels.armForQuit()
                 NSApp.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater
         }
+        // Even idle, a loaded model's teardown is skipped at exit.
+        LocalModels.armForQuit()
         #endif
         return .terminateNow
     }
