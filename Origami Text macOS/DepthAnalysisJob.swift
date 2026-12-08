@@ -158,7 +158,7 @@ final class DepthAnalysisJob {
                             options: .atomic)
         }
         let about = (result.basis == .quotes
-            ? "Made by Origami Text's Analyse Depth from the quotation marks (no AI); not reviewed by the author."
+            ? "Made by Origami Text's Analyse Depth from who is talking — quotation marks, citations and endnotes (no AI); not reviewed by the author."
             : "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author.")
             + (result.isDraft ? " A rough draft: " + (result.quality?.reasons.joined(separator: " ") ?? "") : "")
         guard let data = result.recordJSON(describes: record.id, generator: "Origami Text for macOS", about: about)
@@ -266,7 +266,7 @@ struct DepthAnalysisView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.record?.title ?? String(localized: "No book chosen"))
                     .font(.title2.weight(.semibold))
-                Text(job.basis == .quotes ? String(localized: "From the quotation marks: no model asked")
+                Text(job.basis == .quotes ? String(localized: "From quotation marks, citations and endnotes: no model asked")
                                           : String(localized: "Model: \(OrigamiLLM.shared.selectedDisplayName)"))
                     .foregroundStyle(.secondary)
             }
@@ -332,7 +332,7 @@ struct DepthAnalysisView: View {
                 Text("\(result.assignments.count) passages stand off the page.")
                     .foregroundStyle(.secondary)
             } else {
-                Text(result.basis == .quotes ? "Nothing in this book is in quotation marks, and it has no endnotes: it stands on the page."
+                Text(result.basis == .quotes ? "Nothing in this book is in quotation marks or cites a source, and it has no endnotes: it stands on the page."
                                              : "The model found nothing in this book that calls for depth: it stands on the page.")
                     .foregroundStyle(.secondary)
             }
@@ -355,7 +355,7 @@ struct DepthAnalysisView: View {
             if let savedTo = job.savedTo {
                 Label(savedTo, systemImage: "checkmark.circle").foregroundStyle(.secondary)
             }
-            Text("Kept beside the book as an associated record, never written into the EPUB. A book made in Author carries its own depth record, which comes first.")
+            Text("Kept beside the book as an associated record, never written into the EPUB. The headset uses it before any depth record the book carries, even one made in Author.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

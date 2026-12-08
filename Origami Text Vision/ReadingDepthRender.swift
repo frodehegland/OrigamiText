@@ -53,6 +53,75 @@ enum DepthOverviewRenderer {
 
     /// A single mesh of flat quads; strokes give their top-left corners.
     static func strokes(_ rects: [DepthStroke], height: Float, color: CGColor, name: String) -> Entity? {
+        guard let mesh = mesh(rects, height: height, name: name) else { return nil }
+        var material = UnlitMaterial(color: UIColor(cgColor: color))
+        material.blending = .transparent(opacity: .init(floatLiteral: Float(color.alpha)))
+        let entity = ModelEntity(mesh: mesh, materials: [material])
+        entity.name = name
+        entity.components.set(OpacityComponent(opacity: 1))
+        return entity
+    }
+
+    /// The words' strokes (and ghosts) drawn again without `words` — the
+    /// ones a sentence now stands in place of (DepthElementSentences) —
+    /// touching only the layers whose words changed since `before`.
+    static func leaveOut(_ words: Set<DepthElementSentences.WordKey>, layout: DepthOverviewLayout, text: DepthText,
+                         entities: Entities, before: Set<DepthElementSentences.WordKey>) {
+        let changed = words.symmetricDifference(before)
+        let layers = Set(changed.compactMap { key -> Int? in
+            guard text.sections.indices.contains(key.section),
+                  text.sections[key.section].words.indices.contains(key.word) else { return nil }
+            return text.sections[key.section].words[key.word].layer
+        })
+        var kept = Array(repeating: [DepthStroke](), count: text.layers.count)
+        var ghosts: [DepthStroke] = []
+        let ghostsChange = layers.contains { $0 != text.planeLayer }
+        for (sectionIndex, section) in text.sections.enumerated() where layout.wordStrokes.indices.contains(sectionIndex) {
+            let strokes = layout.wordStrokes[sectionIndex]
+            for (index, word) in section.words.enumerated() where strokes.indices.contains(index) {
+                let stroke = strokes[index]
+                guard stroke.width > 0, layers.contains(word.layer) || (ghostsChange && word.layer != text.planeLayer),
+                      !words.contains(.init(section: sectionIndex, word: index)) else { continue }
+                if layers.contains(word.layer), kept.indices.contains(word.layer) { kept[word.layer].append(stroke) }
+                if ghostsChange, word.layer != text.planeLayer {
+                    ghosts.append(DepthStroke(x: stroke.x, y: stroke.y - layout.strokeHeight - layout.ghostHeight,
+                                              width: stroke.width))
+                }
+            }
+        }
+        for layer in layers where entities.layers.indices.contains(layer) {
+            guard let entity = entities.layers[layer] as? ModelEntity else { continue }
+            entity.model?.mesh = mesh(kept[layer], height: layout.strokeHeight, name: entity.name) ?? empty
+        }
+        if ghostsChange, let entity = entities.root.findEntity(named: "depth.ghosts") as? ModelEntity {
+            entity.model?.mesh = mesh(ghosts, height: layout.ghostHeight, name: entity.name) ?? empty
+        }
+    }
+
+    /// The strokes (and ghosts) at full strength, or at a fifth while any
+    /// element's sentences stand (8 Dec 2026, Frode: "when any element is
+    /// called to appear the lines need to be 20% opaque only"). Set on the
+    /// strokes' material, not the layer, so the words written on a layer
+    /// keep their full strength.
+    static func dim(_ faint: Bool, entities: Entities, text: DepthText) {
+        let factor: Float = faint ? 0.2 : 1
+        func apply(_ entity: Entity?, alpha: CGFloat) {
+            guard let entity = entity as? ModelEntity,
+                  var material = entity.model?.materials.first as? UnlitMaterial else { return }
+            material.blending = .transparent(opacity: .init(floatLiteral: Float(alpha) * factor))
+            entity.model?.materials = [material]
+        }
+        for layer in text.layers where entities.layers.indices.contains(layer.index) {
+            apply(entities.layers[layer.index], alpha: layer.color.alpha)
+        }
+        apply(entities.root.findEntity(named: "depth.ghosts"), alpha: DepthGeometry.ghost.alpha)
+    }
+
+    /// A mesh with nothing to show, for a layer whose every word a sentence
+    /// stands in place of.
+    private static let empty = MeshResource.generatePlane(width: 0.0001, height: 0.0001)
+
+    private static func mesh(_ rects: [DepthStroke], height: Float, name: String) -> MeshResource? {
         guard !rects.isEmpty else { return nil }
         var positions: [SIMD3<Float>] = []
         var indices: [UInt32] = []
@@ -71,13 +140,7 @@ enum DepthOverviewRenderer {
         var descriptor = MeshDescriptor(name: name)
         descriptor.positions = MeshBuffers.Positions(positions)
         descriptor.primitives = .triangles(indices)
-        guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
-        var material = UnlitMaterial(color: UIColor(cgColor: color))
-        material.blending = .transparent(opacity: .init(floatLiteral: Float(color.alpha)))
-        let entity = ModelEntity(mesh: mesh, materials: [material])
-        entity.name = name
-        entity.components.set(OpacityComponent(opacity: 1))
-        return entity
+        return try? MeshResource.generate(from: [descriptor])
     }
 }
 

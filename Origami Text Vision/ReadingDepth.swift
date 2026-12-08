@@ -32,6 +32,10 @@ nonisolated struct DepthLayer: Sendable, Identifiable, Hashable {
     let detail: String
     /// 0 is the text plane; negative behind it, positive in front.
     let position: Float
+    /// Where it stands in the whole depth: its position over the span of
+    /// all the layers' positions, so the deepest stands the full depth
+    /// behind the frontmost (8 Dec 2026, Frode: depth in true metres).
+    var depthFraction: Float = 0
     let rgb: SIMD3<Float>
 
     var color: CGColor { CGColor(srgbRed: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: 1) }
@@ -162,24 +166,29 @@ extension DepthText {
         return make(docID: docID, body: body, record: record(docID: docID, model: model))
     }
 
-    /// The book's depth record: its own, if it carries one (Author's),
-    /// else the one kept beside it by the Mac's Analyse Depth.
+    /// The book's depth record: the one kept beside it by the Mac's
+    /// Analyse Depth, if there is one — even for a book made in Author
+    /// (8 Dec 2026, Frode: "make origami visionos use depth from origami
+    /// macos if available") — else the book's own (Author's).
     @MainActor
     static func record(docID: String, model: VisionModel) -> DepthRecord? {
         let bookID = BoundVolume.split(articleDocID: docID)?.volume ?? docID
         guard let entry = model.epubRecords.first(where: { $0.id == bookID }) else { return nil }
         let folder = VisionModel.epubsRoot.appendingPathComponent(entry.folder, isDirectory: true)
-        let data = OrigamiEPUBImporter.recordData(inUnpackedFolder: folder, properties: "origami:depth",
-                                                  fileName: "depth.json")
-            ?? associatedRecord(book: entry.folder, model: model)
-        guard let data, let record = try? JSONDecoder().decode(DepthRecord.self, from: data),
-              record.format == "origami-depth", !record.layers.isEmpty else { return nil }
-        return record
+        // One that will not read gives way to the next.
+        func decoded(_ data: Data?) -> DepthRecord? {
+            guard let data, let record = try? JSONDecoder().decode(DepthRecord.self, from: data),
+                  record.format == "origami-depth", !record.layers.isEmpty else { return nil }
+            return record
+        }
+        return decoded(associatedRecord(book: entry.folder, model: model))
+            ?? decoded(OrigamiEPUBImporter.recordData(inUnpackedFolder: folder, properties: "origami:depth",
+                                                      fileName: "depth.json"))
     }
 
     /// A book's associated depth record (7 Dec 2026): written by the Mac's
-    /// Analyse Depth to <community>/Depth/<book folder>.depth.json, for a
-    /// book not made in Author. Keep in step with DepthSidecar on the Mac.
+    /// Analyse Depth to <community>/Depth/<book folder>.depth.json, for any
+    /// book, Author's too. Keep in step with DepthSidecar on the Mac.
     @MainActor
     static func associatedRecord(book folder: String, model: VisionModel) -> Data? {
         let name = folder + ".depth.json"
@@ -202,10 +211,20 @@ extension DepthText {
         // Layers: the record's, or one on the plane.
         let rawLayers = record?.layers ?? [DepthRecord.Layer(id: "text", label: "Text", detail: "The text as written",
                                                              position: 0, color: nil)]
+        let positions = rawLayers.map(\.position)
+        let span = (positions.max() ?? 0) - (positions.min() ?? 0)
+        // The default layer — the one most of the text stands in — is
+        // mid-grey, whatever colour the record gives it (8 Dec 2026, Frode);
+        // with no default named, the one nearest the plane.
+        let plane = rawLayers.firstIndex { $0.id == record?.default }
+            ?? rawLayers.indices.min { abs(rawLayers[$0].position) < abs(rawLayers[$1].position) }
         let layers = rawLayers.enumerated().map { index, layer in
-            DepthLayer(id: layer.id, index: index, label: layer.label, detail: layer.detail ?? "",
-                       position: layer.position,
-                       rgb: rgb(hex: layer.color ?? fallbackColors[index % fallbackColors.count]))
+            var made = DepthLayer(id: layer.id, index: index, label: layer.label, detail: layer.detail ?? "",
+                                  position: layer.position,
+                                  rgb: index == plane ? [0.5, 0.5, 0.5]
+                                      : rgb(hex: layer.color ?? fallbackColors[index % fallbackColors.count]))
+            made.depthFraction = span > 0 ? layer.position / span : 0
+            return made
         }
         let layerIndex = Dictionary(layers.map { ($0.id, $0.index) }, uniquingKeysWith: { first, _ in first })
         let defaultLayer = record.flatMap { layerIndex[$0.default] }
@@ -346,7 +365,7 @@ extension DepthText {
         return DepthText(docID: docID, axisName: record?.axis?.name ?? "Depth",
                          behind: record?.axis?.behind ?? "Behind", front: record?.axis?.front ?? "In front",
                          about: record?.about ?? "", layers: layers, planeLayer: planeLayer,
-                         suggestedSpread: record == nil ? 0 : min(max(record?.spread ?? 1, 0), DepthGeometry.maxSpread),
+                         suggestedSpread: record == nil ? 0 : DepthGeometry.defaultSpread,
                          sections: sections, hasRecord: record != nil, isDraft: record?.draft == true,
                          issues: issues, isTimeBased: isTimeBased(record))
     }
@@ -377,14 +396,17 @@ extension DepthText {
 
 /// The only place that knows how layers map to z and opacity.
 nonisolated enum DepthGeometry {
-    static let maxSpread: Float = 2.0
+    /// The spread is the whole depth, frontmost layer to deepest, in
+    /// metres: 1 m to start, up to 4 m (8 Dec 2026, Frode).
+    static let maxSpread: Float = 4.0
+    static let defaultSpread: Float = 1.0
     /// Opacity of layers far from the depth in focus.
     static let faintOpacity: Float = 0.12
     /// How far (in layer positions) a focus reaches.
     static let focusWidth: Float = 0.12
 
     static func z(for layer: DepthLayer, spread: Float) -> Float {
-        layer.position * spread
+        layer.depthFraction * spread
     }
 
     /// With no focus every layer is fully visible; with one, layers near it stay bright.

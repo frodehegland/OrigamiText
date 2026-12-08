@@ -82,6 +82,14 @@ final class ReadingDepthRoom {
     /// The stage's angle, from its grab row: standing, leaning back like a
     /// drafting board, or lying flat — as a reading's.
     var pose: PanelPose = .upright
+    /// How large the Overview and Page stand, from the two hands' air
+    /// pinch (8 Dec 2026, Frode: "do not resize the elements in the
+    /// panels, just make more or less space for them"): the panels round
+    /// them keep their text's size and only grow or shrink to fit.
+    var size: Float = 1
+    /// Up to ten times (8 Dec 2026, Frode): the sentences, written at the
+    /// strokes' size, need the view massive to be read.
+    static let sizeRange: ClosedRange<Float> = 0.25...10
     /// The controls panel ("Depth", sections, focus, spread, layers),
     /// shown only from Settings under the right column (8 Dec 2026).
     var settingsShown = false
@@ -98,6 +106,12 @@ final class ReadingDepthRoom {
         return entity
     }()
     @ObservationIgnored private var stage: Entity?
+    /// What the size scales: the Overview, the Page, their inputs, the
+    /// sentences and cards — not the panels round them.
+    @ObservationIgnored private var content: Entity?
+    /// The panels round the stage, placed for the size last applied.
+    @ObservationIgnored private var panels: [String: Entity] = [:]
+    @ObservationIgnored private var appliedSize: Float?
     @ObservationIgnored private var stagePlace: Transform?
     @ObservationIgnored private var stageDragStart: SIMD3<Float>?
     @ObservationIgnored private var overviewEntities: DepthOverviewRenderer.Entities?
@@ -118,12 +132,11 @@ final class ReadingDepthRoom {
     @ObservationIgnored private var shownWord: WordPick?
     /// The Analysis elements shown in the depth (DepthElements), and what
     /// was drawn for them.
-    @ObservationIgnored private var elementOverlays: [Entity] = []
     @ObservationIgnored private var appliedPicks: [DepthElements.Pick]?
-    /// The picked elements' sentences, unless the depth is time.
-    @ObservationIgnored private var sentences: [DepthElementSentences.Standing] = []
-    /// What the sentences were last placed for: spread, visibility, page.
-    @ObservationIgnored private var sentencesPlacedFor: (spread: Float, visibility: [Int: Visibility], onPage: Bool)?
+    /// The picked elements' sentences, written where their strokes were.
+    @ObservationIgnored private var sentences: [Entity] = []
+    /// The words whose strokes the sentences stand in place of.
+    @ObservationIgnored private var replacedWords: Set<DepthElementSentences.WordKey> = []
 
     func install(in content: RealityViewContent, model: VisionModel, readerPanels: ReaderPanels) {
         self.model = model
@@ -164,6 +177,10 @@ final class ReadingDepthRoom {
     func close() {
         stage?.removeFromParent()
         stage = nil
+        content = nil
+        panels = [:]
+        appliedSize = nil
+        size = 1
         stagePlace = nil
         overviewEntities = nil
         overviewInput = nil
@@ -190,10 +207,9 @@ final class ReadingDepthRoom {
         appliedVisibility = nil
         shownPassage = nil
         shownWord = nil
-        elementOverlays = []
         appliedPicks = nil
         sentences = []
-        sentencesPlacedFor = nil
+        replacedWords = []
         DepthElements.shared.reset()
     }
 
@@ -301,18 +317,21 @@ final class ReadingDepthRoom {
     }
 
     /// Two pinches in the air, as a cube's (CubeAirPinch): spreading the
-    /// hands scales the whole stage about its centre, turning them turns
-    /// it about the upright.
+    /// hands sizes the Overview about its centre — the panels round it
+    /// keep their size and make room — turning them turns the stage about
+    /// the upright.
     @ObservationIgnored private var heldPlace: Transform?
+    @ObservationIgnored private var heldSize: Float?
 
     func airPinch(begin: Bool) {
         heldPlace = begin ? stagePlace : nil
+        heldSize = begin ? size : nil
     }
 
     func airPinch(factor: Float, yaw: Float) {
-        guard let held = heldPlace else { return }
-        let scale = min(max(held.scale.x * factor, 0.25), 4)
-        stagePlace = Transform(scale: SIMD3<Float>(repeating: scale),
+        guard let held = heldPlace, let heldSize else { return }
+        size = min(max(heldSize * factor, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)
+        stagePlace = Transform(scale: .one,
                                rotation: simd_quatf(angle: yaw, axis: [0, 1, 0]) * held.rotation,
                                translation: held.translation)
     }
@@ -388,6 +407,12 @@ final class ReadingDepthRoom {
         var placed = stagePlace
         placed.rotation = stagePlace.rotation * lean
         stage.setTransformMatrix(placed.matrix, relativeTo: nil)
+        guard let content else { return }
+        if appliedSize != size {
+            content.scale = SIMD3<Float>(repeating: size)
+            placePanels()
+            appliedSize = size
+        }
 
         let animate = !isAdjustingSpread
         // The controls stand only while Settings asks for them.
@@ -402,13 +427,13 @@ final class ReadingDepthRoom {
             appliedPageSpread = nil
             if let section, text.sections.indices.contains(section) {
                 let made = DepthPageRenderer(section: text.sections[section], text: text)
-                stage.addChild(made.root)
+                content.addChild(made.root)
                 page = made
                 let input = Entity()
                 input.components.set(ViewAttachmentComponent(rootView: DepthSurfaceInput(
                     size: [DepthPageRenderer.width, DepthPageRenderer.height], kind: .page)))
                 input.position = [0, 0, 0.003]
-                stage.addChild(input)
+                content.addChild(input)
                 pageInput = input
                 if let paragraph = pendingParagraph { made.scroll(toParagraph: paragraph) }
                 pendingParagraph = nil
@@ -461,41 +486,35 @@ final class ReadingDepthRoom {
         appliedVisibility = visibility
         appliedFocus = .some(focus)
 
-        // Elements picked round the stage: their words over their strokes.
+        // Elements picked round the stage (8 Dec 2026, Frode: "replace the
+        // non-text lines with the elements text and their sentences"): each
+        // sentence an element stands in is written where its strokes were,
+        // on its layer — those strokes taken out — only the element's
+        // words coloured.
         let picks = DepthElements.shared.picks
-        // Unless the depth is time (8 Dec 2026, Frode): the strokes step
-        // back and each sentence an element stands in is shown whole in
-        // front of them, only the element's words coloured.
-        let showsSentences = !text.isTimeBased
         if picks != appliedPicks, let entities = overviewEntities {
-            elementOverlays.forEach { $0.removeFromParent() }
-            elementOverlays = DepthElementOverlays.make(picks: picks, text: text, layout: overview,
-                                                        layers: entities.layers, labels: !showsSentences,
-                                                        colour: { DepthElements.shared.colour(ofPart: $0) })
-            sentences.forEach { $0.entity.removeFromParent() }
-            sentences = showsSentences
-                ? DepthElementSentences.make(picks: picks, text: text, layout: overview,
-                                             colour: { DepthElements.shared.colour(ofPart: $0) })
-                : []
-            sentences.forEach { stage.addChild($0.entity) }
-            sentencesPlacedFor = nil
-            var place = entities.root.transform
-            place.translation.z = sentences.isEmpty ? 0 : -DepthElementSentences.strokesBack
-            entities.root.move(to: place, relativeTo: entities.root.parent, duration: 0.3, timingFunction: .easeInOut)
+            sentences.forEach { $0.removeFromParent() }
+            let made = DepthElementSentences.make(picks: picks, text: text, layout: overview,
+                                                  colour: { DepthElements.shared.colour(ofPart: $0) })
+            // Any element called up: the lines at a fifth (8 Dec 2026, Frode).
+            DepthOverviewRenderer.dim(!picks.isEmpty, entities: entities, text: text)
+            if made.replaced != replacedWords {
+                DepthOverviewRenderer.leaveOut(made.replaced, layout: overview, text: text,
+                                               entities: entities, before: replacedWords)
+                replacedWords = made.replaced
+            }
+            sentences = []
+            for standing in made.standing {
+                guard entities.layers.indices.contains(standing.layer),
+                      let layer = entities.layers[standing.layer] else { continue }
+                layer.addChild(standing.entity)
+                sentences.append(standing.entity)
+            }
             appliedPicks = picks
         }
-        if !sentences.isEmpty,
-           sentencesPlacedFor.map({ $0.spread != spread || $0.visibility != visibility || $0.onPage != (page != nil) }) ?? true {
-            for standing in sentences where text.layers.indices.contains(standing.layer) {
-                let z = DepthGeometry.z(for: text.layers[standing.layer], spread: spread)
-                standing.entity.position = [standing.point.x, standing.point.y, z + DepthElementSentences.forward]
-                standing.entity.isEnabled = page == nil && isVisible(standing.layer)
-            }
-            sentencesPlacedFor = (spread, visibility, page != nil)
-        }
 
-        updatePassageCard(text: text, stage: stage)
-        updateWordCard(text: text, stage: stage)
+        updatePassageCard(text: text, stage: content)
+        updateWordCard(text: text, stage: content)
     }
 
     private func buildStage(text: DepthText, overview: DepthOverviewLayout) -> Entity {
@@ -503,65 +522,67 @@ final class ReadingDepthRoom {
         stage.name = "depth.stage"
         root.addChild(stage)
         self.stage = stage
+        let content = Entity()
+        content.name = "depth.content"
+        stage.addChild(content)
+        self.content = content
 
         let entities = DepthOverviewRenderer.make(overview, text: text)
-        stage.addChild(entities.root)
+        content.addChild(entities.root)
         overviewEntities = entities
 
         let input = Entity()
         input.components.set(ViewAttachmentComponent(rootView: DepthSurfaceInput(
             size: [DepthOverviewLayout.width, DepthOverviewLayout.height], kind: .overview)))
         input.position = [0, 0, 0.003]
-        stage.addChild(input)
+        content.addChild(input)
         overviewInput = input
 
-        // The controls beyond the right-hand elements (8 Dec 2026).
-        let gap: Float = 0.03
-        let column = DepthElementsSidePanel.columnWidth
-        let panel = Entity()
-        panel.components.set(ViewAttachmentComponent(rootView: DepthControlsPanel()))
-        panel.position = [DepthOverviewLayout.width / 2 + gap + column + 0.03 + 0.2, 0, 0.04]
-        stage.addChild(panel)
-        controls = panel
-
-        // The AI Analysis's elements round the stage (DepthElements).
-        let halfWidth = DepthOverviewLayout.width / 2
-        let halfHeight = DepthOverviewLayout.height / 2
-        let sides: [(DepthElementSide, SIMD3<Float>)] = [
-            (.left, [-halfWidth - gap - column / 2, 0, 0.02]),
-            (.right, [halfWidth + gap + column / 2, 0, 0.02]),
-            (.top, [0, halfHeight + gap + DepthElementsSidePanel.topHeight / 2, 0.02]),
-            (.bottom, [0, -halfHeight - gap - DepthElementsSidePanel.bottomHeight / 2, 0.02]),
-        ]
-        for (side, place) in sides {
+        func add(_ name: String, _ view: some View) -> Entity {
             let entity = Entity()
-            entity.name = "depth.elements.\(side.rawValue)"
-            entity.components.set(ViewAttachmentComponent(rootView: DepthElementsSidePanel(side: side)))
-            entity.position = place
+            entity.name = name
+            entity.components.set(ViewAttachmentComponent(rootView: view))
             stage.addChild(entity)
+            panels[name] = entity
+            return entity
+        }
+        // The controls beyond the right-hand elements (8 Dec 2026).
+        controls = add("depth.controls", DepthControlsPanel())
+        // The AI Analysis's elements round the stage (DepthElements).
+        for side in [DepthElementSide.left, .right, .top, .bottom] {
+            _ = add("depth.elements.\(side.rawValue)", DepthElementsSidePanel(side: side))
         }
         // Edit right under the left column, Settings right under the right
         // (8 Dec 2026, Frode); Edit's choices open downwards from it.
-        let edit = Entity()
-        edit.name = "depth.elements.edit"
-        edit.components.set(ViewAttachmentComponent(rootView: DepthElementsEditPanel()))
-        let editHeight = Float(DepthElementsEditPanel.height) / 1360
-        edit.position = [-halfWidth - gap - column / 2, -halfHeight - 0.02 - editHeight / 2, 0.02]
-        stage.addChild(edit)
-        let settings = Entity()
-        settings.name = "depth.settings"
-        settings.components.set(ViewAttachmentComponent(rootView: DepthSettingsButton()))
-        settings.position = [halfWidth + gap + column / 2, -halfHeight - 0.02 - DepthSettingsButton.height / 2, 0.02]
-        stage.addChild(settings)
+        _ = add("depth.elements.edit", DepthElementsEditPanel())
+        _ = add("depth.settings", DepthSettingsButton())
         // The grab row beneath it all, as under a reading (8 Dec 2026,
         // Frode): ✕ closes Depth and brings the reading back, the bar
         // carries the stage, the angle leans it.
-        let grab = Entity()
-        grab.name = "depth.grab"
-        grab.components.set(ViewAttachmentComponent(rootView: DepthGrabRow()))
-        grab.position = [0, -halfHeight - gap - DepthElementsSidePanel.bottomHeight - 0.05, 0.02]
-        stage.addChild(grab)
+        _ = add("depth.grab", DepthGrabRow())
         return stage
+    }
+
+    /// The panels round the Overview as it stands at its size: each keeps
+    /// its own size (the side panels' frames follow the size themselves)
+    /// and stands just beyond the Overview's edges.
+    private func placePanels() {
+        let gap: Float = 0.03
+        let column = DepthElementsSidePanel.columnWidth
+        let halfWidth = DepthOverviewLayout.width * size / 2
+        let halfHeight = DepthOverviewLayout.height * size / 2
+        let editHeight = Float(DepthElementsEditPanel.height) / 1360
+        let places: [String: SIMD3<Float>] = [
+            "depth.controls": [halfWidth + gap + column + 0.03 + 0.2, 0, 0.04],
+            "depth.elements.Left": [-halfWidth - gap - column / 2, 0, 0.02],
+            "depth.elements.Right": [halfWidth + gap + column / 2, 0, 0.02],
+            "depth.elements.Top": [0, halfHeight + gap + DepthElementsSidePanel.topHeight / 2, 0.02],
+            "depth.elements.Bottom": [0, -halfHeight - gap - DepthElementsSidePanel.bottomHeight / 2, 0.02],
+            "depth.elements.edit": [-halfWidth - gap - column / 2, -halfHeight - 0.02 - editHeight / 2, 0.02],
+            "depth.settings": [halfWidth + gap + column / 2, -halfHeight - 0.02 - DepthSettingsButton.height / 2, 0.02],
+            "depth.grab": [0, -halfHeight - gap - DepthElementsSidePanel.bottomHeight - 0.05, 0.02],
+        ]
+        for (name, place) in places { panels[name]?.position = place }
     }
 
     // MARK: Cards

@@ -57,8 +57,11 @@ nonisolated struct DepthAnalysisElement: Sendable, Hashable {
 nonisolated enum DepthBasis: String, Codable, Sendable, CaseIterable, Identifiable {
     /// When what is told happens, read by the AI (7 Dec 2026).
     case time
-    /// Quotations in front of the page, endnotes behind it — read from the
-    /// text's own marks, no AI.
+    /// Who is talking (8 Dec 2026, Frode: "based on who is talking,
+    /// meaning quotes, citations and endnotes"): quotations in front of the
+    /// page, sentences citing a source just in front, endnotes behind —
+    /// read from the text's own marks, no AI. Raw value kept from when it
+    /// was quotes alone, so records and settings still read.
     case quotes
 
     var id: String { rawValue }
@@ -66,7 +69,7 @@ nonisolated enum DepthBasis: String, Codable, Sendable, CaseIterable, Identifiab
     var title: String {
         switch self {
         case .time: return String(localized: "Time in the text", comment: "Depth based on: story time, read by the AI")
-        case .quotes: return String(localized: "Quotes", comment: "Depth based on: quotations forward, endnotes back")
+        case .quotes: return String(localized: "Who is talking", comment: "Depth based on: quotations and citations forward, endnotes back")
         }
     }
 
@@ -74,8 +77,8 @@ nonisolated enum DepthBasis: String, Codable, Sendable, CaseIterable, Identifiab
         switch self {
         case .time: return String(localized: "The AI places what is told by when it happens: the past behind the page, what is to come in front.",
                                   comment: "Depth based on time: tip")
-        case .quotes: return String(localized: "Anything in quotation marks in front of the page, the endnotes behind it. Read from the text itself: no AI.",
-                                    comment: "Depth based on quotes: tip")
+        case .quotes: return String(localized: "Others' words in quotation marks furthest in front, sentences citing a source just in front, the endnotes behind, the writer's own on the page. Read from the text itself: no AI.",
+                                    comment: "Depth based on who is talking: tip")
         }
     }
 }
@@ -328,20 +331,24 @@ nonisolated enum DepthAnalysis {
         return result
     }
 
-    // MARK: - By quotes (8 Dec 2026, Frode)
+    // MARK: - By who is talking (8 Dec 2026, Frode)
 
-    /// Depth by quotes: whatever is in quotation marks stands in front of
-    /// the page, the endnotes behind it, the rest on it. Read from the
-    /// marks themselves, at once and the same every time — no AI.
+    /// Depth by who is talking: whatever is in quotation marks stands
+    /// furthest in front of the page, a sentence citing a source ([3],
+    /// (Smith, 2001), Smith et al. (2001)) just in front, the endnotes
+    /// behind it, the writer's own words on it. Read from the marks
+    /// themselves, at once and the same every time — no AI.
     static func byQuotes(elements: [DepthAnalysisElement]) -> DepthAnalysisResult {
         var result = DepthAnalysisResult()
         result.basis = .quotes
-        result.axisName = String(localized: "Quotation", comment: "Depth by quotes: the axis")
-        result.front = String(localized: "Quoted words", comment: "Depth by quotes: in front of the page")
+        result.axisName = String(localized: "Who is talking", comment: "Depth by quotes: the axis")
+        result.front = String(localized: "Quoted and cited words", comment: "Depth by quotes: in front of the page")
         result.behind = String(localized: "The endnotes", comment: "Depth by quotes: behind the page")
         result.layers = colored([
             .init(id: "quotes", label: String(localized: "Quotations", comment: "Depth layer"),
                   detail: String(localized: "Words in quotation marks", comment: "Depth layer detail"), position: 0.5, color: ""),
+            .init(id: "citations", label: String(localized: "Citations", comment: "Depth layer"),
+                  detail: String(localized: "Sentences citing a source", comment: "Depth layer detail"), position: 0.25, color: ""),
             .init(id: "text", label: String(localized: "The text", comment: "Depth layer"),
                   detail: String(localized: "The text as written", comment: "Depth layer detail"), position: 0, color: ""),
             .init(id: "notes", label: String(localized: "Endnotes", comment: "Depth layer"),
@@ -349,11 +356,12 @@ nonisolated enum DepthAnalysis {
                   position: -0.5, color: ""),
         ])
         result.defaultLayer = "text"
-        result.model = String(localized: "Quotation marks (no AI)", comment: "Depth by quotes: what made it")
+        result.model = String(localized: "Quotation marks, citations and notes (no AI)", comment: "Depth by quotes: what made it")
         result.date = Date()
         let elements = elements.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         result.textDigest = digest(elements.map(\.text).joined(separator: "\n"))
         let quoted = String(localized: "Quoted", comment: "Depth by quotes: why a passage is in front")
+        let cited = String(localized: "Cites a source", comment: "Depth by quotes: why a sentence is in front")
         for element in elements {
             func assign(_ layer: String, splits: [DepthAnalysisResult.Split] = [], note: String) {
                 result.assignments.append(.init(ref: element.ref, address: element.address, layer: layer, splits: splits,
@@ -368,21 +376,25 @@ nonisolated enum DepthAnalysis {
                 continue
             }
             let spans = quotationSpans(in: element.text)
-            guard !spans.isEmpty else { continue }
+            let citing = citingSentences(in: element.text)
+            guard !spans.isEmpty || !citing.isEmpty else { continue }
             let text = element.text as NSString
             // Word by word, as a reader assigns layers: a word is quoted
-            // when its middle is inside a quotation.
-            var words: [(range: NSRange, quoted: Bool)] = []
+            // when its middle is inside a quotation, else cited when inside
+            // a sentence citing a source.
+            var words: [(range: NSRange, layer: String)] = []
             let pattern = try? NSRegularExpression(pattern: #"\S+"#)
             pattern?.enumerateMatches(in: element.text, range: NSRange(location: 0, length: text.length)) { match, _, _ in
                 guard let range = match?.range else { return }
                 let middle = range.location + range.length / 2
-                words.append((range, spans.contains { NSLocationInRange(middle, $0) }))
+                let layer = spans.contains { NSLocationInRange(middle, $0) } ? "quotes"
+                    : citing.contains { NSLocationInRange(middle, $0) } ? "citations" : "text"
+                words.append((range, layer))
             }
-            guard let first = words.first, words.contains(where: \.quoted) else { continue }
+            guard let first = words.first, words.contains(where: { $0.layer != "text" }) else { continue }
             var splits: [DepthAnalysisResult.Split] = []
             var searchFrom = 0
-            for index in words.indices.dropFirst() where words[index].quoted != words[index - 1].quoted {
+            for index in words.indices.dropFirst() where words[index].layer != words[index - 1].layer {
                 let start = words[index].range.location
                 // The fewest words, from four, that are first found here
                 // searching on from the last split — what a reader finds.
@@ -393,12 +405,40 @@ nonisolated enum DepthAnalysis {
                     let found = text.range(of: phrase, range: NSRange(location: searchFrom, length: text.length - searchFrom))
                     if found.location == start || index + count - 1 >= words.count - 1 { break }
                 }
-                splits.append(.init(at: phrase, layer: words[index].quoted ? "quotes" : "text"))
+                splits.append(.init(at: phrase, layer: words[index].layer))
                 searchFrom = start
             }
-            assign(first.quoted ? "quotes" : "text", splits: splits, note: quoted)
+            assign(first.layer, splits: splits,
+                   note: words.contains { $0.layer == "quotes" } ? quoted : cited)
         }
         return result
+    }
+
+    /// The sentences of a paragraph that cite a source: a numbered marker
+    /// ([3], [3, 7], [3–5]), an author and year in brackets ((Smith, 2001),
+    /// (Smith and Jones 2001; Lee 1999), (see Smith et al., 2001, p. 4)),
+    /// or a name before its year (Smith (2001), Smith et al. (2001)).
+    static func citingSentences(in paragraph: String) -> [NSRange] {
+        let name = #"\p{Lu}[\p{L}'’\-]+(?:\s+(?:et\s+al\.?|(?:and|&)\s+\p{Lu}[\p{L}'’\-]+))?"#
+        let year = #"(?:1[5-9]|20)\d{2}[a-z]?"#
+        let patterns = [
+            #"\[\d+(?:\s*[,–\-]\s*\d+)*\]"#,
+            #"\((?:[^()]*?\b)?"# + name + #",?\s+"# + year + #"[^()]*\)"#,
+            name + #"\s+\("# + year + #"[^()]*\)"#,
+        ]
+        let text = paragraph as NSString
+        let whole = NSRange(location: 0, length: text.length)
+        var markers: [NSRange] = []
+        for pattern in patterns {
+            guard let expression = try? NSRegularExpression(pattern: pattern) else { continue }
+            markers += expression.matches(in: paragraph, range: whole).map(\.range)
+        }
+        guard !markers.isEmpty else { return [] }
+        var sentences: [NSRange] = []
+        text.enumerateSubstrings(in: whole, options: .bySentences) { _, range, _, _ in
+            if markers.contains(where: { NSIntersectionRange($0, range).length > 0 }) { sentences.append(range) }
+        }
+        return sentences
     }
 
     /// Where the quotations are in a paragraph: each from its opening mark

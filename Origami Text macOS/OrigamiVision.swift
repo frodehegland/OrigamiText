@@ -5325,7 +5325,11 @@ struct VisionOpeningView: View {
                         .help("Choose the iCloud folder your community shares")
                     }
                     .padding(.horizontal)
-                    .padding(.vertical, 6)
+                    .padding(.top, 6)
+                    // Room under the tabs (8 Dec 2026, Frode), so a pinch
+                    // meant for Articles or Journals does not land on the
+                    // first journal or article below.
+                    .padding(.bottom, 26)
                     if case .unreachable(let path) = model.folderStatus {
                         folderLostNote(path: path)
                     }

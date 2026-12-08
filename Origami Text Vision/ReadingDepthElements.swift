@@ -108,6 +108,12 @@ final class DepthElements {
         }
     }
 
+    /// A double pinch (8 Dec 2026, Frode): this one alone in the depth,
+    /// every other put back to strokes.
+    func showOnly(_ item: ReadingAnalysis.Item, part: ReadingAnalysis.Part) {
+        picks = [Pick(part: part.title, item: item)]
+    }
+
     func colour(ofPart title: String) -> UIColor {
         analysis?.parts.first { $0.title == title }?.colour ?? .white
     }
@@ -198,6 +204,8 @@ struct DepthElementsSidePanel: View {
 
     var body: some View {
         let parts = elements.parts(on: side)
+        // Longer or shorter with the Overview's size, never larger type.
+        let size = CGFloat(ReadingDepthRoom.shared.size)
         Group {
             switch side {
             case .left, .right:
@@ -208,7 +216,7 @@ struct DepthElementsSidePanel: View {
                     .padding(14)
                 }
                 .frame(width: CGFloat(Self.columnWidth) * pointsPerMeter,
-                       height: CGFloat(DepthOverviewLayout.height) * pointsPerMeter)
+                       height: CGFloat(DepthOverviewLayout.height) * size * pointsPerMeter)
             case .top, .bottom:
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 18) {
@@ -224,7 +232,7 @@ struct DepthElementsSidePanel: View {
                     }
                     .padding(14)
                 }
-                .frame(width: CGFloat(DepthOverviewLayout.width) * pointsPerMeter,
+                .frame(width: CGFloat(DepthOverviewLayout.width) * size * pointsPerMeter,
                        height: CGFloat(side == .top ? Self.topHeight : Self.bottomHeight) * pointsPerMeter)
             case .hidden:
                 EmptyView()
@@ -243,24 +251,32 @@ struct DepthElementsSidePanel: View {
                 .foregroundStyle(colour)
             ForEach(part.items) { item in
                 let picked = elements.isPicked(item)
-                Button {
-                    elements.toggle(item, part: part)
-                    // Shown on the Overview, where the whole reading stands.
-                    ReadingDepthRoom.shared.section = nil
-                } label: {
-                    Text(item.title)
-                        .font(.callout)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .foregroundStyle(picked ? Color.black : Color.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(picked ? colour : Color.white.opacity(0.08)))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .help(item.detail.isEmpty ? "Show \(item.title) in the depth" : item.detail)
+                // A pinch shows or hides it in the depth; a double pinch
+                // shows it alone (8 Dec 2026, Frode). Either on the
+                // Overview, where the whole reading stands.
+                Text(item.title)
+                    .font(.callout)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(picked ? Color.black : Color.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(picked ? colour : Color.white.opacity(0.08)))
+                    .contentShape(.hoverEffect, Capsule())
+                    .contentShape(Capsule())
+                    .hoverEffect(.highlight)
+                    .onTapGesture(count: 2) {
+                        elements.showOnly(item, part: part)
+                        ReadingDepthRoom.shared.section = nil
+                    }
+                    .onTapGesture {
+                        elements.toggle(item, part: part)
+                        ReadingDepthRoom.shared.section = nil
+                    }
+                    .help(item.detail.isEmpty ? "Show \(item.title) in the depth" : item.detail)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(item.title)
+                    .accessibilityHint("Double tap to show only this one in the depth")
             }
         }
     }
@@ -319,183 +335,113 @@ struct DepthElementsEditPanel: View {
     }
 }
 
-// MARK: - In the depth
-
-/// An element's words over their strokes: a bar in its part's colour on
-/// each word's stroke, and the words themselves above the first, readable,
-/// at the depth of their layer — children of the layer entities, so spread,
-/// focus and Show / Hide carry them.
-@MainActor
-enum DepthElementOverlays {
-    /// Smaller than first made, and in serif (8 Dec 2026, Frode: "do not
-    /// show it as large as it does now, and make it a serif font").
-    static let fontSize: CGFloat = 0.006
-
-    /// The system's serif (New York), semibold, at the words' size.
-    static var font: UIFont {
-        let plain = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
-        return plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: fontSize) } ?? plain
-    }
-
-    /// `labels`: the element's words over the first of them; off when the
-    /// sentences stand instead (DepthElementSentences).
-    static func make(picks: [DepthElements.Pick], text: DepthText, layout: DepthOverviewLayout,
-                     layers: [Entity?], labels: Bool = true, colour: (String) -> UIColor) -> [Entity] {
-        var made: [Entity] = []
-        var meshes: [String: MeshResource] = [:]
-        let font = Self.font
-        for pick in picks {
-            let tint = colour(pick.part)
-            var bar = UnlitMaterial(color: tint.withAlphaComponent(0.9))
-            bar.blending = .transparent(opacity: 0.9)
-            let words = UnlitMaterial(color: tint)
-            var backing = UnlitMaterial(color: .black)
-            backing.blending = .transparent(opacity: 0.78)
-            for occurrence in DepthElements.occurrences(of: pick.item.phrase, in: text) {
-                guard layout.wordStrokes.indices.contains(occurrence.section) else { continue }
-                let section = text.sections[occurrence.section]
-                let strokes = layout.wordStrokes[occurrence.section]
-                // A bar on each word's stroke, in its own layer.
-                for index in occurrence.words where strokes.indices.contains(index) {
-                    let stroke = strokes[index]
-                    guard stroke.width > 0, let layer = layers[section.words[index].layer] else { continue }
-                    let plane = ModelEntity(mesh: .generatePlane(width: stroke.width, height: layout.strokeHeight * 1.6),
-                                            materials: [bar])
-                    plane.position = [stroke.x + stroke.width / 2, stroke.y - layout.strokeHeight / 2, 0.0015]
-                    layer.addChild(plane)
-                    made.append(plane)
-                }
-                // The words, as the text writes them, above the first word.
-                guard labels else { continue }
-                let first = occurrence.words.lowerBound
-                guard strokes.indices.contains(first), let layer = layers[section.words[first].layer] else { continue }
-                let written = occurrence.words.map { section.words[$0].text }.joined(separator: " ")
-                let mesh: MeshResource
-                if let cached = meshes[written] {
-                    mesh = cached
-                } else {
-                    mesh = MeshResource.generateText(written, extrusionDepth: 0.0002,
-                                                     font: font)
-                    meshes[written] = mesh
-                }
-                let bounds = mesh.bounds
-                let label = Entity()
-                let stroke = strokes[first]
-                label.position = [stroke.x, stroke.y + 0.002, 0.003]
-                let glyphs = ModelEntity(mesh: mesh, materials: [words])
-                glyphs.position = [-bounds.min.x + 0.002, -bounds.min.y + 0.001, 0.0005]
-                let back = ModelEntity(mesh: .generatePlane(width: bounds.extents.x + 0.003,
-                                                            height: bounds.extents.y + 0.002, cornerRadius: 0.0008),
-                                       materials: [backing])
-                back.position = [(bounds.extents.x + 0.003) / 2, (bounds.extents.y + 0.002) / 2, 0]
-                label.addChild(back)
-                label.addChild(glyphs)
-                layer.addChild(label)
-                made.append(label)
-            }
-        }
-        return made
-    }
-}
-
 // MARK: - Its sentences
 
-/// Unless the depth is time (8 Dec 2026, Frode): a picked element's
-/// sentences in full, standing in front of the Overview's strokes (which
-/// step back) where each one is in the text — only the element's own
-/// words coloured, the rest plain.
+/// A picked element's sentences in full, written word for word in place of
+/// their strokes (8 Dec 2026, Frode: "the elements chosen from one of the
+/// panels needs to replace the line representing the text and not appear
+/// in front … and only be twice the height of the placeholder lines").
+/// Each word stands where its stroke was, on its own layer — so spread,
+/// focus and Show / Hide carry it — twice the strokes' height, narrowed
+/// where it would run into the next word. Only the element's own words
+/// coloured, the rest white. Small until the view is made large.
 @MainActor
 enum DepthElementSentences {
-    /// How far the strokes step back while sentences stand, in metres.
-    static let strokesBack: Float = 0.05
-    /// How far in front of its layer a sentence stands.
-    static let forward: Float = 0.03
     /// At most this many sentences at once, so the room stays readable.
     static let limit = 40
 
-    /// One sentence standing: its entity, its layer, and where it stands
-    /// on the Overview (x, y in its metres).
+    /// One word of the text: its section and index.
+    struct WordKey: Hashable {
+        let section: Int
+        let word: Int
+    }
+
+    /// One word written: its entity (placed in its layer's space) and its
+    /// layer.
     struct Standing {
         let entity: Entity
         let layer: Int
-        let point: SIMD2<Float>
+    }
+
+    /// The system's serif (New York) at a size in metres.
+    private static func font(size: CGFloat, bold: Bool) -> UIFont {
+        let plain = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        return plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: size) } ?? plain
     }
 
     static func make(picks: [DepthElements.Pick], text: DepthText, layout: DepthOverviewLayout,
-                     colour: (String) -> UIColor) -> [Standing] {
+                     colour: (String) -> UIColor) -> (standing: [Standing], replaced: Set<WordKey>) {
         var made: [Standing] = []
-        // One card per sentence: every pick's words in it coloured.
+        var replaced: Set<WordKey> = []
+        // The sentences, in order found; every pick's words in them coloured.
         struct Key: Hashable { let section: Int; let start: Int; let end: Int }
-        var sentences: [Key: [(range: Range<Int>, colour: UIColor)]] = [:]
+        var marks: [WordKey: UIColor] = [:]
         var order: [Key] = []
+        var seen: Set<Key> = []
         for pick in picks {
             let tint = colour(pick.part)
             for occurrence in DepthElements.occurrences(of: pick.item.phrase, in: text) {
                 let section = text.sections[occurrence.section]
                 let span = DepthElements.sentence(around: occurrence.words, in: section)
                 let key = Key(section: occurrence.section, start: span.lowerBound, end: span.upperBound)
-                if sentences[key] == nil {
+                if !seen.contains(key) {
                     guard order.count < limit else { continue }
+                    seen.insert(key)
                     order.append(key)
                 }
-                sentences[key, default: []].append((occurrence.words, tint))
+                for index in occurrence.words { marks[WordKey(section: occurrence.section, word: index)] = tint }
             }
         }
+
+        // Twice the strokes' height, glyphs centred on where the stroke was.
+        let height = layout.strokeHeight * 2
+        let plainFont = font(size: CGFloat(height), bold: false)
+        let boldFont = font(size: CGFloat(height), bold: true)
+        var meshes: [String: MeshResource] = [:]
+        var materials: [UIColor: UnlitMaterial] = [:]
+        func material(_ colour: UIColor) -> UnlitMaterial {
+            if let made = materials[colour] { return made }
+            let made = UnlitMaterial(color: colour)
+            materials[colour] = made
+            return made
+        }
+        let plain = UIColor(white: 0.95, alpha: 1)
+
         for key in order {
             guard layout.wordStrokes.indices.contains(key.section) else { continue }
             let section = text.sections[key.section]
-            let marks = sentences[key] ?? []
-            // Where it stands: over its element's first word.
-            guard let first = marks.first?.range.lowerBound,
-                  layout.wordStrokes[key.section].indices.contains(first) else { continue }
-            let stroke = layout.wordStrokes[key.section][first]
-            let words = (key.start..<key.end).map { index -> DepthSentenceCard.Word in
-                let mark = marks.first { $0.range.contains(index) }
-                return .init(text: section.words[index].text, colour: mark.map { Color(uiColor: $0.colour) })
+            let strokes = layout.wordStrokes[key.section]
+            for index in key.start..<key.end where strokes.indices.contains(index) && section.words.indices.contains(index) {
+                let wordKey = WordKey(section: key.section, word: index)
+                guard replaced.insert(wordKey).inserted else { continue }
+                let stroke = strokes[index]
+                guard stroke.width > 0 else { continue }
+                let word = section.words[index].text
+                let tint = marks[wordKey]
+                let cacheKey = (tint == nil ? "r:" : "b:") + word
+                let mesh: MeshResource
+                if let cached = meshes[cacheKey] {
+                    mesh = cached
+                } else {
+                    mesh = MeshResource.generateText(word, extrusionDepth: 0.00005,
+                                                     font: tint == nil ? plainFont : boldFont)
+                    meshes[cacheKey] = mesh
+                }
+                let bounds = mesh.bounds
+                guard bounds.extents.x > 0 else { continue }
+                // Narrowed to the stroke's width when wider, so words
+                // never run into each other.
+                let squeeze = min(1, stroke.width / bounds.extents.x)
+                let glyphs = ModelEntity(mesh: mesh, materials: [material(tint ?? plain)])
+                glyphs.name = "depth.sentence.word"
+                glyphs.scale = [squeeze, 1, 1]
+                glyphs.position = [stroke.x - bounds.min.x * squeeze,
+                                   stroke.y - layout.strokeHeight / 2 - bounds.center.y,
+                                   0.0005]
+                made.append(Standing(entity: glyphs, layer: section.words[index].layer))
             }
-            let entity = Entity()
-            entity.name = "depth.sentence"
-            entity.components.set(ViewAttachmentComponent(rootView: DepthSentenceCard(words: words)))
-            made.append(Standing(entity: entity, layer: section.words[first].layer,
-                                 point: [stroke.x, stroke.y + 0.03]))
         }
-        return made
-    }
-}
-
-/// A sentence in serif on a dark card: the element's words in their
-/// part's colour, the others plain.
-struct DepthSentenceCard: View {
-    struct Word {
-        let text: String
-        let colour: Color?
-    }
-    let words: [Word]
-
-    private var sentence: AttributedString {
-        var out = AttributedString()
-        for (index, word) in words.enumerated() {
-            var run = AttributedString((index == 0 ? "" : " ") + word.text)
-            if let colour = word.colour {
-                run.foregroundColor = colour
-                run.font = .system(size: 11, weight: .bold, design: .serif)
-            } else {
-                run.foregroundColor = .white.opacity(0.88)
-            }
-            out += run
-        }
-        return out
-    }
-
-    var body: some View {
-        Text(sentence)
-            .font(.system(size: 11, design: .serif))
-            .multilineTextAlignment(.leading)
-            .frame(width: 300, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.72)))
+        return (made, replaced)
     }
 }
 #endif
