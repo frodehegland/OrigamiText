@@ -45,6 +45,11 @@ final class DepthAnalysisJob {
     private(set) var result: DepthAnalysisResult?
     /// Where the record was last written, for the window to say.
     private(set) var savedTo: String?
+    /// What depth is based on (8 Dec 2026, Frode, as in Author): time,
+    /// read by the model, or quotes, read from the marks. Remembered.
+    var basis: DepthBasis = DepthBasis(rawValue: UserDefaults.standard.string(forKey: "DepthBasis") ?? "") ?? .time {
+        didSet { UserDefaults.standard.set(basis.rawValue, forKey: "DepthBasis") }
+    }
 
     private var task: Task<Void, Never>?
 
@@ -75,6 +80,15 @@ final class DepthAnalysisJob {
         let title = record.title
         let earlier = result
         let community = model.index.folderURL
+        // By quotes: read from the marks at once — no model asked.
+        if basis == .quotes {
+            problem = nil
+            var found = DepthAnalysis.byQuotes(elements: elements)
+            found.includeInExport = earlier?.includeInExport ?? true
+            result = found
+            save(found, record: record, community: community)
+            return
+        }
         isRunning = true
         problem = nil
         task = Task {
@@ -106,6 +120,8 @@ final class DepthAnalysisJob {
     /// Mac or the local network — so Depth says so before it runs, as
     /// Author does (7 Dec 2026).
     var modelIsLimited: Bool {
+        // By quotes no model is asked.
+        if basis == .quotes { return false }
         let id = OrigamiLLM.shared.selectedID
         if id == "apple" || id.hasPrefix("local|") { return true }
         guard id.hasPrefix("endpoint|") else { return false }
@@ -141,7 +157,9 @@ final class DepthAnalysisJob {
             try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: record.folder)),
                             options: .atomic)
         }
-        let about = "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author."
+        let about = (result.basis == .quotes
+            ? "Made by Origami Text's Analyse Depth from the quotation marks (no AI); not reviewed by the author."
+            : "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author.")
             + (result.isDraft ? " A rough draft: " + (result.quality?.reasons.joined(separator: " ") ?? "") : "")
         guard let data = result.recordJSON(describes: record.id, generator: "Origami Text for macOS", about: about)
         else { return }
@@ -191,7 +209,9 @@ final class DepthAnalysisJob {
                 text = markdown.text
             }
             text = text.replacingOccurrences(of: "**", with: "")
-            if text.hasPrefix("> ") { text.removeFirst(2) }
+            // A block quotation (8 Dec 2026): by quotes, in front whole.
+            let isQuotation = text.hasPrefix("> ")
+            if isQuotation { text.removeFirst(2) }
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let address: String
             if let level, (1...3).contains(level) {
@@ -205,7 +225,10 @@ final class DepthAnalysisJob {
             }
             let ref = paragraph.id.split(separator: "#").last.map(String.init) ?? paragraph.id
             guard !text.isEmpty, seen.insert(ref).inserted else { continue }
-            out.append(DepthAnalysisElement(ref: ref, address: address, text: text, headingLevel: level))
+            // An endnote, in the Notes section the importer closes the
+            // body with, under its "en-" id: by quotes, behind the page.
+            out.append(DepthAnalysisElement(ref: ref, address: address, text: text, headingLevel: level,
+                                            isNote: ref.hasPrefix("en-"), isQuotation: isQuotation))
         }
         return out
     }
@@ -243,16 +266,27 @@ struct DepthAnalysisView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.record?.title ?? String(localized: "No book chosen"))
                     .font(.title2.weight(.semibold))
-                Text("Model: \(OrigamiLLM.shared.selectedDisplayName)")
+                Text(job.basis == .quotes ? String(localized: "From the quotation marks: no model asked")
+                                          : String(localized: "Model: \(OrigamiLLM.shared.selectedDisplayName)"))
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            // What depth is based on (8 Dec 2026, Frode).
+            Picker("Based on", selection: Binding(get: { job.basis }, set: { job.basis = $0 })) {
+                ForEach(DepthBasis.allCases) { basis in
+                    Text(basis.title).tag(basis)
+                }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .disabled(job.isRunning)
+            .help(job.basis.detail)
             if job.isRunning {
                 Button("Stop") { job.stop() }
             } else {
                 Button(job.result == nil ? "Analyse" : "Analyse Again") { job.start(model: model) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(job.record == nil || !OrigamiLLM.shared.canRespond)
+                    .disabled(job.record == nil || (job.basis == .time && !OrigamiLLM.shared.canRespond))
             }
         }
     }
@@ -298,7 +332,8 @@ struct DepthAnalysisView: View {
                 Text("\(result.assignments.count) passages stand off the page.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("The model found nothing in this book that calls for depth: it stands on the page.")
+                Text(result.basis == .quotes ? "Nothing in this book is in quotation marks, and it has no endnotes: it stands on the page."
+                                             : "The model found nothing in this book that calls for depth: it stands on the page.")
                     .foregroundStyle(.secondary)
             }
         }

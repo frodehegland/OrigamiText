@@ -34,12 +34,49 @@ nonisolated struct DepthAnalysisElement: Sendable, Hashable {
     let address: String
     let text: String
     let headingLevel: Int?
+    /// An endnote, after the text (8 Dec 2026): placed only when depth is
+    /// by quotes, behind the page; time leaves the notes be.
+    let isNote: Bool
+    /// A block quotation: by quotes, in front of the page whole.
+    let isQuotation: Bool
 
-    init(ref: String, address: String, text: String, headingLevel: Int?) {
+    init(ref: String, address: String, text: String, headingLevel: Int?,
+         isNote: Bool = false, isQuotation: Bool = false) {
         self.ref = ref
         self.address = address
         self.text = text
         self.headingLevel = headingLevel
+        self.isNote = isNote
+        self.isQuotation = isQuotation
+    }
+}
+
+/// What depth is based on (8 Dec 2026, Frode: "options in a pop-up for
+/// what the depth should be based on, including referred to time (as now)
+/// but also quotes").
+nonisolated enum DepthBasis: String, Codable, Sendable, CaseIterable, Identifiable {
+    /// When what is told happens, read by the AI (7 Dec 2026).
+    case time
+    /// Quotations in front of the page, endnotes behind it — read from the
+    /// text's own marks, no AI.
+    case quotes
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .time: return String(localized: "Time in the text", comment: "Depth based on: story time, read by the AI")
+        case .quotes: return String(localized: "Quotes", comment: "Depth based on: quotations forward, endnotes back")
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .time: return String(localized: "The AI places what is told by when it happens: the past behind the page, what is to come in front.",
+                                  comment: "Depth based on time: tip")
+        case .quotes: return String(localized: "Anything in quotation marks in front of the page, the endnotes behind it. Read from the text itself: no AI.",
+                                    comment: "Depth based on quotes: tip")
+        }
     }
 }
 
@@ -132,6 +169,9 @@ nonisolated struct DepthAnalysisResult: Codable, Sendable, Equatable {
         var isRough: Bool { !reasons.isEmpty }
     }
 
+    /// What it was based on; nil for one made before there was a choice
+    /// (time).
+    var basis: DepthBasis?
     var axisName = ""
     var behind = ""
     var front = ""
@@ -213,9 +253,11 @@ nonisolated enum DepthAnalysis {
     /// reused where the text has not changed.
     static func run(title: String, elements: [DepthAnalysisElement], earlier: DepthAnalysisResult?,
                     passageSize: Int = passageSize, ask: Ask, progress: Progress) async -> DepthAnalysisResult? {
-        let elements = elements.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        // Time is the text's own: the endnotes are not asked about.
+        let elements = elements.filter { !$0.isNote && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !elements.isEmpty else { return nil }
         var result = DepthAnalysisResult()
+        result.basis = .time
         result.proposalCache = earlier?.proposalCache ?? [:]
         result.passageCache = earlier?.passageCache ?? [:]
 
@@ -281,6 +323,164 @@ nonisolated enum DepthAnalysis {
         result.passageCache = result.passageCache.filter { live.contains($0.key) }
         await progress(String(localized: "Done", comment: "Depth analysis progress"), 1)
         return result
+    }
+
+    // MARK: - By quotes (8 Dec 2026, Frode)
+
+    /// Depth by quotes: whatever is in quotation marks stands in front of
+    /// the page, the endnotes behind it, the rest on it. Read from the
+    /// marks themselves, at once and the same every time — no AI.
+    static func byQuotes(elements: [DepthAnalysisElement]) -> DepthAnalysisResult {
+        var result = DepthAnalysisResult()
+        result.basis = .quotes
+        result.axisName = String(localized: "Quotation", comment: "Depth by quotes: the axis")
+        result.front = String(localized: "Quoted words", comment: "Depth by quotes: in front of the page")
+        result.behind = String(localized: "The endnotes", comment: "Depth by quotes: behind the page")
+        result.layers = colored([
+            .init(id: "quotes", label: String(localized: "Quotations", comment: "Depth layer"),
+                  detail: String(localized: "Words in quotation marks", comment: "Depth layer detail"), position: 0.5, color: ""),
+            .init(id: "text", label: String(localized: "The text", comment: "Depth layer"),
+                  detail: String(localized: "The text as written", comment: "Depth layer detail"), position: 0, color: ""),
+            .init(id: "notes", label: String(localized: "Endnotes", comment: "Depth layer"),
+                  detail: String(localized: "The endnotes, behind the text they belong to", comment: "Depth layer detail"),
+                  position: -0.5, color: ""),
+        ])
+        result.defaultLayer = "text"
+        result.model = String(localized: "Quotation marks (no AI)", comment: "Depth by quotes: what made it")
+        result.date = Date()
+        let elements = elements.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        result.textDigest = digest(elements.map(\.text).joined(separator: "\n"))
+        let quoted = String(localized: "Quoted", comment: "Depth by quotes: why a passage is in front")
+        for element in elements {
+            func assign(_ layer: String, splits: [DepthAnalysisResult.Split] = [], note: String) {
+                result.assignments.append(.init(ref: element.ref, address: element.address, layer: layer, splits: splits,
+                                                note: note, excerpt: String(element.text.prefix(140))))
+            }
+            if element.isNote {
+                assign("notes", note: String(localized: "Endnote", comment: "Depth by quotes: why a note is behind"))
+                continue
+            }
+            if element.isQuotation {
+                assign("quotes", note: quoted)
+                continue
+            }
+            let spans = quotationSpans(in: element.text)
+            guard !spans.isEmpty else { continue }
+            let text = element.text as NSString
+            // Word by word, as a reader assigns layers: a word is quoted
+            // when its middle is inside a quotation.
+            var words: [(range: NSRange, quoted: Bool)] = []
+            let pattern = try? NSRegularExpression(pattern: #"\S+"#)
+            pattern?.enumerateMatches(in: element.text, range: NSRange(location: 0, length: text.length)) { match, _, _ in
+                guard let range = match?.range else { return }
+                let middle = range.location + range.length / 2
+                words.append((range, spans.contains { NSLocationInRange(middle, $0) }))
+            }
+            guard let first = words.first, words.contains(where: \.quoted) else { continue }
+            var splits: [DepthAnalysisResult.Split] = []
+            var searchFrom = 0
+            for index in words.indices.dropFirst() where words[index].quoted != words[index - 1].quoted {
+                let start = words[index].range.location
+                // The fewest words, from four, that are first found here
+                // searching on from the last split — what a reader finds.
+                var phrase = ""
+                for count in 4...max(4, words.count - index) {
+                    let last = words[min(index + count - 1, words.count - 1)].range
+                    phrase = text.substring(with: NSRange(location: start, length: NSMaxRange(last) - start))
+                    let found = text.range(of: phrase, range: NSRange(location: searchFrom, length: text.length - searchFrom))
+                    if found.location == start || index + count - 1 >= words.count - 1 { break }
+                }
+                splits.append(.init(at: phrase, layer: words[index].quoted ? "quotes" : "text"))
+                searchFrom = start
+            }
+            assign(first.quoted ? "quotes" : "text", splits: splits, note: quoted)
+        }
+        return result
+    }
+
+    /// Where the quotations are in a paragraph: each from its opening mark
+    /// to its closing one. Curly and straight double quotes, „…“, «…» and
+    /// »…«, ‹…›, 「…」 and 『…』; single quotes ‘…’ and '…' only when they
+    /// open at a word's start and close at a word's end, so an apostrophe
+    /// (don’t, it's, the ’90s) is never taken for one. A double quotation
+    /// left open runs to the paragraph's end, as one going on into the
+    /// next paragraph does; a single one left open was an apostrophe.
+    static func quotationSpans(in paragraph: String) -> [NSRange] {
+        let text = paragraph as NSString
+        let length = text.length
+        func character(_ index: Int) -> unichar? { index >= 0 && index < length ? text.character(at: index) : nil }
+        func isSpace(_ c: unichar?) -> Bool {
+            guard let c, let scalar = UnicodeScalar(c) else { return true }
+            return CharacterSet.whitespacesAndNewlines.contains(scalar)
+        }
+        func isWordCharacter(_ c: unichar?) -> Bool {
+            guard let c, let scalar = UnicodeScalar(c) else { return false }
+            return CharacterSet.alphanumerics.contains(scalar)
+        }
+        // Opens a quotation here: the paragraph's start, or after a space or
+        // an opening bracket or dash — and not before a space.
+        let openers = Set("([{—–-/:".utf16)
+        func opensHere(_ index: Int) -> Bool {
+            let before = character(index - 1)
+            let atStart = isSpace(before) || before.map(openers.contains) == true
+            return atStart && !isSpace(character(index + 1))
+        }
+        // Closes a quotation here: not after a space, and not inside a word.
+        func closesHere(_ index: Int) -> Bool {
+            !isSpace(character(index - 1)) && !isWordCharacter(character(index + 1))
+        }
+        let doubleQuote: unichar = 0x22, apostrophe: unichar = 0x27
+        // Each opening mark and the marks that close it; whether a closer
+        // must stand at a word's end, and whether one left open runs on.
+        let pairs: [unichar: (closers: Set<unichar>, strict: Bool, runsOn: Bool)] = [
+            0x201C: ([0x201D, 0x201C], false, true),       // “ … ” (and “ … “)
+            0x201E: ([0x201C, 0x201D], false, true),       // „ … “ / „ … ”
+            0x00AB: ([0x00BB], false, true),               // « … »
+            0x00BB: ([0x00AB], false, true),               // » … «
+            0x2039: ([0x203A], false, false),              // ‹ … ›
+            0x300C: ([0x300D], false, true),               // 「 … 」
+            0x300E: ([0x300F], false, true),               // 『 … 』
+            doubleQuote: ([doubleQuote], false, true),     // " … "
+            0x2018: ([0x2019], true, false),               // ‘ … ’
+            apostrophe: ([apostrophe], true, false),       // ' … '
+        ]
+        var spans: [NSRange] = []
+        var index = 0
+        while index < length {
+            let c = text.character(at: index)
+            guard let pair = pairs[c] else { index += 1; continue }
+            // Straight and single marks must stand at a word's start to
+            // open; the paired marks open wherever they are, unless
+            // between letters.
+            let open = (c == doubleQuote || pair.strict) ? opensHere(index)
+                : !(isWordCharacter(character(index - 1)) && isWordCharacter(character(index + 1)))
+            guard open else { index += 1; continue }
+            var close: Int?
+            var probe = index + 1
+            while probe < length {
+                let d = text.character(at: probe)
+                if pair.closers.contains(d), !pair.strict || closesHere(probe) {
+                    // A straight double quote between letters is no close.
+                    if d == doubleQuote, isWordCharacter(character(probe - 1)), isWordCharacter(character(probe + 1)) {
+                        probe += 1
+                        continue
+                    }
+                    close = probe
+                    break
+                }
+                probe += 1
+            }
+            if let close {
+                spans.append(NSRange(location: index, length: close - index + 1))
+                index = close + 1
+            } else if pair.runsOn {
+                spans.append(NSRange(location: index, length: length - index))
+                break
+            } else {
+                index += 1
+            }
+        }
+        return spans
     }
 
     // MARK: - Passages
