@@ -417,11 +417,14 @@ nonisolated enum DepthAnalysis {
     /// The sentences of a paragraph that cite a source: a numbered marker
     /// ([3], [3, 7], [3–5]), an author and year in brackets ((Smith, 2001),
     /// (Smith and Jones 2001; Lee 1999), (see Smith et al., 2001, p. 4)),
-    /// or a name before its year (Smith (2001), Smith et al. (2001)).
+    /// a name before its year (Smith (2001), Smith et al. (2001)), or a
+    /// live citation as an import leaves one ([cite:ref3], [cites:a,b] —
+    /// 9 Dec 2026: numbered and author–date citations become these).
     static func citingSentences(in paragraph: String) -> [NSRange] {
         let name = #"\p{Lu}[\p{L}'’\-]+(?:\s+(?:et\s+al\.?|(?:and|&)\s+\p{Lu}[\p{L}'’\-]+))?"#
         let year = #"(?:1[5-9]|20)\d{2}[a-z]?"#
         let patterns = [
+            #"\[cites?:[^\]]+\]"#,
             #"\[\d+(?:\s*[,–\-]\s*\d+)*\]"#,
             #"\((?:[^()]*?\b)?"# + name + #",?\s+"# + year + #"[^()]*\)"#,
             name + #"\s+\("# + year + #"[^()]*\)"#,

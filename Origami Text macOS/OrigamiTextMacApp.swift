@@ -107,6 +107,8 @@ struct OrigamiTextMacApp: App {
             // camera reads a printed page and opens its document at
             // that place.
             PageCaptureCommands()
+            // File ▸ Analyse Depth of a Folder… (DepthBatch.swift).
+            DepthBatchCommands()
             // Edit ▸ Edit Document… — the Editor reached without the
             // shelf. Publisher builds only, and only with Editor Mode
             // on, exactly as the book's context-menu entry.
@@ -265,6 +267,14 @@ struct OrigamiTextMacApp: App {
                 .environment(model)
         }
         .defaultSize(width: 720, height: 560)
+
+        // Analyse Depth of a Folder… (File menu): both depths for every
+        // EPUB in a folder, for as long as it takes (DepthBatch.swift).
+        Window("Analyse Depth of a Folder", id: "depthBatch") {
+            DepthBatchView()
+                .environment(model)
+        }
+        .defaultSize(width: 820, height: 620)
 
         // Build Corpus Relations… (a bound volume's row menu): who cites
         // what across a series, published beside the books

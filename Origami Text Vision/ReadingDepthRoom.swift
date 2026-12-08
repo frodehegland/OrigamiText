@@ -90,6 +90,11 @@ final class ReadingDepthRoom {
     /// Up to ten times (8 Dec 2026, Frode): the sentences, written at the
     /// strokes' size, need the view massive to be read.
     static let sizeRange: ClosedRange<Float> = 0.25...10
+    /// What the depth shown is based on, and which the book has (9 Dec
+    /// 2026, Frode): opened on Time when there is one; the settings
+    /// panel's Based on switches, in place.
+    private(set) var basis: DepthText.Basis = .time
+    private(set) var bases: Set<DepthText.Basis> = []
     /// The controls panel ("Depth", sections, focus, spread, layers),
     /// shown only from Settings under the right column (8 Dec 2026).
     var settingsShown = false
@@ -156,9 +161,15 @@ final class ReadingDepthRoom {
         if self.docID == docID { close() } else { open(docID) }
     }
 
-    func open(_ docID: String) {
+    func open(_ docID: String, basis wanted: DepthText.Basis? = nil) {
         close()
-        guard let model, let text = DepthText.read(docID: docID, model: model) else { return }
+        guard let model else { return }
+        let available = Set(DepthText.records(docID: docID, model: model).keys)
+        let chosen = wanted.flatMap { available.contains($0) ? $0 : nil }
+            ?? (available.contains(.time) ? .time : available.contains(.quotes) ? .quotes : .time)
+        guard let text = DepthText.read(docID: docID, model: model, basis: chosen) else { return }
+        basis = chosen
+        bases = available
         // Where the reading stands, taken now: it steps aside as Depth opens.
         if let page = readingPage(docID) { stagePlace = place(of: page) }
         self.docID = docID
@@ -172,6 +183,18 @@ final class ReadingDepthRoom {
             overview = layout
             isLoading = false
         }
+    }
+
+    /// Based on another kind (9 Dec 2026): the same stage, where it stands,
+    /// at its size and angle, with the other record's layers.
+    func switchBasis(to wanted: DepthText.Basis) {
+        guard let docID, wanted != basis, bases.contains(wanted) else { return }
+        let place = stagePlace, keptSize = size, keptPose = pose, keptSettings = settingsShown
+        open(docID, basis: wanted)
+        stagePlace = place
+        size = keptSize
+        pose = keptPose
+        settingsShown = keptSettings
     }
 
     func close() {

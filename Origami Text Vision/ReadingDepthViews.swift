@@ -169,6 +169,7 @@ struct DepthControlsPanel: View {
         VStack(alignment: .leading, spacing: 16) {
             header
             if let text = room.text {
+                basisRow
                 sectionRow(text)
                 Divider()
                 if text.isDraft {
@@ -200,6 +201,33 @@ struct DepthControlsPanel: View {
         .padding(24)
         .frame(width: 0.4 * pointsPerMeter)
         .glassBackgroundEffect()
+    }
+
+    /// Based on: Time or Who is talking (9 Dec 2026, Frode). Both always
+    /// offered; one the book has no record of is dimmed, never hidden.
+    private var basisRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Based on").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                ForEach(DepthText.Basis.allCases) { basis in
+                    Button {
+                        room.switchBasis(to: basis)
+                    } label: {
+                        Text(basis.title)
+                            .font(.callout.weight(room.basis == basis ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(room.basis == basis ? Color.white.opacity(0.25) : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .disabled(!room.bases.contains(basis))
+                    .opacity(room.bases.contains(basis) ? 1 : 0.4)
+                    .help(room.bases.contains(basis) ? "Depth based on \(basis.title.lowercased())"
+                          : "No \(basis.title.lowercased()) depth for this book yet — Analyse Depth on the Mac")
+                }
+            }
+        }
     }
 
     private var header: some View {

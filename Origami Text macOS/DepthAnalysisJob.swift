@@ -20,16 +20,24 @@ import SwiftUI
 
 /// Where a book's associated depth record is kept. Keep in step with
 /// `DepthText.associatedRecord` on the headset (ReadingDepth.swift).
+/// One file per basis (9 Dec 2026, Frode: both kinds of depth kept side by
+/// side): time in <folder>.depth.json, as before; who is talking in
+/// <folder>.depth-quotes.json.
 nonisolated enum DepthSidecar {
     static let folderName = "Depth"
 
-    static func recordFileName(book folder: String) -> String { folder + ".depth.json" }
-    static func analysisFileName(book folder: String) -> String { folder + ".depth-analysis.json" }
+    private static func kind(_ basis: DepthBasis) -> String { basis == .quotes ? "depth-quotes" : "depth" }
+    static func recordFileName(book folder: String, basis: DepthBasis) -> String {
+        folder + "." + kind(basis) + ".json"
+    }
+    static func analysisFileName(book folder: String, basis: DepthBasis) -> String {
+        folder + "." + kind(basis) + "-analysis.json"
+    }
 
     /// In the community folder, for every device.
-    static func communityURL(_ community: URL, book folder: String) -> URL {
+    static func communityURL(_ community: URL, book folder: String, basis: DepthBasis) -> URL {
         community.appendingPathComponent(folderName, isDirectory: true)
-            .appendingPathComponent(recordFileName(book: folder))
+            .appendingPathComponent(recordFileName(book: folder, basis: basis))
     }
 }
 
@@ -48,7 +56,11 @@ final class DepthAnalysisJob {
     /// What depth is based on (8 Dec 2026, Frode, as in Author): time,
     /// read by the model, or quotes, read from the marks. Remembered.
     var basis: DepthBasis = DepthBasis(rawValue: UserDefaults.standard.string(forKey: "DepthBasis") ?? "") ?? .time {
-        didSet { UserDefaults.standard.set(basis.rawValue, forKey: "DepthBasis") }
+        didSet {
+            UserDefaults.standard.set(basis.rawValue, forKey: "DepthBasis")
+            // Each basis has its own analysis: show the one made before.
+            if basis != oldValue, !isRunning, let record { select(record) }
+        }
     }
 
     private var task: Task<Void, Never>?
@@ -66,8 +78,7 @@ final class DepthAnalysisJob {
         problem = nil
         savedTo = nil
         progress = 0
-        let url = Self.localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: record.folder))
-        result = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(DepthAnalysisResult.self, from: $0) }
+        result = Self.earlier(book: record.folder, basis: basis)
     }
 
     func start(model: AppModel) {
@@ -86,7 +97,7 @@ final class DepthAnalysisJob {
             var found = DepthAnalysis.byQuotes(elements: elements)
             found.includeInExport = earlier?.includeInExport ?? true
             result = found
-            save(found, record: record, community: community)
+            savedTo = Self.save(found, bookID: record.id, folder: record.folder, community: community)
             return
         }
         isRunning = true
@@ -108,7 +119,7 @@ final class DepthAnalysisJob {
             }
             found.model = OrigamiLLM.shared.selectedDisplayName
             result = found
-            save(found, record: record, community: community)
+            savedTo = Self.save(found, bookID: record.id, folder: record.folder, community: community)
         }
     }
 
@@ -121,7 +132,11 @@ final class DepthAnalysisJob {
     /// Author does (7 Dec 2026).
     var modelIsLimited: Bool {
         // By quotes no model is asked.
-        if basis == .quotes { return false }
+        basis == .time && Self.selectedModelIsLimited
+    }
+
+    /// The model chosen in Settings is a small one (the folder batch asks too).
+    static var selectedModelIsLimited: Bool {
         let id = OrigamiLLM.shared.selectedID
         if id == "apple" || id.hasPrefix("local|") { return true }
         guard id.hasPrefix("endpoint|") else { return false }
@@ -148,39 +163,55 @@ final class DepthAnalysisJob {
 
     // MARK: - Keeping it
 
+    /// A book's analysis of a basis made before on this Mac, if any.
+    static func earlier(book folder: String, basis: DepthBasis) -> DepthAnalysisResult? {
+        let url = localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: folder, basis: basis))
+        // Before 9 Dec 2026 one file held whichever basis was run last.
+        let legacy = localFolder.appendingPathComponent(folder + ".depth-analysis.json")
+        for candidate in [url, legacy] {
+            guard let data = try? Data(contentsOf: candidate),
+                  let found = try? JSONDecoder().decode(DepthAnalysisResult.self, from: data),
+                  (found.basis ?? .time) == basis else { continue }
+            return found
+        }
+        return nil
+    }
+
     /// The whole analysis on this Mac; the record, in the community folder
-    /// (and here too, for a Mac without one).
-    private func save(_ result: DepthAnalysisResult, record: EPUBRecord, community: URL?) {
+    /// (and here too, for a Mac without one) — one file per basis. Returns
+    /// where it went, for a window to say. Shared with the folder batch.
+    @discardableResult
+    static func save(_ result: DepthAnalysisResult, bookID: String, folder: String, community: URL?) -> String {
+        let basis = result.basis ?? .time
         let fileManager = FileManager.default
-        try? fileManager.createDirectory(at: Self.localFolder, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: localFolder, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(result) {
-            try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: record.folder)),
+            try? data.write(to: localFolder.appendingPathComponent(DepthSidecar.analysisFileName(book: folder, basis: basis)),
                             options: .atomic)
         }
         let about = (result.basis == .quotes
             ? "Made by Origami Text's Analyse Depth from who is talking — quotation marks, citations and endnotes (no AI); not reviewed by the author."
             : "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author.")
             + (result.isDraft ? " A rough draft: " + (result.quality?.reasons.joined(separator: " ") ?? "") : "")
-        guard let data = result.recordJSON(describes: record.id, generator: "Origami Text for macOS", about: about)
-        else { return }
-        try? data.write(to: Self.localFolder.appendingPathComponent(DepthSidecar.recordFileName(book: record.folder)),
+        let onlyHere = String(localized: "Kept on this Mac only: choose a community folder to share it with the headset.")
+        guard let data = result.recordJSON(describes: bookID, generator: "Origami Text for macOS", about: about)
+        else { return onlyHere }
+        try? data.write(to: localFolder.appendingPathComponent(DepthSidecar.recordFileName(book: folder, basis: basis)),
                         options: .atomic)
-        savedTo = String(localized: "Kept on this Mac only: choose a community folder to share it with the headset.")
 
-        guard let community else { return }
+        guard let community else { return onlyHere }
         let scoped = community.startAccessingSecurityScopedResource()
         defer { if scoped { community.stopAccessingSecurityScopedResource() } }
-        let url = DepthSidecar.communityURL(community, book: record.folder)
+        let url = DepthSidecar.communityURL(community, book: folder, basis: basis)
         try? fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var coordinationError: NSError?
         var written = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
             written = (try? data.write(to: target, options: .atomic)) != nil
         }
-        if written {
-            savedTo = String(format: String(localized: "Saved beside the book: %@ in the community folder."),
-                             DepthSidecar.folderName + "/" + DepthSidecar.recordFileName(book: record.folder))
-        }
+        guard written else { return onlyHere }
+        return String(format: String(localized: "Saved beside the book: %@ in the community folder."),
+                      DepthSidecar.folderName + "/" + DepthSidecar.recordFileName(book: folder, basis: basis))
     }
 
     // MARK: - The text

@@ -778,12 +778,16 @@ nonisolated enum OrigamiEPUBImporter {
         // stand only as a References list at the end of the text, cited
         // in the body as [1], [3, 7] or [2–5]. Read that list into
         // references, and the numbers into citations, so a click on [1]
-        // opens what it cites. Only when nothing else gave references,
-        // and only when a real list is found.
+        // opens what it cites. An author–date list cited as (Brand,
+        // 1994) is asked for first (AuthorDateReferences, 9 Dec 2026):
+        // the numbered reading takes an unnumbered APA list too, by
+        // position, and would leave its citations dead; the author–date
+        // one declines on any paper cited by number. Only when nothing
+        // else gave references, and only when a real list is found.
         if references.isEmpty,
-           let numbered = NumberedReferences.infer(in: body) {
-            references = numbered.references
-            body = numbered.body
+           let inferred = AuthorDateReferences.infer(in: body) ?? NumberedReferences.infer(in: body) {
+            references = inferred.references
+            body = inferred.body
         }
 
         return ImportResult(unreadableDocuments: unreadable,
@@ -4078,7 +4082,7 @@ nonisolated enum NumberedReferences {
     }
 
     /// The heading words a references section goes by.
-    private static let headingWords: Set<String> = [
+    static let headingWords: Set<String> = [
         "references", "reference", "reference list", "bibliography", "works cited",
         "literature cited", "literature", "sources", "cited works", "references and notes",
         "bibliographic references", "citations"]
@@ -4356,10 +4360,496 @@ nonisolated enum NumberedReferences {
     }
 
     /// A heading's words, folded: "7 References" and "REFERENCES" alike.
-    private static func headingKey(_ text: String) -> String {
+    static func headingKey(_ text: String) -> String {
         readable(text).lowercased()
             .replacingOccurrences(of: #"^[\divxlc]+[.)]?\s+"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: " .:"))
+    }
+}
+
+// MARK: - Author–date references (9 Dec 2026)
+
+/// Author–date references read from a plain EPUB's own text, as Author
+/// reads them on import (its AuthorDateCitations, 8 Dec 2026) — Frode,
+/// 9 Dec 2026: "add option … to parse any references, like Author can
+/// do". Tried when no numbered list is found.
+///
+///  1. The list: the last References heading, as NumberedReferences
+///     finds it, and its entries up to the next heading of its rank —
+///     "Surname, I. (Year[a], Month Day). Title. *Container, Vol*(Issue),
+///     pages." Nine in ten of them read so, or it is not this kind of list.
+///  2. Each entry becomes a `LiquidDoc.Reference`, "refN" in the list's
+///     order, with a BibTeX record of what could be read — authors, year,
+///     month, title, journal or book, editor, volume, number, pages,
+///     publisher, DOI, URL — and the whole entry as its note. Entries
+///     cited nowhere are kept too. The list stays in the text, as it
+///     does for numbered imports.
+///  3. Citations in the body: each part of a parenthesis, "(A, 1994; B &
+///     C, 2001, p. 4)"; one author's several years, "(Haymes, 2021a,
+///     2023)"; "(X, as cited in Brand, 1994)", Brand's; "1985/2003", the
+///     later; and names before a year in parentheses, "Abend and Beil
+///     (2016)", "Haymes (2021a, 2023)".
+///  4. Converted only when there are three citations or more and nine in
+///     ten of the parentheses' name-and-year parts name a listed work —
+///     ordinary prose with years in it is never touched.
+///  5. The words stay as written. Only each cited year gives way to its
+///     `[cite:refN]` token, and the reference's `citedAs` is that year as
+///     the list prints it ("2021a"): the readers' (Author Date) style
+///     shows "(Lave & Wenger, 1991, p. 116)" exactly as the author wrote
+///     it, the year opening the work's card; the numbered styles show
+///     "(Lave & Wenger, [3], p. 116)". The year is the one part of an
+///     APA citation that reads the same wherever the work is cited, so
+///     one label per work serves every place.
+///
+/// Left out from Author's: a surname before a listed title in italics
+/// ("Carse, *Finite and Infinite Games*, p. 10"), which holds no year
+/// for the token to stand in; and the writer's library filling records.
+nonisolated enum AuthorDateReferences {
+
+    /// One entry of the list, as read.
+    private struct Entry {
+        /// The authors' family names, folded for comparing.
+        let surnames: [String]
+        /// The year as cited, folded: "1994", "2021a".
+        let label: String
+        /// The year as the list prints it — the citation's words.
+        let printedLabel: String
+        let bibtexType: String
+        /// "Last, F." or a body's name, in order.
+        let authors: [String]
+        let year: Int
+        let month: String
+        let title: String
+        let container: String
+        let editor: String
+        let volume: String
+        let issue: String
+        let pages: String
+        let publisher: String
+        let doi: String
+        let url: String
+        /// The entry as written.
+        let note: String
+    }
+
+    /// The patterns, made once per import.
+    private struct Patterns {
+        let shape: NSRegularExpression
+        let narrative: NSRegularExpression
+        let parenthesis: NSRegularExpression
+        let yearToken: NSRegularExpression
+        let lead: NSRegularExpression
+        let moreYears: NSRegularExpression
+        let jumpLink: NSRegularExpression
+        let untouchable: NSRegularExpression
+
+        init?() {
+            let name = #"\p{Lu}[\p{L}'’\-]+"#
+            guard let shape = try? NSRegularExpression(
+                      pattern: #"^(.+?)\s*\((\d{4})([a-z]?)(?:,\s*([^)]*))?\)\.?\s*(.*)$"#,
+                      options: .dotMatchesLineSeparators),
+                  let narrative = try? NSRegularExpression(
+                      pattern: #"(?<![\p{L}])("# + name + #"(?:\s+(?:and|&)\s+"# + name
+                          + #"|\s+et\s+al\.)?)\s+\((\d{4}[a-z]?)(?:/(\d{4}[a-z]?))?((?:,\s*[^()\n]*)?)\)"#),
+                  let parenthesis = try? NSRegularExpression(
+                      pattern: #"\(([^()\n]*\b\d{4}[a-z]?\b[^()\n]*)\)"#),
+                  let yearToken = try? NSRegularExpression(
+                      pattern: #"\b(\d{4}[a-z]?)(?:/(\d{4}[a-z]?))?\b"#),
+                  let lead = try? NSRegularExpression(
+                      pattern: #"^\s*(?:(?:e\.g\.|i\.e\.|see also|see|cf\.),?\s+)?"#,
+                      options: .caseInsensitive),
+                  let moreYears = try? NSRegularExpression(pattern: #"^,\s*(\d{4}[a-z]?)\b"#),
+                  let jumpLink = try? NSRegularExpression(
+                      pattern: #"\[([^\[\]]*\b\d{4}[a-z]?\b[^\[\]]*)\]\(origami-jump:[^)]*\)"#),
+                  let untouchable = try? NSRegularExpression(
+                      pattern: #"\[[^\[\]]*\]\([^)]*\)|`[^`]*`|\$[^$]+\$"#)
+            else { return nil }
+            self.shape = shape
+            self.narrative = narrative
+            self.parenthesis = parenthesis
+            self.yearToken = yearToken
+            self.lead = lead
+            self.moreYears = moreYears
+            self.jumpLink = jumpLink
+            self.untouchable = untouchable
+        }
+    }
+
+    static func infer(in body: [LiquidDoc.Paragraph]) -> NumberedReferences.Inferred? {
+        // 1. The list, found as the numbered one is.
+        guard let headingIndex = body.indices.last(where: { index in
+                  guard body[index].effectiveHeading != nil else { return false }
+                  return NumberedReferences.headingWords.contains(
+                      NumberedReferences.headingKey(body[index].displayText))
+              }),
+              let level = body[headingIndex].effectiveHeading,
+              let patterns = Patterns() else { return nil }
+        var entryIndices: [Int] = []
+        var index = headingIndex + 1
+        while index < body.count {
+            if let next = body[index].effectiveHeading, next <= level { break }
+            if body[index].effectiveHeading == nil,
+               !NumberedReferences.readable(body[index].text).isEmpty {
+                entryIndices.append(index)
+            }
+            index += 1
+        }
+        var entries: [Entry] = []
+        var paragraphCount = 0
+        for entryIndex in entryIndices {
+            let plain = NumberedReferences.readable(body[entryIndex].text)
+            guard !NumberedReferences.isApparatus(plain) else { continue }
+            paragraphCount += 1
+            if let entry = entry(from: plain, marked: italicsMarked(body[entryIndex].text),
+                                 shape: patterns.shape) {
+                entries.append(entry)
+            }
+        }
+        guard entries.count >= 2, entries.count * 10 >= paragraphCount * 9 else { return nil }
+
+        // 3. The body's citations, paragraph by paragraph.
+        let listed = Set(entryIndices)
+        var found: [(index: Int, text: String, cites: [(range: NSRange, entry: Int)])] = []
+        var citations = 0
+        var candidates = 0
+        var matched = 0
+        for i in body.indices where !listed.contains(i) && i != headingIndex
+            && body[i].effectiveHeading == nil && body[i].tableID == nil {
+            guard body[i].text.range(of: #"\d{4}"#, options: .regularExpression) != nil else { continue }
+            // A publisher's jump link into its list, "[Brand, 1994](origami-jump:#bib5)",
+            // first reads as the words it labels.
+            let text = patterns.jumpLink.stringByReplacingMatches(
+                in: body[i].text, range: NSRange(location: 0, length: (body[i].text as NSString).length),
+                withTemplate: "$1")
+            let cites = self.cites(in: text, entries: entries, patterns: patterns,
+                                   candidates: &candidates, matched: &matched)
+            guard !cites.isEmpty else { continue }
+            citations += cites.count
+            found.append((i, text, cites))
+        }
+
+        // 4. Convincing enough?
+        guard citations >= 3, matched * 10 >= candidates * 9 else { return nil }
+
+        // 2. The references, in the list's order.
+        let references = entries.enumerated().map { offset, entry in
+            LiquidDoc.Reference(id: "ref\(offset + 1)",
+                                bibtex: bibtex(for: entry, key: "ref\(offset + 1)"),
+                                citedAs: entry.printedLabel)
+        }
+
+        // 5. Each cited year its token, from the back so the places before
+        // stay put.
+        var newBody = body
+        for paragraph in found {
+            var text = paragraph.text as NSString
+            for cite in paragraph.cites.sorted(by: { $0.range.location > $1.range.location }) {
+                text = text.replacingCharacters(in: cite.range, with: "[cite:ref\(cite.entry + 1)]") as NSString
+            }
+            newBody[paragraph.index].text = text as String
+        }
+        return NumberedReferences.Inferred(references: references, body: newBody)
+    }
+
+    // MARK: The body's citations
+
+    /// One paragraph's citations: the range of each cited year and the
+    /// entry it names. `candidates` and `matched` count the parentheses'
+    /// name-and-year parts and those naming a listed work.
+    private static func cites(in text: String, entries: [Entry], patterns: Patterns,
+                              candidates: inout Int, matched: inout Int) -> [(range: NSRange, entry: Int)] {
+        let string = text as NSString
+        let whole = NSRange(location: 0, length: string.length)
+        var cites: [(range: NSRange, entry: Int)] = []
+        // Links, code and mathematics are not the author's citations;
+        // what is cited is not cited twice.
+        var claimed = patterns.untouchable.matches(in: text, range: whole).map(\.range)
+        func free(_ range: NSRange) -> Bool {
+            !claimed.contains { NSIntersectionRange($0, range).length > 0 }
+        }
+
+        // Names before a year in parentheses: "Abend and Beil (2016)",
+        // "Haymes (2021a, 2023)".
+        for match in patterns.narrative.matches(in: text, range: whole) where free(match.range) {
+            let names = string.substring(with: match.range(at: 1))
+            let year = match.range(at: 3).location != NSNotFound ? match.range(at: 3) : match.range(at: 2)
+            guard let first = entry(named: names, label: string.substring(with: year), in: entries) else { continue }
+            var here = [(range: year, entry: first)]
+            let tail = match.range(at: 4)
+            var cursor = tail.location
+            while tail.length > 0, cursor < NSMaxRange(tail),
+                  let next = patterns.moreYears.firstMatch(
+                      in: text, range: NSRange(location: cursor, length: NSMaxRange(tail) - cursor)),
+                  let more = entry(named: names, label: string.substring(with: next.range(at: 1)), in: entries) {
+                here.append((next.range(at: 1), more))
+                cursor = NSMaxRange(next.range)
+            }
+            cites += here
+            claimed.append(match.range)
+        }
+
+        // Parentheses: each part naming a work.
+        for match in patterns.parenthesis.matches(in: text, range: whole) where free(match.range) {
+            let inside = match.range(at: 1)
+            var parts: [NSRange] = []
+            var start = inside.location
+            for offset in inside.location..<NSMaxRange(inside) where string.character(at: offset) == 59 { // ";"
+                parts.append(NSRange(location: start, length: offset - start))
+                start = offset + 1
+            }
+            parts.append(NSRange(location: start, length: NSMaxRange(inside) - start))
+            for var part in parts {
+                // "X, as cited in Brand, 1994": Brand's.
+                let cited = string.range(of: "as cited in ", options: .caseInsensitive, range: part)
+                if cited.location != NSNotFound {
+                    part = NSRange(location: NSMaxRange(cited), length: NSMaxRange(part) - NSMaxRange(cited))
+                }
+                // Leading words that are not a name, and spaces.
+                let lead = patterns.lead.firstMatch(in: text, range: part)?.range.length ?? 0
+                part = NSRange(location: part.location + lead, length: part.length - lead)
+                let years = patterns.yearToken.matches(in: text, range: part)
+                guard let first = years.first else { continue }
+                let names = string.substring(with: NSRange(location: part.location,
+                                                           length: first.range.location - part.location))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+                guard let initial = names.unicodeScalars.first,
+                      CharacterSet.uppercaseLetters.contains(initial),
+                      names.count <= 80 else { continue }
+                // The years following one another: "2021a, 2023, 2025".
+                var run = [first]
+                for next in years.dropFirst() {
+                    let previous = run[run.count - 1].range
+                    let between = string.substring(with: NSRange(
+                        location: NSMaxRange(previous), length: next.range.location - NSMaxRange(previous)))
+                    guard between.trimmingCharacters(in: .whitespaces) == "," else { break }
+                    run.append(next)
+                }
+                for year in run {
+                    candidates += 1
+                    // "1985/2003": the later.
+                    let label = year.range(at: 2).location != NSNotFound ? year.range(at: 2) : year.range(at: 1)
+                    guard let index = entry(named: names, label: string.substring(with: label), in: entries)
+                    else { continue }
+                    matched += 1
+                    cites.append((label, index))
+                }
+            }
+            claimed.append(match.range)
+        }
+        return cites
+    }
+
+    /// The one listed entry the names and year cite — "Lave & Wenger",
+    /// "Smith et al.", "Abend and Beil" — nil when none or several do.
+    private static func entry(named names: String, label: String, in entries: [Entry]) -> Int? {
+        let names = names.replacingOccurrences(of: #"[*_]"#, with: "", options: .regularExpression)
+        let etAl = names.range(of: #"\bet\s+al\b"#, options: .regularExpression) != nil
+        let wanted = names.replacingOccurrences(of: #"\bet\s+al\.?"#, with: "", options: .regularExpression)
+            .components(separatedBy: CharacterSet(charactersIn: ",&"))
+            .flatMap { $0.components(separatedBy: " and ") }
+            .map { fold($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { !$0.isEmpty }
+        guard !wanted.isEmpty else { return nil }
+        let year = fold(label)
+        let found = entries.indices.filter { index in
+            let entry = entries[index]
+            guard entry.label == year else { return false }
+            return etAl ? entry.surnames.first == wanted.first && entry.surnames.count >= 2
+                : entry.surnames == wanted
+        }
+        return found.count == 1 ? found[0] : nil
+    }
+
+    /// Compared as letters alone: case, accents and curly apostrophes even.
+    private static func fold(_ text: String) -> String {
+        text.replacingOccurrences(of: "’", with: "'")
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    // MARK: Reading an entry
+
+    /// A paragraph's words with its italics marked "_…_" — link labels
+    /// kept, bold dropped — so an entry's title and container can be told
+    /// apart.
+    private static func italicsMarked(_ text: String) -> String {
+        var out = text.replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1",
+                                            options: .regularExpression)
+        out = out.replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: #"(?<![\w*_])[*_]([^*_]+)[*_](?![\w*_])"#, with: "_$1_",
+                                  options: .regularExpression)
+        return out.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// An APA entry read: "Brand, S. (1994). *How buildings learn*.
+    /// Viking." Nil when it does not open with names and a year in
+    /// parentheses.
+    private static func entry(from text: String, marked: String, shape: NSRegularExpression) -> Entry? {
+        func groups(_ source: String) -> [String]? {
+            let string = source as NSString
+            guard let match = shape.firstMatch(in: source, range: NSRange(location: 0, length: string.length))
+            else { return nil }
+            return (0..<match.numberOfRanges).map {
+                match.range(at: $0).location == NSNotFound ? "" : string.substring(with: match.range(at: $0))
+            }
+        }
+        guard let plainParts = groups(text), let markedParts = groups(marked) ?? groups(text),
+              plainParts.count == 6, markedParts.count == 6,
+              let year = Int(plainParts[2]) else { return nil }
+        let byline = plainParts[1]
+        // A byline is names, not a sentence that happens to hold a year.
+        guard byline.count <= 200, byline.range(of: #"\p{Lu}"#, options: .regularExpression) != nil,
+              byline.range(of: #"[.!?]\s+\p{Ll}"#, options: .regularExpression) == nil else { return nil }
+
+        // Authors: "Last, F. M., Last, F., & Last, F." — or a body's name.
+        var names: [(last: String, first: String)] = []
+        let tokens = byline.replacingOccurrences(of: "&", with: ",")
+            .replacingOccurrences(of: #",?\s+and\s+"#, with: ",", options: .regularExpression)
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        func isInitials(_ token: String) -> Bool {
+            token.range(of: #"^(?:\p{Lu}[\p{Ll}]?\.\s?-?\s?)+$"#, options: .regularExpression) != nil
+        }
+        if tokens.contains(where: isInitials) {
+            for token in tokens {
+                if isInitials(token), !names.isEmpty {
+                    names[names.count - 1].first += (names[names.count - 1].first.isEmpty ? "" : " ") + token
+                } else if !isInitials(token) {
+                    names.append((token, ""))
+                }
+            }
+        } else {
+            names = [(byline.trimmingCharacters(in: CharacterSet(charactersIn: " ,.")), "")]
+        }
+        guard !names.isEmpty else { return nil }
+
+        // The date: "(2026a, April 14)", "(1945, July)".
+        let months = ["january", "february", "march", "april", "may", "june", "july", "august",
+                      "september", "october", "november", "december"]
+        let monthWord = plainParts[4].lowercased().split(separator: " ").first.map(String.init) ?? ""
+        let month = months.contains(monthWord) ? monthWord.capitalized : ""
+
+        // After the date: the title, then where it was published.
+        let rest = markedParts[5] as NSString
+        let restRange = NSRange(location: 0, length: rest.length)
+        func first(_ pattern: String, in range: NSRange? = nil) -> NSTextCheckingResult? {
+            (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: rest as String, range: range ?? restRange)
+        }
+        func group(_ match: NSTextCheckingResult, _ index: Int = 1) -> String {
+            match.range(at: index).location == NSNotFound ? "" : rest.substring(with: match.range(at: index))
+        }
+        func clean(_ words: String) -> String {
+            words.replacingOccurrences(of: "_", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:"))
+        }
+        let italic = #"(?<!\w)_([^_]+)_(?!\w)"#
+        var title = ""
+        var container = ""
+        var editor = ""
+        var volume = first(#"\(Vol\.\s*(\w+)\)"#).map { group($0) } ?? ""
+        var issue = ""
+        var pages = first(#"\(pp?\.\s*(\d+\s*[–-]\s*\d+|\d+)\)"#).map { group($0) } ?? ""
+        var afterWork = 0
+        var type: String
+        if let opening = first("^" + italic) {
+            // A work of its own: a book, a page, a program.
+            title = clean(group(opening))
+            afterWork = NSMaxRange(opening.range)
+            let bracket = first(#"^\s*\[([^\]]+)\]"#, in: NSRange(location: afterWork, length: rest.length - afterWork))
+                .map { group($0) } ?? ""
+            let dated = plainParts[4].range(of: #"\d"#, options: .regularExpression) != nil
+            if rest.range(of: #"\bReport\b"#, options: .regularExpression).location != NSNotFound { type = "techreport" }
+            else if !bracket.isEmpty || dated { type = "misc" }
+            else { type = "book" }
+        } else if let found = first(italic) {
+            // A part of something: an article, a chapter, a post.
+            var before = rest.substring(to: found.range.location)
+            if let range = before.range(of: #"\.\s+In\s+(.+?)\s*\(Eds?\.\),?\s*$"#, options: .regularExpression) {
+                editor = String(before[range]).replacingOccurrences(
+                    of: #"^\.\s+In\s+|\s*\(Eds?\.\),?\s*$"#, with: "", options: .regularExpression)
+                before = String(before[..<range.lowerBound])
+            }
+            title = clean(before)
+            container = clean(group(found))
+            // "Journal Name, 26": the volume inside the italics.
+            if let comma = container.range(of: #",\s*([\w-]*\d[\w-]*)$"#, options: .regularExpression) {
+                volume = container[comma].trimmingCharacters(in: CharacterSet(charactersIn: ", "))
+                container = String(container[..<comma.lowerBound])
+            }
+            afterWork = NSMaxRange(found.range)
+            let after = NSRange(location: afterWork, length: rest.length - afterWork)
+            if let numbers = first(#"^(?:\((\w+)\))?,\s*(\d+\s*[–-]\s*\d+|\d+)?"#, in: after) {
+                issue = group(numbers, 1)
+                if pages.isEmpty { pages = group(numbers, 2) }
+            } else if let number = first(#"^\((\w+)\)"#, in: after) {
+                issue = group(number)
+            }
+            if !editor.isEmpty {
+                type = container.range(of: #"(?i)\b(proceedings|conference|symposium|workshop)\b"#,
+                                       options: .regularExpression) != nil ? "inproceedings" : "incollection"
+            } else {
+                type = "article"
+            }
+        } else {
+            title = clean(rest.components(separatedBy: ". ").first ?? rest as String)
+            afterWork = min(rest.length, (title as NSString).length)
+            type = "misc"
+        }
+        guard !title.isEmpty else { return nil }
+
+        // The publisher: the first sentence after the work and its
+        // parentheses, unless it is an address or the work's own numbers.
+        var publisher = ""
+        if type != "article",
+           let found = first(#"^(?:\s*(?:\([^)]*\)|\[[^\]]*\]))*\s*\.?\s+((?:[^.<\[]|\.(?=\S))+?)\.(?:\s|$)"#,
+                             in: NSRange(location: afterWork, length: rest.length - afterWork)) {
+            let words = group(found).trimmingCharacters(in: .whitespaces)
+            if !words.lowercased().hasPrefix("http"), !words.lowercased().hasPrefix("www"),
+               words.range(of: #"^\(?pp?\."#, options: .regularExpression) == nil {
+                publisher = words
+            }
+        }
+
+        return Entry(surnames: names.map { fold($0.last) },
+                     label: fold(plainParts[2] + plainParts[3]),
+                     printedLabel: plainParts[2] + plainParts[3],
+                     bibtexType: type,
+                     authors: names.map { $0.first.isEmpty ? $0.last : "\($0.last), \($0.first)" },
+                     year: year, month: month, title: title, container: container, editor: editor,
+                     volume: volume, issue: issue, pages: pages, publisher: publisher,
+                     doi: NumberedReferences.doi(in: text) ?? "",
+                     url: NumberedReferences.url(in: text) ?? "",
+                     note: text)
+    }
+
+    /// The entry as BibTeX, its whole text the note.
+    private static func bibtex(for entry: Entry, key: String) -> String {
+        var lines = ["@\(entry.bibtexType){\(key),"]
+        func add(_ name: String, _ value: String) {
+            let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { return }
+            let clean = value.replacingOccurrences(of: "{", with: "")
+                .replacingOccurrences(of: "}", with: "")
+            lines.append("  \(name) = {\(clean)},")
+        }
+        add("author", entry.authors.joined(separator: " and "))
+        add("title", entry.title)
+        add("year", String(entry.year))
+        add("month", entry.month)
+        switch entry.bibtexType {
+        case "article": add("journal", entry.container)
+        case "incollection", "inproceedings": add("booktitle", entry.container)
+        default: add("howpublished", entry.container)
+        }
+        add("editor", entry.editor)
+        add("volume", entry.volume)
+        add("number", entry.issue)
+        add("pages", entry.pages)
+        add("publisher", entry.publisher)
+        add("doi", entry.doi)
+        add("url", entry.url)
+        add("note", entry.note)
+        lines.append("}")
+        return lines.joined(separator: "\n")
     }
 }
 

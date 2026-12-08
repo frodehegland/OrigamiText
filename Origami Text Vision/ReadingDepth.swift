@@ -161,22 +161,38 @@ extension DepthText {
     nonisolated private static let fallbackColors = ["#ECE8DF", "#FF6B45", "#5FB3FF", "#F2B237", "#3FD0B0",
                                          "#9B8CFF", "#FF7AC8", "#C6F26B", "#B7C4D6"]
 
-    /// The reading's text and its book's depth record, read leniently: a
-    /// record missing or unreadable leaves the text flat, on one layer.
-    @MainActor
-    static func read(docID: String, model: VisionModel) -> DepthText? {
-        guard let doc = model.document(docID), let body = doc.body, !body.isEmpty else { return nil }
-        return make(docID: docID, body: body, record: record(docID: docID, model: model))
+    /// What a depth is based on, as the headset offers it (9 Dec 2026,
+    /// Frode: both kinds made for every book, a switch to choose).
+    enum Basis: String, CaseIterable, Identifiable {
+        case time
+        case quotes
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .time: "Time"
+            case .quotes: "Who is talking"
+            }
+        }
     }
 
-    /// The book's depth record: the one kept beside it by the Mac's
-    /// Analyse Depth, if there is one — even for a book made in Author
-    /// (8 Dec 2026, Frode: "make origami visionos use depth from origami
-    /// macos if available") — else the book's own (Author's).
+    /// The reading's text and its book's depth record of that basis, read
+    /// leniently: a record missing or unreadable leaves the text flat, on
+    /// one layer.
     @MainActor
-    static func record(docID: String, model: VisionModel) -> DepthRecord? {
+    static func read(docID: String, model: VisionModel, basis: Basis) -> DepthText? {
+        guard let doc = model.document(docID), let body = doc.body, !body.isEmpty else { return nil }
+        return make(docID: docID, body: body, record: records(docID: docID, model: model)[basis])
+    }
+
+    /// The book's depth records, one per basis: those kept beside it by
+    /// the Mac's Analyse Depth come first — even for a book made in Author
+    /// (8 Dec 2026, Frode: "make origami visionos use depth from origami
+    /// macos if available") — then the book's own (Author's). Each is
+    /// filed under what it says it is based on, whichever file it is in.
+    @MainActor
+    static func records(docID: String, model: VisionModel) -> [Basis: DepthRecord] {
         let bookID = BoundVolume.split(articleDocID: docID)?.volume ?? docID
-        guard let entry = model.epubRecords.first(where: { $0.id == bookID }) else { return nil }
+        guard let entry = model.epubRecords.first(where: { $0.id == bookID }) else { return [:] }
         let folder = VisionModel.epubsRoot.appendingPathComponent(entry.folder, isDirectory: true)
         // One that will not read gives way to the next.
         func decoded(_ data: Data?) -> DepthRecord? {
@@ -184,17 +200,25 @@ extension DepthText {
                   record.format == "origami-depth", !record.layers.isEmpty else { return nil }
             return record
         }
-        return decoded(associatedRecord(book: entry.folder, model: model))
-            ?? decoded(OrigamiEPUBImporter.recordData(inUnpackedFolder: folder, properties: "origami:depth",
-                                                      fileName: "depth.json"))
+        let candidates = [associatedRecord(book: entry.folder, kind: "depth", model: model),
+                          associatedRecord(book: entry.folder, kind: "depth-quotes", model: model),
+                          OrigamiEPUBImporter.recordData(inUnpackedFolder: folder, properties: "origami:depth",
+                                                         fileName: "depth.json")].compactMap(decoded)
+        var found: [Basis: DepthRecord] = [:]
+        for record in candidates {
+            let basis: Basis = isTimeBased(record) ? .time : .quotes
+            if found[basis] == nil { found[basis] = record }
+        }
+        return found
     }
 
     /// A book's associated depth record (7 Dec 2026): written by the Mac's
-    /// Analyse Depth to <community>/Depth/<book folder>.depth.json, for any
-    /// book, Author's too. Keep in step with DepthSidecar on the Mac.
+    /// Analyse Depth to <community>/Depth/<book folder>.<kind>.json — kind
+    /// "depth" for time, "depth-quotes" for who is talking (9 Dec 2026) —
+    /// for any book, Author's too. Keep in step with DepthSidecar on the Mac.
     @MainActor
-    static func associatedRecord(book folder: String, model: VisionModel) -> Data? {
-        let name = folder + ".depth.json"
+    static func associatedRecord(book folder: String, kind: String, model: VisionModel) -> Data? {
+        let name = folder + "." + kind + ".json"
         if let community = model.index.folderURL {
             let scoped = community.startAccessingSecurityScopedResource()
             defer { if scoped { community.stopAccessingSecurityScopedResource() } }

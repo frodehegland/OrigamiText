@@ -2139,6 +2139,18 @@ struct ContextQuery: Hashable {
         else { return nil }
         return doc.references.first { reference in
             guard let cited = reference.citedAs.map(plainKey), !cited.isEmpty else { return false }
+            // An author–date import shows only the year (9 Dec 2026,
+            // AuthorDateReferences): a bare year is that reference only
+            // alone, or with its first author's surname beside it — never
+            // any words that happen to hold the year.
+            if cited.range(of: #"^\d{4}[a-z]?$"#, options: .regularExpression) != nil {
+                if folded == cited { return true }
+                guard folded.contains(cited),
+                      let author = BibTeXParser.first(reference.bibtex)?.fields["author"],
+                      let surname = author.split(separator: ",").first.map({ plainKey(String($0)) }),
+                      !surname.isEmpty else { return false }
+                return folded.contains(surname)
+            }
             return cited == folded || cited.contains(folded) || folded.contains(cited)
         }
     }

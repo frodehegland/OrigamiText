@@ -15811,7 +15811,7 @@ struct ReaderPadBar: View {
             hasImages = !model.expandPictures(of: docID).isEmpty
             hasObjects = !model.objects(of: docID).isEmpty
             hasAnalysis = ReadingAnalysis.read(docID: docID, model: model) != nil
-            hasDepth = DepthText.record(docID: docID, model: model) != nil
+            hasDepth = !DepthText.records(docID: docID, model: model).isEmpty
             hasReferences = !model.endnotes(of: docID).isEmpty
                 || !(model.document(docID)?.references ?? []).isEmpty
         }
