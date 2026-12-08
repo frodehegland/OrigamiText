@@ -100,6 +100,10 @@ final class ReadingDepthRoom {
     @ObservationIgnored private var appliedVisibility: [Int: Visibility]?
     @ObservationIgnored private var shownPassage: Passage?
     @ObservationIgnored private var shownWord: WordPick?
+    /// The Analysis elements shown in the depth (DepthElements), and what
+    /// was drawn for them.
+    @ObservationIgnored private var elementOverlays: [Entity] = []
+    @ObservationIgnored private var appliedPicks: [DepthElements.Pick]?
 
     func install(in content: RealityViewContent, model: VisionModel, readerPanels: ReaderPanels) {
         self.model = model
@@ -124,6 +128,7 @@ final class ReadingDepthRoom {
         guard let model, let text = DepthText.read(docID: docID, model: model) else { return }
         self.docID = docID
         self.text = text
+        DepthElements.shared.load(docID: docID, model: model)
         spread = text.suggestedSpread
         isLoading = true
         Task {
@@ -160,6 +165,9 @@ final class ReadingDepthRoom {
         appliedVisibility = nil
         shownPassage = nil
         shownWord = nil
+        elementOverlays = []
+        appliedPicks = nil
+        DepthElements.shared.reset()
     }
 
     // MARK: Layers
@@ -362,6 +370,16 @@ final class ReadingDepthRoom {
         appliedVisibility = visibility
         appliedFocus = .some(focus)
 
+        // Elements picked round the stage: their words over their strokes.
+        let picks = DepthElements.shared.picks
+        if picks != appliedPicks, let entities = overviewEntities {
+            elementOverlays.forEach { $0.removeFromParent() }
+            elementOverlays = DepthElementOverlays.make(picks: picks, text: text, layout: overview,
+                                                        layers: entities.layers,
+                                                        colour: { DepthElements.shared.colour(ofPart: $0) })
+            appliedPicks = picks
+        }
+
         updatePassageCard(text: text, stage: stage)
         updateWordCard(text: text, stage: stage)
     }
@@ -383,11 +401,41 @@ final class ReadingDepthRoom {
         stage.addChild(input)
         overviewInput = input
 
+        // The controls beyond the right-hand elements (8 Dec 2026).
+        let gap: Float = 0.03
+        let column = DepthElementsSidePanel.columnWidth
         let panel = Entity()
         panel.components.set(ViewAttachmentComponent(rootView: DepthControlsPanel()))
-        panel.position = [DepthOverviewLayout.width / 2 + 0.26, 0, 0.04]
+        panel.position = [DepthOverviewLayout.width / 2 + gap + column + 0.03 + 0.2, 0, 0.04]
         stage.addChild(panel)
         controls = panel
+
+        // The AI Analysis's elements round the stage (DepthElements).
+        let halfWidth = DepthOverviewLayout.width / 2
+        let halfHeight = DepthOverviewLayout.height / 2
+        let sides: [(DepthElementSide, SIMD3<Float>)] = [
+            (.left, [-halfWidth - gap - column / 2, 0, 0.02]),
+            (.right, [halfWidth + gap + column / 2, 0, 0.02]),
+            (.top, [0, halfHeight + gap + DepthElementsSidePanel.topHeight / 2, 0.02]),
+            (.bottom, [0, -halfHeight - gap - DepthElementsSidePanel.bottomHeight / 2, 0.02]),
+        ]
+        for (side, place) in sides {
+            let entity = Entity()
+            entity.name = "depth.elements.\(side.rawValue)"
+            entity.components.set(ViewAttachmentComponent(rootView: DepthElementsSidePanel(side: side)))
+            entity.position = place
+            stage.addChild(entity)
+        }
+        // Edit, at the bottom left: beyond the left column, its foot level
+        // with the bottom row's.
+        let edit = Entity()
+        edit.name = "depth.elements.edit"
+        edit.components.set(ViewAttachmentComponent(rootView: DepthElementsEditPanel()))
+        let editWidth = Float(DepthElementsEditPanel.width) / 1360
+        let editHeight = Float(DepthElementsEditPanel.height) / 1360
+        edit.position = [-halfWidth - gap - column - gap - editWidth / 2,
+                         -halfHeight - gap - DepthElementsSidePanel.bottomHeight + editHeight / 2, 0.02]
+        stage.addChild(edit)
         return stage
     }
 

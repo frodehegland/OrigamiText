@@ -344,61 +344,67 @@ struct EPUBLibraryListView: View {
     /// One book in the list; a text match carries where Find met it.
     @ViewBuilder
     private func bookRow(_ record: EPUBRecord, match: AppModel.EPUBTextMatch?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                // To Read's bookmark, else the pin — To Read leads the list.
-                Image(systemName: model.isToRead(record) ? "bookmark.fill" : "pin.fill")
-                    .font(.caption)
-                    .foregroundStyle(model.isToRead(record) ? Color.teal : EmberIconLabelStyle.ember)
-                    .opacity(model.isToRead(record) || model.isTopOfPile(record) ? 1 : 0)
-                Text(record.title)
-                    .font(listTitleFamily.isEmpty ? .body : Font.custom(listTitleFamily, size: 13))
-                    .fontWeight(isBold(record) ? .bold : .regular)
-                    .lineLimit(2)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: "pin.fill")
-                    .font(.caption)
-                    .opacity(0)
-                HStack(spacing: 6) {
-                    Text(record.author)
-                    if let filed = model.epubFolder(for: record.id), !inFolder {
-                        Text("· \(filed)")
-                    }
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            // The reader's whole-document annotation, quiet
-            // lines under the author.
-            if let note = model.documentAnnotationNote(forRecordID: record.id) {
+        HStack(alignment: .top, spacing: 8) {
+            // Its cover at the head of the row (8 Dec 2026).
+            BookCoverThumbnail(record: record,
+                               folder: AppModel.unpackedEPUBURL(inFolder: record.folder))
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "pin.fill")
+                    // To Read's bookmark, else the pin — To Read leads the list.
+                    Image(systemName: model.isToRead(record) ? "bookmark.fill" : "pin.fill")
                         .font(.caption)
-                        .opacity(0)
-                    Text(note)
-                        .font(.caption)
-                        .italic()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(model.isToRead(record) ? Color.teal : EmberIconLabelStyle.ember)
+                        .opacity(model.isToRead(record) || model.isTopOfPile(record) ? 1 : 0)
+                    Text(record.title)
+                        .font(listTitleFamily.isEmpty ? .body : Font.custom(listTitleFamily, size: 13))
+                        .fontWeight(isBold(record) ? .bold : .regular)
                         .lineLimit(2)
                 }
-            }
-            // A text match says where: the passage, the words in it
-            // marked, and how many places in the book carry them.
-            if let match {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "pin.fill")
                         .font(.caption)
                         .opacity(0)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(marked(match.passage))
+                    HStack(spacing: 6) {
+                        Text(record.author)
+                        if let filed = model.epubFolder(for: record.id), !inFolder {
+                            Text("· \(filed)")
+                        }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                // The reader's whole-document annotation, quiet
+                // lines under the author.
+                if let note = model.documentAnnotationNote(forRecordID: record.id) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "pin.fill")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                        Text(match.count == 1 ? "1 place" : "\(match.count) places")
-                            .font(.caption2)
+                            .opacity(0)
+                        Text(note)
+                            .font(.caption)
+                            .italic()
                             .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                    }
+                }
+                // A text match says where: the passage, the words in it
+                // marked, and how many places in the book carry them.
+                if let match {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "pin.fill")
+                            .font(.caption)
+                            .opacity(0)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(marked(match.passage))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                            Text(match.count == 1 ? "1 place" : "\(match.count) places")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
             }
@@ -574,42 +580,48 @@ struct EPUBRecordRow: View {
     var body: some View {
         // Set flush right, against the reading it opens beside, a point
         // larger than the system's list type.
-        VStack(alignment: .trailing, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                // To Read's bookmark, else the pin — To Read leads the list.
-                Image(systemName: model.isToRead(record) ? "bookmark.fill" : "pin.fill")
-                    .font(.caption)
-                    .foregroundStyle(model.isToRead(record) ? Color.teal : EmberIconLabelStyle.ember)
-                    .opacity(model.isToRead(record) || model.isTopOfPile(record) ? 1 : 0)
-                Text(record.title)
-                    .font(listTitleFamily.isEmpty ? .system(size: 14) : Font.custom(listTitleFamily, size: 14))
-                    .fontWeight(model.isUnread(record) ? .bold : .regular)
-                    .lineLimit(2)
-            }
-            if showsSubtitle {
-                HStack(spacing: 4) {
-                    // A letter from Author wears an envelope: the title
-                    // above is its subject.
-                    if record.isLetter {
-                        Image(systemName: "envelope")
-                            .font(.system(size: 9))
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    // To Read's bookmark, else the pin — To Read leads the list.
+                    Image(systemName: model.isToRead(record) ? "bookmark.fill" : "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(model.isToRead(record) ? Color.teal : EmberIconLabelStyle.ember)
+                        .opacity(model.isToRead(record) || model.isTopOfPile(record) ? 1 : 0)
+                    Text(record.title)
+                        .font(listTitleFamily.isEmpty ? .system(size: 14) : Font.custom(listTitleFamily, size: 14))
+                        .fontWeight(model.isUnread(record) ? .bold : .regular)
+                        .lineLimit(2)
+                }
+                if showsSubtitle {
+                    HStack(spacing: 4) {
+                        // A letter from Author wears an envelope: the title
+                        // above is its subject.
+                        if record.isLetter {
+                            Image(systemName: "envelope")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(record.author)
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    Text(record.author)
+                }
+                // The reader's whole-document annotation, quiet lines
+                // under the author.
+                if let note = model.documentAnnotationNote(forRecordID: record.id) {
+                    Text(note)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .italic()
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
                 }
             }
-            // The reader's whole-document annotation, quiet lines
-            // under the author.
-            if let note = model.documentAnnotationNote(forRecordID: record.id) {
-                Text(note)
-                    .font(.system(size: 11))
-                    .italic()
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(2)
-            }
+            // Its cover, flush right with the row (8 Dec 2026).
+            BookCoverThumbnail(record: record,
+                               folder: AppModel.unpackedEPUBURL(inFolder: record.folder))
+                .padding(.top, 2)
         }
         .multilineTextAlignment(.trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)

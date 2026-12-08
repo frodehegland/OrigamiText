@@ -3449,6 +3449,14 @@ struct EPUBMapView: View {
                 model.pictureCardRequest = nil
                 readerPanels.standPicture(docID: target.docID, assetID: target.assetID)
             }
+            // A picture pinched twice: in Curved, its page brought round.
+            .onChange(of: model.curvedTurnRequest) {
+                guard let place = model.curvedTurnRequest else { return }
+                model.curvedTurnRequest = nil
+                guard let doc = model.document(place.docID),
+                      let index = VisionReaderView.pageIndex(of: place.paragraphID, in: doc) else { return }
+                readerPanels.turnRing(docID: place.docID, toPage: index)
+            }
             // Traverse asked while Traversal already stands.
             .onChange(of: model.traversalRequest) { takeTraversalRequest() }
             // …or once Traversal has finished standing (another series).
@@ -8054,43 +8062,27 @@ struct EPUBMapView: View {
                     let rect = proxy[anchor]
                     let start = SIMD3<Float>(Float(rect.midX - proxy.size.width / 2) * metresPerPoint,
                                              -Float(rect.midY - proxy.size.height / 2) * metresPerPoint, 0)
-                    AuthorNameHandle(name: name, size: rect.size, pullScale: CGFloat(1 / faceScale),
-                                     card: AnyView(pulledPersonCard(name)
-                                        // Drawn inside the face: at the room's own size.
-                                        .scaleEffect(1.36 / Self.crisp / CGFloat(faceScale))),
-                                     onTap: { model.addSpaceKeyword(name) },
-                                     onDrop: { [weak holder] travel in
-                                         // Where the name stood, in the room: through the card
-                                         // itself, so its turn toward the reader, its lift and
-                                         // its size all count — then the hand's travel, so the
-                                         // concept stands where it was let go (16 Nov 2026).
-                                         // A card rebuilt while the hand pulled leaves this
-                                         // one out of the room: measure from its node then.
+                    AuthorNameHandle(name: name, size: rect.size,
+                                     // Drawn inside the face: at the room's own size.
+                                     controlScale: 1.36 / Self.crisp / CGFloat(faceScale),
+                                     onMove: { [weak holder] in
+                                         // Move to Space (8 Dec 2026): the author stands 15 cm
+                                         // out of the card toward the reader, from where the
+                                         // name stood — through the card itself, so its turn,
+                                         // lift and size all count. A card remade meanwhile:
+                                         // measured from its node.
+                                         let out = SIMD3<Float>(0, 0, 0.15)
                                          guard let holder, holder.scene != nil else {
-                                             print("AuthorPull: \(name) — card rebuilt, from its node")
-                                             dropConcept(name, from: item.id, at: start + travel)
+                                             dropConcept(name, from: item.id, at: start + out)
                                              return
                                          }
-                                         let from = holder.convert(position: start + SIMD3<Float>(0, 0, lift + 0.003),
-                                                                   to: nil)
-                                         print("AuthorPull: \(name) at \(from + travel)")
-                                         placeConcept(name, at: from + travel)
+                                         placeConcept(name, at: holder.convert(position: start + SIMD3<Float>(0, 0, lift + 0.003) + out,
+                                                                               to: nil))
                                      })
                         .position(x: rect.midX, y: rect.midY)
                 }
             }
         }
-    }
-
-    /// The author's card as it will stand, for the hand to carry out.
-    private func pulledPersonCard(_ name: String) -> some View {
-        let key = OrigamiPortraits.key(name)
-        var item = EPUBMapItem(id: Self.personItemPrefix + key, title: name,
-                               author: Self.roomAuthorCounts[key].map { "\($0) paper\($0 == 1 ? "" : "s")" } ?? "",
-                               kind: .concept, position: nil)
-        item.imagePath = model.portraitPaths[key]
-        item.isSelected = true
-        return personCard(item)
     }
 
     /// An open card's authors just above it, each a person pill that can be
@@ -17227,6 +17219,7 @@ final class ReaderPanels {
             ringAnchor[docID] = nil
             ringPitch[docID] = nil
             pages[docID]?.isEnabled = true
+            relayPictures(docID: docID)
             return
         }
         // Standing already: the flat page kept away (a remeasure remakes it).
@@ -17279,6 +17272,7 @@ final class ReaderPanels {
         // bar's own first place under the page stands in (4 Dec 2026).
         let top = barTop.flatMap { $0.isFinite ? $0 : nil } ?? (Self.padBarY + Self.padBarHeight / 2)
         lowerBarToRing(docID: docID, barTop: top)
+        relayPictures(docID: docID)
     }
 
     /// The bar under the ring's pages, not in front of them and high up
@@ -17769,14 +17763,19 @@ final class ReaderPanels {
         }
         guard expanded[key] == nil, let page = pages[docID] else { return }
         let bounds = page.visualBounds(relativeTo: root)
-        guard bounds.min.y.isFinite else { return }
+        // Curved (8 Dec 2026, Frode: the pictures "need to appear above the
+        // document, not in front of it"): the flat page is hidden and the
+        // reading stands before the ring, so the pictures go over the ring's
+        // pages instead — and so none stands behind a page curving round.
+        let curved = above ? curvedTop(docID: docID) : nil
+        guard bounds.min.y.isFinite || curved != nil else { return }
         let cards = expandCards(docID)
         let gap: Float = 0.015
         var made: [Entity] = []
 
         /// Cards in rows no wider than `limit`, each row centred; rows go
         /// up from `start` (above) or down from it (below).
-        func lay(_ cards: [ExpandCard], from start: Float, upward: Bool, limit: Float) {
+        func lay(_ cards: [ExpandCard], from start: Float, upward: Bool, limit: Float, z: Float = 0.006) {
             var rows: [[ExpandCard]] = [[]]
             var width: Float = 0
             for card in cards {
@@ -17797,7 +17796,7 @@ final class ReaderPanels {
                 for card in row {
                     let w = Float(card.size.width) / 1360
                     let entity = makeExpandEntity(card, key: key)
-                    entity.position = [x + w / 2, middleY, 0.006]
+                    entity.position = [x + w / 2, middleY, z]
                     root.addChild(entity)
                     made.append(entity)
                     x += w + gap
@@ -17805,14 +17804,62 @@ final class ReaderPanels {
                 y = upward ? y + height + gap : y - height - gap
             }
         }
-        let pageWidth = bounds.max.x - bounds.min.x
-        if above {
+        let pageWidth = bounds.min.x.isFinite ? bounds.max.x - bounds.min.x : 0
+        if let curved {
+            lay(cards.above, from: curved.y + 0.03, upward: true, limit: max(pageWidth, 1.2), z: curved.z + 0.006)
+        } else if above {
             lay(cards.above, from: bounds.max.y + 0.03, upward: true, limit: max(pageWidth, 1.2))
         } else {
             // Below the bar and the grab row under the page.
             lay(cards.below, from: bounds.min.y - 0.13, upward: false, limit: max(pageWidth, 2.0))
         }
         expanded[key] = made
+    }
+
+    /// Where a Curved reading's pages' top edge and face stand in the
+    /// reading's own space (8 Dec 2026) — the reading being its bar, kept
+    /// 2 cm under the nearest page's foot and 6 cm before its face
+    /// (lowerBarToRing) — so what stands above the pages stays above them
+    /// as the bar carries them. Nil when the reading is not Curved.
+    private func curvedTop(docID: String) -> (y: Float, z: Float)? {
+        guard let ring = rings[docID], let root = roots[docID] else { return nil }
+        let scale = max(root.scale.x, 0.01)
+        let barTop = padBars[docID].map {
+            $0.position.y - Float(ReaderPadBar.height / 1360) / 2 + Self.padBarHeight
+        } ?? (Self.padBarY + Self.padBarHeight / 2)
+        let pageScale = ring.children.first?.scale.x ?? scale
+        let pageHeight = Float(VisionReaderView.curvedPageHeight) / 1360 * pageScale
+        let foot = barTop + 0.02 / scale
+        return (foot + pageHeight / scale, -0.06 / scale)
+    }
+
+    /// The pictures laid again where they now belong — over the flat page
+    /// or over Curved's ring — when Curved comes or goes.
+    private func relayPictures(docID: String) {
+        guard expanded[docID + "|images"] != nil else { return }
+        layExpand(docID: docID, above: true, on: false)
+        layExpand(docID: docID, above: true, on: true)
+    }
+
+    /// A paragraph's page brought round to the front of a Curved ring (8 Dec
+    /// 2026, Frode: a picture pinched twice "should scroll the document to
+    /// that section") — the ring turned about the reader, eased; the bar
+    /// follows to the page now nearest it. False when the reading is not
+    /// Curved.
+    @discardableResult
+    func turnRing(docID: String, toPage index: Int) -> Bool {
+        guard let ring = rings[docID], let parent = ring.parent,
+              ring.children.indices.contains(index), ringStart[docID] == nil else { return false }
+        let head = headPose() ?? (SIMD3<Float>(0, 1.5, 0), SIMD3<Float>(0, 0, -1))
+        var forward = SIMD3<Float>(head.forward.x, 0, head.forward.z)
+        forward = simd_length(forward) > 1e-4 ? simd_normalize(forward) : SIMD3<Float>(0, 0, -1)
+        // The page's own turn round the ring, read off where it stands in it.
+        let place = ring.children[index].position
+        let angle = atan2(-place.x, -place.z)
+        var target = ring.transform
+        target.rotation = simd_mul(Self.yaw(facing: -forward), simd_quatf(angle: -angle, axis: SIMD3<Float>(0, 1, 0)))
+        ring.move(to: target, relativeTo: parent, duration: 0.5, timingFunction: .easeInOut)
+        return true
     }
 
     // MARK: Citations Behind (4 Dec 2026, Frode)
@@ -23383,61 +23430,49 @@ struct AuthorAnchors: PreferenceKey {
 }
 
 /// An author's name on an open card, as a handle: clear over the printed
-/// name; pinched, the name goes into the room; pulled, the author's card
-/// follows the hand and, let go 5 cm or more away, the name stands there
-/// as a concept. `pullScale` turns the room's points into the face's.
+/// name. Pinched, it offers Move to Space over the name; chosen, the
+/// author stands out of the card as a concept. No pull (8 Dec 2026,
+/// Frode: the author was dragged into the space "too often by mistake") —
+/// a pinch and drag on the name is the card's, as anywhere else on it.
+/// `controlScale` draws the offer at the room's size inside the face.
 struct AuthorNameHandle: View {
     let name: String
     let size: CGSize
-    let pullScale: CGFloat
-    /// The author's card, drawn at the room's size, carried while pulled.
-    let card: AnyView
-    let onTap: () -> Void
-    let onDrop: (SIMD3<Float>) -> Void
+    let controlScale: CGFloat
+    let onMove: () -> Void
 
-    @Environment(\.physicalMetrics) private var metrics
-    @State private var pull = Vector3D.zero
+    @State private var offering = false
 
-    /// True while any name is being pulled: the card under it must not
-    /// move with the same pinch.
+    /// True while a name is being pulled — never now that names are not
+    /// pulled; kept for the card's move guard.
     @MainActor static var pulling = false
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(Color.white.opacity(0.001))
-                .frame(width: size.width + 6, height: size.height + 4)
-                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 3))
-                .hoverEffect(.highlight)
-            if pull != .zero {
-                card
-                    .fixedSize()
-                    .offset(x: pull.x * pullScale, y: pull.y * pullScale)
-                    .offset(z: pull.z * pullScale)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { onTap() }
-        .gesture(
-            DragGesture(minimumDistance: 3, coordinateSpace: .immersiveSpace)
-                .onChanged { value in
-                    Self.pulling = true
-                    pull = value.translation3D
-                }
-                .onEnded { value in
-                    Self.pulling = false
-                    let moved = value.translation3D
-                    pull = .zero
-                    func metres(_ points: Double) -> Float {
-                        Float(metrics.convert(CGFloat(points), to: .meters))
+        RoundedRectangle(cornerRadius: 3)
+            .fill(Color.white.opacity(0.001))
+            .frame(width: size.width + 6, height: size.height + 4)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 3))
+            .hoverEffect(.highlight)
+            .contentShape(Rectangle())
+            .onTapGesture { offering.toggle() }
+            .overlay(alignment: .bottom) {
+                if offering {
+                    Button {
+                        offering = false
+                        onMove()
+                    } label: {
+                        VisionReaderView.contrastPill("Move to Space", small: true)
                     }
-                    let travel = SIMD3<Float>(metres(moved.x), -metres(moved.y), metres(moved.z))
-                    guard simd_length(travel) > 0.05 else { return }
-                    onDrop(travel)
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .help("Stand \(name) in the room, out of the card")
+                    .fixedSize()
+                    .scaleEffect(controlScale, anchor: .bottom)
+                    .offset(y: -(size.height + 6))
                 }
-        )
-        // A pull cut short when the card is rebuilt never ends: let go here.
-        .onDisappear { if pull != .zero { Self.pulling = false } }
+            }
+            // The offer goes when the card is put away or remade.
+            .onDisappear { offering = false }
     }
 }
 #endif

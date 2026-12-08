@@ -1,6 +1,7 @@
 import Accelerate
 import CryptoKit
 import Foundation
+import ImageIO
 import NaturalLanguage
 import Observation
 #if canImport(KnowledgeIndex)
@@ -5860,5 +5861,72 @@ struct KeySentenceCover: View {
             }
             .allowsHitTesting(false)
         }
+    }
+}
+
+/// A book's cover, small, at the head of its row in the lists of
+/// documents (8 Dec 2026, Frode): Author's own `document.cover`, else the
+/// cover the package declares, else Author's Key Sentence cover drawn
+/// from its title — never no cover. The picture is read and shrunk off
+/// the main thread, once per book.
+struct BookCoverThumbnail: View {
+    let record: EPUBRecord
+    /// The book's unpacked folder.
+    let folder: URL
+    var width: CGFloat = 30
+    @State private var loaded: (folder: String, image: CGImage?)?
+
+    var body: some View {
+        Group {
+            if let image = loaded?.image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                KeySentenceCover(sentence: record.title, byline: record.author,
+                                 colors: [], seed: record.id, width: width)
+            }
+        }
+        .frame(width: width, height: width * 4 / 3)
+        .clipShape(RoundedRectangle(cornerRadius: 2))
+        .accessibilityHidden(true)
+        .task(id: record.folder) {
+            if loaded?.folder == record.folder { return }
+            let folder = folder
+            let image = await BookCoverThumbnails.image(inUnpackedFolder: folder,
+                                                        maxPixel: Int(width * 3))
+            loaded = (record.folder, image)
+        }
+    }
+}
+
+/// The lists' cover pictures, read once per book and kept.
+enum BookCoverThumbnails {
+    private static let cache = NSCache<NSString, CGImageBox>()
+    private final class CGImageBox: Sendable {
+        let image: CGImage?
+        init(_ image: CGImage?) { self.image = image }
+    }
+
+    /// Author's `document.cover`, else the package's declared cover,
+    /// shrunk to `maxPixel` on its longer side; nil when the book has
+    /// neither.
+    static func image(inUnpackedFolder folder: URL, maxPixel: Int) async -> CGImage? {
+        let key = "\(folder.path)|\(maxPixel)" as NSString
+        if let known = cache.object(forKey: key) { return known.image }
+        let image = await Task.detached(priority: .utility) { () -> CGImage? in
+            let path = BoundVolume.documentCover(inUnpackedFolder: folder)?.image
+                ?? OrigamiEPUBImporter.coverImagePath(inUnpackedFolder: folder)
+            guard let path,
+                  let source = CGImageSourceCreateWithURL(
+                    folder.appendingPathComponent(path) as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            ] as CFDictionary)
+        }.value
+        cache.setObject(CGImageBox(image), forKey: key)
+        return image
     }
 }

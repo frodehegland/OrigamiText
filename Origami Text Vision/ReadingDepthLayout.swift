@@ -59,6 +59,9 @@ nonisolated struct DepthOverviewLayout: Sendable {
     /// Hairlines on the text plane under every word that stands off it.
     let ghosts: [DepthStroke]
     let bands: [DepthBand]
+    /// Each word's stroke, by section and word index (8 Dec 2026): where an
+    /// Analysis element's words stand, to write them over their strokes.
+    let wordStrokes: [[DepthStroke]]
 
     init(text: DepthText) {
         // More words, more columns: about 15,000 words to a column, at most six.
@@ -69,16 +72,18 @@ nonisolated struct DepthOverviewLayout: Sendable {
         var strokes = Array(repeating: [DepthStroke](), count: text.layers.count)
         var ghosts: [DepthStroke] = []
         var bands: [DepthBand] = []
+        var wordStrokes = text.sections.map { Array(repeating: DepthStroke(x: 0, y: 0, width: 0), count: $0.words.count) }
         let left = -Self.width / 2
         let top = Self.height / 2
         let strokeHeight = unit * Self.strokeLetters
         let ghostHeight = unit * Self.ghostLetters
 
-        Self.flow(text: text, columns: columns, columnWidth: columnWidth, unit: unit) { word, column, x, y in
+        Self.flow(text: text, columns: columns, columnWidth: columnWidth, unit: unit) { word, sectionIndex, wordIndex, column, x, y in
             let columnLeft = left + Float(column) * (columnWidth + Self.gutter)
             let stroke = DepthStroke(x: columnLeft + x, y: top - y,
                                      width: Float(max(DepthGeometry.letters(word.text), 1)) * unit)
             strokes[word.layer].append(stroke)
+            wordStrokes[sectionIndex][wordIndex] = stroke
             if word.layer != text.planeLayer {
                 ghosts.append(DepthStroke(x: stroke.x, y: stroke.y - strokeHeight - ghostHeight, width: stroke.width))
             }
@@ -95,6 +100,7 @@ nonisolated struct DepthOverviewLayout: Sendable {
         self.strokes = strokes
         self.ghosts = ghosts
         self.bands = bands
+        self.wordStrokes = wordStrokes
     }
 
     /// The paragraph under a panel-local point, or the nearest in its column.
@@ -120,7 +126,7 @@ nonisolated struct DepthOverviewLayout: Sendable {
     /// column. Returns whether everything fit.
     @discardableResult
     private static func flow(text: DepthText, columns: Int, columnWidth: Float, unit: Float,
-                             place: ((DepthWord, Int, Float, Float) -> Void)? = nil,
+                             place: ((DepthWord, Int, Int, Int, Float, Float) -> Void)? = nil,
                              paragraphEnded: ((Int, Int, Int, Float, Float) -> Void)? = nil) -> Bool {
         let pitch = unit * rowPitchLetters
         let gap = unit * wordGapLetters
@@ -150,13 +156,14 @@ nonisolated struct DepthOverviewLayout: Sendable {
                 }
                 let startY = y
                 var x: Float = 0
-                for word in section.words[paragraph.words] {
+                for wordIndex in paragraph.words {
+                    let word = section.words[wordIndex]
                     let w = Float(max(DepthGeometry.letters(word.text), 1)) * unit
                     if x > 0 && x + w > columnWidth {
                         x = 0
                         y += pitch
                     }
-                    place?(word, column, x, y)
+                    place?(word, sectionIndex, wordIndex, column, x, y)
                     x += w + gap
                 }
                 y += pitch

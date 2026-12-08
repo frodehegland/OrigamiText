@@ -901,6 +901,11 @@ struct OrigamiVisionApp: App {
             // in the hallway.
             WindowPlacement(.utilityPanel)
         }
+        // Never reopened where it stood last time (8 Dec 2026, Frode: too
+        // many cases of not finding the main panel) — that may be another
+        // room, or behind the reader. It opens in front, and the reader
+        // places it (VisionOpeningView's placement cover).
+        .restorationBehavior(.disabled)
 
         // The original documents panel — the letters timeline with the
         // volumes toolbar — opened from the right arm's Documents chip.
@@ -1037,9 +1042,17 @@ struct OrigamiVisionApp: App {
                 .environment(model)
         }
         .windowResizability(.contentSize)
-        .defaultWindowPlacement { _, _ in
-            WindowPlacement(.utilityPanel)
+        .defaultWindowPlacement { _, context in
+            // Where the reader put the panel (8 Dec 2026, Frode: "put the
+            // toolbar aligned with where the user chooses"): the toolbar
+            // takes the Library's place when it stands; else before them.
+            if let library = context.windows.first(where: { $0.id == "library" }) {
+                return WindowPlacement(.replacing(library))
+            }
+            return WindowPlacement(.utilityPanel)
         }
+        // Never where it stood last time — possibly another room.
+        .restorationBehavior(.disabled)
 
         // The series assistant: what is like this article, across every
         // volume of the series, and questions answered from them.
@@ -1776,6 +1789,31 @@ final class VisionModel {
     func expandPictures(of docID: String) -> [LiquidDoc.Asset] {
         media(of: docID).compactMap { piece in
             if case .picture(let asset) = piece { asset } else { nil }
+        }
+    }
+
+    /// A place in a reading, asked of a Curved ring: its page turned to the front.
+    struct ReadingPlace: Equatable {
+        let docID: String
+        let paragraphID: String
+    }
+    var curvedTurnRequest: ReadingPlace?
+
+    /// A picture pinched twice in the room (8 Dec 2026, Frode: "double
+    /// tapping an image in space should scroll the document to that
+    /// section"): the reading turned to the paragraph the picture stands in
+    /// — in Curved, its page brought round to the front — and lit a moment.
+    func showPictureInReading(docID: String, assetID: String) {
+        guard let paragraphID = document(docID)?.body?
+                .first(where: { LiquidDoc.imageReference(in: $0.text)?.id == assetID })?.id else { return }
+        readerJump[docID] = paragraphID
+        curvedTurnRequest = ReadingPlace(docID: docID, paragraphID: paragraphID)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeIn(duration: 0.25)) { placeFlash[docID] = paragraphID }
+            try? await Task.sleep(for: .seconds(3))
+            guard placeFlash[docID] == paragraphID else { return }
+            withAnimation(.easeOut(duration: 0.6)) { placeFlash[docID] = nil }
         }
     }
 
@@ -2961,6 +2999,10 @@ final class VisionModel {
     var roomIsOpen = false
     /// Asked for and not yet standing, so it is never asked for twice.
     var roomOpening = false
+    /// The main panel placed by the reader this session (8 Dec 2026, Frode:
+    /// "on startup make the user place the main panel"). Until then the
+    /// panel shows only how to place it; each launch asks again.
+    var mainPanelPlaced = false
     /// Show Hidden (1 Dec 2026, Frode): on, what was put away with Hide This
     /// stands again; off, it is not seen at all — not even its shadow.
     var showHidden = false
@@ -5291,6 +5333,13 @@ struct VisionOpeningView: View {
                 }
             }
         }
+        // On startup the reader places the panel before anything else
+        // (8 Dec 2026, Frode: "too many issues associated with not finding
+        // the main panel") — it stands where they chose, not where the
+        // system guessed.
+        .overlay {
+            if !model.mainPanelPlaced { placementCover }
+        }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { model.openFolder(url) }
         }
@@ -5320,14 +5369,14 @@ struct VisionOpeningView: View {
             // A link with its view (30 Nov 2026): the document opened in
             // the room at its paragraph, in the view the link carries.
             if url.scheme?.lowercased() == "origamitext" {
-                if model.openLink(url) { dismissWindow(id: "library") }
+                if model.openLink(url) { stepAside() }
                 return
             }
             guard url.isFileURL, url.pathExtension.lowercased() == "epub" else { return }
             Task {
                 if let record = await model.openEPUBFile(at: url) {
                     model.openInRoom(record)
-                    dismissWindow(id: "library")
+                    stepAside()
                 }
             }
         }
@@ -5344,6 +5393,33 @@ struct VisionOpeningView: View {
         }
     }
 
+    /// Covers the panel until it is placed: how to move it by its window
+    /// bar, and Place Here to uncover the shelf.
+    private var placementCover: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            Image(systemName: "hand.pinch")
+                .font(.system(size: 64))
+            Text("Choose Where You Work")
+                .font(.largeTitle)
+            Text("Pinch the bar beneath this panel and move it to where you want to work — in reach, at a comfortable height. Then tap Place Here.\n\nWhen you open a journal or a document, the toolbar takes this place. The Documents chip on your right arm brings the Library back.")
+                .font(.title3)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 40)
+            Button("Place Here") { model.mainPanelPlaced = true }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.extraLarge)
+            Spacer()
+            Image(systemName: "arrow.down")
+                .font(.title)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial)
+    }
+
     /// Opens something new from the panel (5 Dec 2026, Frode: "close
     /// whatever was open when opening something new"): the room puts away
     /// every reading and what stands out of them, Lineage goes, and a
@@ -5355,6 +5431,20 @@ struct VisionOpeningView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(150))
             open()
+            stepAside()
+        }
+    }
+
+    /// The panel steps aside once the room's toolbar stands (8 Dec 2026,
+    /// Frode: "put the toolbar aligned with where the user chooses"): the
+    /// toolbar opens in the panel's place (its window replaces this one),
+    /// so the panel waits for it — two seconds at most, for a room with
+    /// no toolbar.
+    private func stepAside() {
+        Task { @MainActor in
+            for _ in 0..<20 where !model.toolbarOnScreen {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             dismissWindow(id: "library")
         }
     }
@@ -5434,10 +5524,19 @@ struct VisionOpeningView: View {
                         // Resumed once the main thread is free: the room stood.
                         try? await Task.sleep(for: .milliseconds(100))
                         openingVenue = nil
-                        dismissWindow(id: "library")
+                        stepAside()
                     }
                 } label: {
                     HStack {
+                        // Its cover, small (8 Dec 2026, Frode): a volume's own,
+                        // a series' latest volume's, else its newest article's.
+                        if let cover = volume ?? seriesID.flatMap({ model.seriesVolumes($0).last })
+                            ?? model.records(inVenue: venue).max(by: { $0.openedAt < $1.openedAt }) {
+                            BookCoverThumbnail(
+                                record: cover,
+                                folder: VisionModel.epubsRoot.appendingPathComponent(cover.folder, isDirectory: true),
+                                width: 30)
+                        }
                         Label(seriesID.map { "\(model.venueTitle(venue)) — \(model.seriesVolumes($0).count) volumes" }
                                   ?? model.venueTitle(venue),
                               systemImage: seriesID != nil ? "square.stack.3d.down.right"
@@ -6456,24 +6555,31 @@ private struct VisionShelfRow: View {
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(record.title)
-                    .lineLimit(2)
-                Text(record.author)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if let bound = model.boundVolume(for: record) {
-                    Text("\(bound.works.count) articles")
+            HStack(alignment: .top, spacing: 12) {
+                // Its cover at the head of the row (8 Dec 2026).
+                BookCoverThumbnail(
+                    record: record,
+                    folder: VisionModel.epubsRoot.appendingPathComponent(record.folder, isDirectory: true),
+                    width: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.title)
+                        .lineLimit(2)
+                    Text(record.author)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
-                if let note = model.documentNote(forAddress: record.id)?.body?.value {
-                    Text(note)
-                        .font(.caption)
-                        .italic()
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(2)
+                        .lineLimit(1)
+                    if let bound = model.boundVolume(for: record) {
+                        Text("\(bound.works.count) articles")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let note = model.documentNote(forAddress: record.id)?.body?.value {
+                        Text(note)
+                            .font(.caption)
+                            .italic()
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                    }
                 }
             }
         }
@@ -8251,6 +8357,16 @@ struct VisionReaderView: View {
     /// How many pages the reading stands as, side by side — Curved's ring.
     static func pageCount(of doc: LiquidDoc) -> Int {
         OrigamiReading.horizontalColumns(OrigamiSection.build(from: readable(of: doc))).count
+    }
+
+    /// The page of Curved's ring a paragraph stands on (8 Dec 2026).
+    static func pageIndex(of paragraphID: String, in doc: LiquidDoc) -> Int? {
+        OrigamiReading.horizontalColumns(OrigamiSection.build(from: readable(of: doc)))
+            .firstIndex { column in
+                column.contains { section in
+                    section.heading?.id == paragraphID || section.paragraphs.contains { $0.id == paragraphID }
+                }
+            }
     }
 
     static func readable(of doc: LiquidDoc) -> [LiquidDoc.Paragraph] {
@@ -12017,6 +12133,7 @@ struct ExpandPictureCard: View {
     @State private var chosen = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.physicalMetrics) private var metrics
+    @Environment(VisionModel.self) private var model: VisionModel?
 
     /// The picture's width at its height: its own shape, held to 120–520 pt.
     static func width(for image: UIImage?) -> CGFloat {
@@ -12058,8 +12175,9 @@ struct ExpandPictureCard: View {
                 .strokeBorder(Color.white.opacity(chosen ? 0.9 : 0), lineWidth: 2))
             .contentShape(RoundedRectangle(cornerRadius: 16))
             .hoverEffect(.highlight)
-            // One pinch chooses it, two open it in its window (30 Nov 2026).
-            .onTapGesture(count: 2) { openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id)) }
+            // One pinch chooses it; two turn the reading to where it stands
+            // (8 Dec 2026, Frode — was its window, now Open below).
+            .onTapGesture(count: 2) { model?.showPictureInReading(docID: docID, assetID: asset.id) }
             .onTapGesture { chosen.toggle() }
             .modifier(ExpandDrag(onDrag: onDrag))
             // Two hands pinching: larger or smaller by how far they spread.
@@ -12072,11 +12190,17 @@ struct ExpandPictureCard: View {
                 Button { onSnap() } label: { VisionReaderView.contrastPill("Snap", small: true) }
                     .buttonStyle(.plain)
                     .help("Snap it flat to the nearest wall")
+                // Its window, which the double pinch opened before (8 Dec 2026).
+                Button {
+                    openWindow(id: "figure", value: VisionFigureTarget(docID: docID, assetID: asset.id))
+                } label: { VisionReaderView.contrastPill("Open", small: true) }
+                    .buttonStyle(.plain)
+                    .help("Open the picture in a window of its own")
                 Spacer(minLength: 4)
                 frameHandle
                 resizeHandle
             }
-            .frame(width: max(width, 200))
+            .frame(width: max(width, 260))
             .opacity(chosen ? 1 : 0)
             .allowsHitTesting(chosen)
             .accessibilityHidden(!chosen)

@@ -474,6 +474,13 @@ nonisolated enum OrigamiEPUBImporter {
         // text, so it was never imported.
         if !bodyAssets.contains(where: { $0.id == "cover" }),
            let href = declaredCoverHref(inOPF: opf),
+           // Already a figure of the text named for a cover (a cover page
+           // in the spine): the header finds that one, so its bytes are
+           // not kept twice.
+           !bodyAssets.contains(where: {
+               $0.filename == (href as NSString).lastPathComponent
+                   && $0.filename.localizedCaseInsensitiveContains("cover")
+           }),
            let data = source.entry(joinedPath(opfDirectory, href)) ?? source.entry(href), !data.isEmpty {
             let found = (href as NSString).pathExtension.lowercased()
             let ext = found.isEmpty ? "jpg" : found
@@ -1856,8 +1863,13 @@ nonisolated enum OrigamiEPUBImporter {
             ?? firstCapture(in: opf, pattern: "<meta[^>]*content=[\"']([^\"']+)[\"'][^>]*name=[\"']cover[\"']")
         let chosen = images.first { $0.properties.split(separator: " ").contains("cover-image") }
             ?? metaID.flatMap { id in images.first { $0.id == id } }
-            ?? images.first { $0.id.localizedCaseInsensitiveContains("cover")
-                || $0.href.localizedCaseInsensitiveContains("cover") }
+            ?? images.first { image in
+                // Author keeps each article's own cover under covers/ —
+                // never the book's, so never guessed to be (8 Dec 2026).
+                !image.href.lowercased().split(separator: "/").dropLast().contains("covers")
+                    && (image.id.localizedCaseInsensitiveContains("cover")
+                        || image.href.localizedCaseInsensitiveContains("cover"))
+            }
         guard let chosen else { return nil }
         return chosen.href.removingPercentEncoding ?? chosen.href
     }
@@ -2259,9 +2271,16 @@ nonisolated enum OrigamiEPUBImporter {
             let printed = Set(authors.components(separatedBy: " and ").map(surname))
             if printed != Set(creators.map(surname)) { disagreements.append("authors") }
         }
-        // The access map's paths must be where the records are (§8.4.3).
-        let declared = Set(["origami:visual-meta", "origami:interaction", "origami:bibliography"]
-            .compactMap { recordHref(in: opf, properties: $0) })
+        // The access map's paths must be where the records are (§8.4.3) —
+        // every record the package declares, not only the first three: a
+        // book with a depth record lists depth.json too (8 Dec 2026, Frode
+        // saw "disagrees … record paths" on an Author book with Depth).
+        let declared = Set(captures(in: opf, pattern: "<link\\s[^>]*>").compactMap { link -> String? in
+            guard let rel = firstCapture(in: link, pattern: "\\srel=\"([^\"]+)\""),
+                  rel.split(separator: " ").contains("record"),
+                  let href = firstCapture(in: link, pattern: "\\shref=\"([^\"]+)\"") else { return nil }
+            return xmlUnescaped(href)
+        })
         let stated = captures(in: colophon, pattern: "<code>([^<]+\\.(?:json|bib))</code>")
             .map(xmlUnescaped)
         if !declared.isEmpty, stated.contains(where: { !declared.contains($0) }) {
