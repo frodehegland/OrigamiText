@@ -173,8 +173,26 @@ struct ReadingAnalysis {
     @MainActor
     static func places(of phrase: String, docID: String, model: VisionModel) -> [Place] {
         let needle = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty, let doc = model.document(docID),
-              let pattern = try? NSRegularExpression(
+        guard !needle.isEmpty, let doc = model.document(docID) else { return [] }
+        // Asked in a panel's body, so on every redraw (8 Dec 2026): found
+        // once per phrase and version of the text — its paragraphs' count,
+        // ends and length — and kept.
+        let body = doc.body ?? []
+        let length = body.reduce(0) { $0 + $1.text.utf16.count }
+        let key = [docID, needle, String(body.count), body.first?.id ?? "", body.last?.id ?? "",
+                   String(length)].joined(separator: "\u{1F}")
+        if let known = placesCache[key] { return known }
+        let found = search(needle, in: doc)
+        if placesCache.count > 64 { placesCache.removeAll() }
+        placesCache[key] = found
+        return found
+    }
+
+    @MainActor private static var placesCache: [String: [Place]] = [:]
+
+    @MainActor
+    private static func search(_ needle: String, in doc: LiquidDoc) -> [Place] {
+        guard let pattern = try? NSRegularExpression(
                 pattern: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: needle) + "(?![\\p{L}\\p{N}])",
                 options: [.caseInsensitive]) else { return [] }
         var places: [Place] = []

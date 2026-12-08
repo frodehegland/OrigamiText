@@ -957,6 +957,12 @@ final class RoomFrames {
               dragStart?.id != frameID, resizeStart?.id != frameID, rotateStart != frameID,
               let index = frames.firstIndex(where: { $0.id == frameID }),
               let pose = PhysicalRooms.shared.pose(of: frameID) else { return }
+        // The same pose reported again (8 Dec 2026): nothing to write or
+        // draw — a write to `frames`, even of the same values, redraws
+        // every frame's attachments, and show() remakes its geometry.
+        let columns = Self.columns(pose.transform)
+        if !firstTime, frames[index].transform == columns,
+           frames[index].width == pose.width, frames[index].height == pose.height { return }
         let before = frames[index].transform.count == 16
             ? Self.translation(Self.matrix(frames[index].transform)) : nil
         frames[index].transform = Self.columns(pose.transform)
@@ -2157,8 +2163,10 @@ final class RoomFrames {
         var pieces: [MediaPiece] = []
         for docID in mediaDocIDs {
             let found = mediaCache[docID] ?? model.media(of: docID)
-            // A paper not read in yet has nothing to say: asked again.
-            if !found.isEmpty { mediaCache[docID] = found }
+            // A paper not read in yet has nothing to say: asked again. One
+            // read in with no media is kept as having none (8 Dec 2026) —
+            // asked again, its whole text was scanned on every redraw.
+            if !found.isEmpty || model.document(docID) != nil { mediaCache[docID] = found }
             for piece in found where Self.mediaKind(of: piece) == kind {
                 pieces.append(MediaPiece(docID: docID, media: piece))
             }
@@ -2457,11 +2465,27 @@ final class RoomFrames {
             ?? Bundle.main.url(forResource: photo.resourceName, withExtension: "jpg", subdirectory: sharedPictures)
     }
 
-    static func thumbnail(_ builtIn: BuiltIn) -> UIImage { drawn(builtIn, aspect: 1.6) }
+    /// The picture menu's thumbnails, made once (8 Dec 2026): asked for
+    /// every row on every redraw of the menu, a built-in was drawn at 2048
+    /// pixels and a photo read from disk each time. Both are fixed — the
+    /// drawing's seed and the bundled photos never change.
+    private static var thumbnails: [String: UIImage] = [:]
+
+    static func thumbnail(_ builtIn: BuiltIn) -> UIImage {
+        let key = "builtin:" + builtIn.rawValue
+        if let known = thumbnails[key] { return known }
+        let image = drawn(builtIn, aspect: 1.6)
+        thumbnails[key] = image
+        return image
+    }
 
     static func thumbnail(_ photo: DefaultPhoto) -> UIImage? {
-        guard let url = photoURL(photo), let data = try? Data(contentsOf: url) else { return nil }
-        return downsampled(data, longestSide: 240)
+        let key = "default:" + photo.rawValue
+        if let known = thumbnails[key] { return known }
+        guard let url = photoURL(photo), let data = try? Data(contentsOf: url),
+              let image = downsampled(data, longestSide: 240) else { return nil }
+        thumbnails[key] = image
+        return image
     }
 
     nonisolated private static func downsampled(_ data: Data, longestSide: CGFloat) -> UIImage? {

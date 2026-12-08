@@ -108,7 +108,12 @@ extension NodeImmersiveView {
             var i = 0
             
             for movableConnectionEntity in movableConnectionEntities {
+                // Only a line showing is put away (8 Dec 2026, Origami): the
+                // pool holds a line for every citation, most hidden, and each
+                // was written twice every frame. One shown again is given
+                // its whole transform below.
                 let hide = {
+                    guard movableConnectionEntity.isEnabled else { return }
                     movableConnectionEntity.isEnabled = false
                     movableConnectionEntity.transform = .identity
                 }

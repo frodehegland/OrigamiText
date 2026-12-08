@@ -506,7 +506,10 @@ struct ConceptSpatialView: View {
         return merged.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private var items: [ConceptSpaceNode] {
+    // Concepts worked out once per pass (8 Dec 2026): each read of
+    // `concepts` aggregates the whole library and sorts it, and a pass read
+    // it five times.
+    private func items(_ concepts: [MergedConcept]) -> [ConceptSpaceNode] {
         var nodes = concepts.map { ConceptSpaceNode(id: "c_" + $0.id, kind: .concept($0)) }
         if let selID = selectedConceptID,
            let concept = concepts.first(where: { $0.id == selID }) {
@@ -518,7 +521,7 @@ struct ConceptSpatialView: View {
         return nodes
     }
 
-    private var connections: [SpatialCardConnection] {
+    private func connections(_ concepts: [MergedConcept]) -> [SpatialCardConnection] {
         guard let selID = selectedConceptID,
               let concept = concepts.first(where: { $0.id == selID })
         else { return [] }
@@ -540,12 +543,13 @@ struct ConceptSpatialView: View {
     private var layoutName: String { "ConceptSpace-\(currentRoom)" }
 
     var body: some View {
+        let concepts = self.concepts
         SpatialCardPlane(
             layoutName: layoutName,
-            items: items,
+            items: items(concepts),
             countNoun: "concepts",
             seed: .grid(spacing: CGSize(width: 180, height: 120)),
-            connections: connections,
+            connections: connections(concepts),
             onOpen: { node in
                 switch node.kind {
                 case .concept(let c): openedConcept = c

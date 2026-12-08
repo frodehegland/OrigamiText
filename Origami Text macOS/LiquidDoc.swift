@@ -1712,20 +1712,48 @@ nonisolated final class DatasetTable: @unchecked Sendable {
         self.numbers = numbers
     }
 
+    /// Each column's range and whether it is numeric, worked out once
+    /// (8 Dec 2026): the cube's edge titles, axis labels and choosers ask
+    /// on every redraw, and each answer walked the whole column. The table
+    /// never changes once made, so neither does any answer.
+    private let answersLock = NSLock()
+    private var ranges: [Int: ClosedRange<Double>?] = [:]
+    private var numeric: [Int: Bool] = [:]
+
     /// The column's numbers' least and greatest, nil when it has none.
     func range(of column: Int) -> ClosedRange<Double>? {
+        answersLock.lock()
+        if let known = ranges[column] { answersLock.unlock(); return known }
+        answersLock.unlock()
         var low = Double.infinity, high = -Double.infinity
         for case let value? in numbers[column] {
             low = min(low, value)
             high = max(high, value)
         }
-        return low <= high ? low...high : nil
+        let range = low <= high ? low...high : nil
+        answersLock.lock()
+        ranges[column] = .some(range)
+        answersLock.unlock()
+        return range
     }
 
     /// Whether a column can stand on an axis: numbers or dates.
     func isNumeric(_ column: Int) -> Bool {
-        fields[column].kind == "number" || fields[column].kind == "date"
-            || (numbers[column].contains { $0 != nil } && numbers[column].filter { $0 == nil }.count < rows.count / 10)
+        answersLock.lock()
+        if let known = numeric[column] { answersLock.unlock(); return known }
+        answersLock.unlock()
+        var answer = fields[column].kind == "number" || fields[column].kind == "date"
+        if !answer {
+            var present = 0, missing = 0
+            for value in numbers[column] {
+                if value == nil { missing += 1 } else { present += 1 }
+            }
+            answer = present > 0 && missing < rows.count / 10
+        }
+        answersLock.lock()
+        numeric[column] = answer
+        answersLock.unlock()
+        return answer
     }
 
     /// An ISO date as a decimal year: "2020-07" is 2020.5.

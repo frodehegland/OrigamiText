@@ -4673,8 +4673,27 @@ final class VisionModel {
 
     /// Every annotation on the given book, oldest first.
     func annotations(forAddress address: String) -> [WebAnnotation] {
-        AnnotationStore.load(for: Self.annotationAddress(address), in: Self.annotationsRoot)
+        // Asked for every paragraph on every redraw of the reading (8 Dec
+        // 2026): read and decoded once per version of the sidecar — its
+        // modification date and size, so a change synced from another
+        // device is read as soon as it lands.
+        let stored = Self.annotationAddress(address)
+        let url = AnnotationStore.fileURL(for: stored, in: Self.annotationsRoot)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let version = AnnotationsVersion(modified: attributes?[.modificationDate] as? Date,
+                                         size: (attributes?[.size] as? NSNumber)?.intValue)
+        if let cached = Self.annotationsCache[url.path], cached.version == version { return cached.annotations }
+        let annotations = AnnotationStore.load(for: stored, in: Self.annotationsRoot)
+        Self.annotationsCache[url.path] = (version, annotations)
+        return annotations
     }
+
+    private struct AnnotationsVersion: Equatable {
+        let modified: Date?
+        let size: Int?
+    }
+
+    private static var annotationsCache: [String: (version: AnnotationsVersion, annotations: [WebAnnotation])] = [:]
 
     /// Stamps one of the reader's judgments (Important, Disagree, …) on
     /// the selection — a W3C tagging annotation; plain Highlight carries
@@ -4736,7 +4755,9 @@ final class VisionModel {
     func documentNote(forAddress address: String) -> WebAnnotation? {
         _ = annotationsStamp
         let target = BoundVolume.documentNoteTarget(for: address)
-        return AnnotationStore.load(for: Self.annotationAddress(target.sidecar), in: Self.annotationsRoot).first {
+        // Through the sidecar's cache (8 Dec 2026): asked twice per Library
+        // row on every redraw, each a read and decode of the file.
+        return annotations(forAddress: target.sidecar).first {
             $0.motivation == WebAnnotation.Motivation.describing
                 && $0.target.selectors == target.selectors
         }
@@ -12793,6 +12814,9 @@ struct VisionZZView: View {
     }
 
     var body: some View {
+        // Laid out once per pass (8 Dec 2026): it was laid out twice, for
+        // the cells and for the animation's value.
+        let placed = self.placed
         GeometryReader { geometry in
             ZStack {
                 ForEach(placed) { cell in
@@ -13005,7 +13029,9 @@ struct AuthorsSpaceView: View {
 
     /// The mesh as drawn: everything, or the selected author's
     /// correspondence — replies bright, what comes toward them gray.
-    private var connections: [SpatialCardConnection] {
+    // The authors worked out once per pass (8 Dec 2026): three times
+    // before, each a walk of the whole library and a sort.
+    private func connections(_ authors: [AuthorCard]) -> [SpatialCardConnection] {
         let names = Set(authors.map(\.id))
         return edges
             .filter { names.contains($0.from) && names.contains($0.to) }
@@ -13025,11 +13051,12 @@ struct AuthorsSpaceView: View {
     }
 
     var body: some View {
+        let authors = self.authors
         SpatialCardPlane(layoutName: "AuthorsSpaceLayout",
                          items: authors,
                          countNoun: "authors",
                          seed: .circle,
-                         connections: connections,
+                         connections: connections(authors),
                          onSelect: { author in
             selectedAuthor = selectedAuthor == author.id ? nil : author.id
         }) { author in
