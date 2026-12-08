@@ -217,11 +217,21 @@ final class DepthBatchJob {
             }
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-            var refreshed = 0
-            for index in items.indices {
+            // Who is talking for every book first (9 Dec 2026, Frode: a
+            // book stuck in Time must not lose the rest): it asks no model,
+            // so all of it is made before Time can stall.
+            for index in items.indices where chosen.contains(items[index].id) {
                 if Task.isCancelled { break }
-                guard chosen.contains(items[index].id) else { continue }
-                await analyse(index, community: community)
+                guard let book = await read(index) else { continue }
+                whoIsTalking(index, book: book, community: community)
+                if !Task.isCancelled { items[index].stage = .waiting }
+            }
+            // Then Time, a book at a time, for as long as it takes.
+            var refreshed = 0
+            for index in items.indices where chosen.contains(items[index].id) && items[index].madeQuotes {
+                if Task.isCancelled { break }
+                guard let book = await read(index) else { continue }
+                await time(index, book: book, community: community)
                 // The library's own copy read again, with its references.
                 if refresh, model.epubRecords.contains(where: { $0.folder == items[index].folder }) {
                     model.clearReadingDocFailure(for: items[index].folder)
@@ -242,14 +252,19 @@ final class DepthBatchJob {
         task?.cancel()
     }
 
-    /// One book: read it, then Who is talking, then Time.
-    private func analyse(_ index: Int, community: URL?) async {
+    /// A book read for analysis: its elements, its id and its title.
+    private struct Book {
+        let elements: [DepthAnalysisElement]
+        let bookID: String
+        let title: String
+    }
+
+    /// Unpacked and read off the main actor, into a folder of its own that
+    /// goes when done; the shelf's store is never touched.
+    private func read(_ index: Int) async -> Book? {
         let url = items[index].id
-        let folderName = items[index].folder
         items[index].stage = .reading
         phase = String(format: String(localized: "Reading %@…"), items[index].title)
-        // Unpacked and read off the main actor, into a folder of its own
-        // that goes when done; the shelf's store is never touched.
         let read = await Task.detached(priority: .userInitiated) { () -> (OrigamiEPUBImporter.ImportResult, String)? in
             let working = FileManager.default.temporaryDirectory
                 .appendingPathComponent("OrigamiDepthBatch", isDirectory: true)
@@ -264,28 +279,39 @@ final class DepthBatchJob {
         }.value
         guard let (result, bookID) = read, !result.body.isEmpty else {
             items[index].stage = .failed(String(localized: "Could not be read"))
-            return
+            return nil
         }
         items[index].title = result.title
         items[index].references = result.references.count
-        let elements = DepthAnalysisJob.elements(of: result.body)
+        return Book(elements: DepthAnalysisJob.elements(of: result.body), bookID: bookID, title: result.title)
+    }
 
-        // Who is talking: from the marks, at once.
+    /// Who is talking: from the marks, at once.
+    private func whoIsTalking(_ index: Int, book: Book, community: URL?) {
+        let folderName = items[index].folder
         items[index].stage = .quotes
-        var quotes = DepthAnalysis.byQuotes(elements: elements)
+        var quotes = DepthAnalysis.byQuotes(elements: book.elements)
         quotes.includeInExport = DepthAnalysisJob.earlier(book: folderName, basis: .quotes)?.includeInExport ?? true
-        DepthAnalysisJob.save(quotes, bookID: bookID, folder: folderName, community: community)
+        DepthAnalysisJob.save(quotes, bookID: book.bookID, folder: folderName, community: community)
         items[index].madeQuotes = true
+    }
 
-        // Time: the model, passage by passage, only what changed since a
-        // run before.
-        if Task.isCancelled { items[index].stage = .waiting; return }
+    /// Time: the model, passage by passage, only what changed since a run
+    /// before. A passage the model does not answer within the time allowed
+    /// is left unanswered and the book goes on; three in a row and the
+    /// model is taken to have stuck — the book's other passages are passed
+    /// over, what it did answer is kept (a rough draft, finished by a run
+    /// again), and the batch goes on to the next book.
+    private func time(_ index: Int, book: Book, community: URL?) async {
+        let folderName = items[index].folder
         items[index].stage = .time(0)
-        let title = result.title
+        timeouts = 0
+        letGo = false
+        let title = book.title
         let found = await DepthAnalysis.run(
-            title: title, elements: elements,
+            title: title, elements: book.elements,
             earlier: DepthAnalysisJob.earlier(book: folderName, basis: .time),
-            ask: { prompt in await Self.ask(prompt) },
+            ask: { [weak self] prompt in await self?.ask(prompt) },
             progress: { [weak self] text, fraction in
                 await MainActor.run {
                     guard let self, self.items.indices.contains(index) else { return }
@@ -295,24 +321,82 @@ final class DepthBatchJob {
             })
         guard var found else {
             items[index].stage = Task.isCancelled ? .waiting
-                : .failed(String(localized: "The model did not answer. Check Settings ▸ Models."))
+                : .failed(letGo ? String(localized: "The model stopped answering")
+                                : String(localized: "The model did not answer. Check Settings ▸ Models."))
             return
         }
         found.model = OrigamiLLM.shared.selectedDisplayName
-        DepthAnalysisJob.save(found, bookID: bookID, folder: folderName, community: community)
+        DepthAnalysisJob.save(found, bookID: book.bookID, folder: folderName, community: community)
         items[index].madeTime = true
-        items[index].timeNote = found.isDraft ? String(localized: "rough draft") : nil
+        items[index].timeNote = letGo ? String(localized: "partly — the model stuck")
+            : found.isDraft ? String(localized: "rough draft") : nil
         items[index].stage = .done
+    }
+
+    /// How long one passage may take the model before it is passed over.
+    static let answerTimeLimit: Duration = .seconds(6 * 60)
+    /// Requests over the limit in a row, this book; and whether the book
+    /// has been let go.
+    private var timeouts = 0
+    private var letGo = false
+
+    /// The model asked, within the time allowed.
+    private func ask(_ prompt: String) async -> String? {
+        if letGo { return nil }
+        let answer = await Self.ask(prompt, within: Self.answerTimeLimit)
+        switch answer {
+        case .some(let text):
+            timeouts = 0
+            return text
+        case .none:
+            timeouts += 1
+            if timeouts >= 3 {
+                letGo = true
+                phase = String(localized: "The model stopped answering: going on to the next book.")
+            }
+            return nil
+        }
     }
 }
 
 extension DepthBatchJob {
-    /// The model chosen in Settings, asked; no answer is nil.
-    static func ask(_ prompt: String) async -> String? {
-        guard let answer = try? await OrigamiLLM.shared.respond(instructions: nil, to: prompt,
-                                                                transformingContent: true),
-              !answer.text.isEmpty else { return nil }
-        return answer.text
+    /// The model chosen in Settings, asked; no answer — or none within
+    /// `limit` — is nil. An answer that has not come is given up on and
+    /// its request cancelled.
+    static func ask(_ prompt: String, within limit: Duration) async -> String?? {
+        // A race the clock can win even if the request never ends: whichever
+        // finishes first answers, the other's word is ignored. (A task
+        // group would wait for a request that will not stop.)
+        let once = AnswerOnce()
+        return await withCheckedContinuation { (answer: CheckedContinuation<String??, Never>) in
+            let request = Task {
+                let reply = try? await OrigamiLLM.shared.respond(instructions: nil, to: prompt,
+                                                                 transformingContent: true)
+                let text = reply.flatMap { $0.text.isEmpty ? nil : $0.text }
+                if once.claim() { answer.resume(returning: .some(text)) }
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                if once.claim() {
+                    request.cancel()
+                    answer.resume(returning: .none)
+                }
+            }
+        }
+    }
+}
+
+/// Only the first of two to finish may answer.
+private final class AnswerOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
     }
 }
 

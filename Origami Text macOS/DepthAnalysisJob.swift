@@ -135,15 +135,40 @@ final class DepthAnalysisJob {
         basis == .time && Self.selectedModelIsLimited
     }
 
-    /// The model chosen in Settings is a small one (the folder batch asks too).
+    /// The model chosen in Settings is a small one (the folder batch asks
+    /// too). Judged by its size, not by where it runs (9 Dec 2026, Frode:
+    /// Qwen 3.5 122B on this Mac was called small): Apple's built-in model
+    /// is; one of Origami's own is when it is below the 35B; a model on
+    /// this Mac or the local network (Ollama) is when its name says fewer
+    /// than 30 billion parameters, or says no size at all; a model online
+    /// is not.
     static var selectedModelIsLimited: Bool {
         let id = OrigamiLLM.shared.selectedID
-        if id == "apple" || id.hasPrefix("local|") { return true }
+        if id == "apple" { return true }
+        if id.hasPrefix(OrigamiLLM.localPrefix) {
+            let choice = LocalModelChoice.ladder.first { OrigamiLLM.localID($0) == id }
+            return (choice?.minRAMGB ?? 0) < 32
+        }
         guard id.hasPrefix("endpoint|") else { return false }
-        let base = id.split(separator: "|").dropFirst().first.map(String.init) ?? ""
+        let parts = id.split(separator: "|", maxSplits: 2).map(String.init)
+        let base = parts.count > 1 ? parts[1] : ""
         let host = URL(string: base)?.host?.lowercased() ?? ""
-        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local")
+        let nearby = host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local")
             || host.hasPrefix("192.168.") || host.hasPrefix("10.")
+        guard nearby else { return false }
+        let name = parts.count > 2 ? parts[2] : ""
+        return (parameterBillions(in: name) ?? 0) < 30
+    }
+
+    /// The size a model's name gives, in billions: "qwen3:32b" 32,
+    /// "llama3.3:70b-instruct" 70, "mixtral:8x22b" 176, "gemma3:27b" 27.
+    static func parameterBillions(in name: String) -> Double? {
+        let lower = name.lowercased()
+        guard let match = lower.range(of: #"(\d+x)?\d+(\.\d+)?b(?![a-z])"#, options: .regularExpression)
+        else { return nil }
+        let token = String(lower[match].dropLast())
+        let pieces = token.split(separator: "x").compactMap { Double($0) }
+        return pieces.count == 2 ? pieces[0] * pieces[1] : pieces.first
     }
 
     private func report(_ text: String, _ fraction: Double) {
