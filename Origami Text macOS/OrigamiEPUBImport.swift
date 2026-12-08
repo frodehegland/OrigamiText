@@ -467,6 +467,21 @@ nonisolated enum OrigamiEPUBImporter {
             capturedFootnotes += part.read.footnotes
         }
         guard !body.isEmpty else { throw OrigamiEPUBImportError.missingContent }
+        // The package's declared cover (8 Dec 2026, Frode: an Author cover did
+        // not show): kept as the asset "cover", which the reading view's
+        // header finds — a book read from its imported draft has no
+        // unpacked folder to look in, and a cover is not a figure of the
+        // text, so it was never imported.
+        if !bodyAssets.contains(where: { $0.id == "cover" }),
+           let href = declaredCoverHref(inOPF: opf),
+           let data = source.entry(joinedPath(opfDirectory, href)) ?? source.entry(href), !data.isEmpty {
+            let found = (href as NSString).pathExtension.lowercased()
+            let ext = found.isEmpty ? "jpg" : found
+            bodyAssets.append(LiquidDoc.Asset(
+                id: "cover", filename: "cover." + ext,
+                mediaType: LiquidDoc.mediaType(forExtension: ext),
+                dataBase64: data.base64EncodedString(), alt: "Cover"))
+        }
         body = applyingQuoteLinks(dictionaries(visualMeta?["links"]), to: body)
         // A plain book's tables, drawn as grids rather than pipe text —
         // wherever the records did not already describe the table.
@@ -1819,8 +1834,15 @@ nonisolated enum OrigamiEPUBImporter {
             contentsOf: folder.appendingPathComponent("META-INF/container.xml"), encoding: .utf8))
             .flatMap { firstCapture(in: $0, pattern: "full-path=\"([^\"]+)\"") } ?? "package.opf"
         guard let opf = try? String(contentsOf: folder.appendingPathComponent(opfSubpath),
-                                    encoding: .utf8) else { return nil }
-        let opfDirectory = (opfSubpath as NSString).deletingLastPathComponent
+                                    encoding: .utf8),
+              let href = declaredCoverHref(inOPF: opf) else { return nil }
+        return joinedPath((opfSubpath as NSString).deletingLastPathComponent, href)
+    }
+
+    /// The declared cover's href as the package document writes it
+    /// (relative to the package document), unescaped — see
+    /// `coverImagePath(inUnpackedFolder:)` for the order it is looked for in.
+    static func declaredCoverHref(inOPF opf: String) -> String? {
         struct Item { let id: String; let href: String; let type: String; let properties: String }
         let items: [Item] = captures(in: opf, pattern: "<item\\s[^>]*>").compactMap { tag in
             guard let href = firstCapture(in: tag, pattern: "href=[\"']([^\"']+)") else { return nil }
@@ -1837,7 +1859,7 @@ nonisolated enum OrigamiEPUBImporter {
             ?? images.first { $0.id.localizedCaseInsensitiveContains("cover")
                 || $0.href.localizedCaseInsensitiveContains("cover") }
         guard let chosen else { return nil }
-        return joinedPath(opfDirectory, chosen.href.removingPercentEncoding ?? chosen.href)
+        return chosen.href.removingPercentEncoding ?? chosen.href
     }
 
     /// A print page the book records: its label (as printed — "12",
