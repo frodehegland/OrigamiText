@@ -17,6 +17,13 @@
 //  once the book is on its shelf, and its Depth offers Based on: Time or
 //  Who is talking.
 //
+//  Checked the moment the folder is chosen (9 Dec 2026, Frode: "show the
+//  warning before processing … the user will likely leave the computer"):
+//  each EPUB's own identity is read, so a file whose name matches a
+//  library book that is another work is named at once and left out —
+//  its depth would land on the wrong paragraphs — and books analysed
+//  before are marked, to skip or analyse again.
+//
 //  Parse references: the import now reads author–date references as
 //  Author does (AuthorDateReferences) beside numbered ones, so every book
 //  read here has its citations live; chosen, the library's own copies of
@@ -40,6 +47,8 @@ final class DepthBatchJob {
             case time(Double)
             case done
             case failed(String)
+            /// Left out before the run: why.
+            case skipped(String)
         }
         let id: URL
         var title: String
@@ -52,6 +61,36 @@ final class DepthBatchJob {
         /// References the import found in it.
         var references = 0
         var timeNote: String?
+        /// The library book of the same folder name that is another work —
+        /// its title; this file is left out.
+        var collision: String?
+        /// Both depths were made for it before, on this Mac.
+        var analysedBefore = false
+    }
+
+    /// What to do with books analysed before. Remembered.
+    enum Again: String, CaseIterable, Identifiable {
+        case skip
+        case analyse
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .skip: String(localized: "Skip Books Already Analysed")
+            case .analyse: String(localized: "Analyse Them Again")
+            }
+        }
+    }
+    var again = Again(rawValue: UserDefaults.standard.string(forKey: "DepthBatchAgain") ?? "") ?? .skip {
+        didSet { UserDefaults.standard.set(again.rawValue, forKey: "DepthBatchAgain") }
+    }
+    /// True while the folder's books are being checked, before any run.
+    private(set) var isChecking = false
+
+    var collisions: [Item] { items.filter { $0.collision != nil } }
+    var analysedBefore: [Item] { items.filter { $0.analysedBefore && $0.collision == nil } }
+    /// The books a run would take.
+    var toAnalyse: [Item] {
+        items.filter { $0.collision == nil && !(again == .skip && $0.analysedBefore) && $0.stage != .done }
     }
 
     private(set) var folder: URL?
@@ -68,7 +107,7 @@ final class DepthBatchJob {
 
     // MARK: Choosing
 
-    func chooseFolder() {
+    func chooseFolder(model: AppModel) {
         guard !isRunning else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -81,6 +120,56 @@ final class DepthBatchJob {
         finishedNote = nil
         items = Self.epubs(in: url).map {
             Item(id: $0, title: $0.deletingPathExtension().lastPathComponent, folder: Self.folderName(for: $0))
+        }
+        check(model: model)
+    }
+
+    /// Before any run: each file's own identity and title, read from its
+    /// package (metadata only), against the library book of its folder
+    /// name; and whether both depths were made for it before.
+    private func check(model: AppModel) {
+        guard let folder else { return }
+        isChecking = true
+        let urls = items.map(\.id)
+        let library = Dictionary(model.epubRecords.map { ($0.folder, $0) }, uniquingKeysWith: { first, _ in first })
+        Task {
+            defer { isChecking = false }
+            let read = await Task.detached(priority: .userInitiated) { () -> [URL: (id: String, identity: String, title: String)] in
+                let scoped = folder.startAccessingSecurityScopedResource()
+                defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                var out: [URL: (id: String, identity: String, title: String)] = [:]
+                for url in urls {
+                    let working = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("OrigamiDepthBatch", isDirectory: true)
+                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    defer { try? FileManager.default.removeItem(at: working) }
+                    guard let unpacked = try? OrigamiEPUBImporter.unpack(at: url, into: working) else { continue }
+                    let meta = OrigamiEPUBImporter.importMetadata(inUnpackedFolder: working)
+                    let name = url.deletingPathExtension().lastPathComponent
+                    let identity = LiquidDoc.identityKeyID(inFileName: name) ?? name
+                    out[url] = (meta.origamiID ?? identity, identity, unpacked.title)
+                }
+                return out
+            }.value
+            guard self.folder == folder else { return }
+            for index in items.indices {
+                let url = items[index].id
+                if let found = read[url] {
+                    items[index].title = found.title
+                    // The same folder name, another work: not this book.
+                    if let shelved = library[items[index].folder],
+                       shelved.id != found.id, shelved.id != found.identity {
+                        items[index].collision = shelved.title
+                        items[index].stage = .skipped(String(localized: "Another book in the library has this name"))
+                    }
+                }
+                let local = DepthAnalysisJob.localFolder
+                let folderName = items[index].folder
+                items[index].analysedBefore = [DepthBasis.quotes, .time].allSatisfy {
+                    FileManager.default.fileExists(atPath: local.appendingPathComponent(
+                        DepthSidecar.analysisFileName(book: folderName, basis: $0)).path)
+                }
+            }
         }
     }
 
@@ -110,7 +199,8 @@ final class DepthBatchJob {
     // MARK: Running
 
     func start(model: AppModel) {
-        guard !isRunning, let folder, !items.isEmpty else { return }
+        guard !isRunning, !isChecking, let folder, !toAnalyse.isEmpty else { return }
+        let chosen = Set(toAnalyse.map(\.id))
         isRunning = true
         finishedNote = nil
         let community = model.index.folderURL
@@ -130,7 +220,7 @@ final class DepthBatchJob {
             var refreshed = 0
             for index in items.indices {
                 if Task.isCancelled { break }
-                guard items[index].stage != .done else { continue }
+                guard chosen.contains(items[index].id) else { continue }
                 await analyse(index, community: community)
                 // The library's own copy read again, with its references.
                 if refresh, model.epubRecords.contains(where: { $0.folder == items[index].folder }) {
@@ -139,11 +229,11 @@ final class DepthBatchJob {
                 }
             }
             if refreshed > 0 { model.rebuildEPUBIndex() }
-            let done = items.filter { $0.stage == .done }.count
+            let done = items.filter { chosen.contains($0.id) && $0.stage == .done }.count
             let failed = items.filter { if case .failed = $0.stage { true } else { false } }.count
             finishedNote = Task.isCancelled
                 ? String(localized: "Stopped. Start again to go on from where it stopped.")
-                : String(format: String(localized: "%d of %d books given both depths%@."), done, items.count,
+                : String(format: String(localized: "%d of %d books given both depths%@."), done, chosen.count,
                          failed > 0 ? String(format: String(localized: "; %d need another try"), failed) : "")
         }
     }
@@ -244,9 +334,10 @@ struct DepthBatchView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Choose Folder…") { job.chooseFolder() }
+                Button("Choose Folder…") { job.chooseFolder(model: model) }
                     .disabled(job.isRunning)
             }
+            warnings
             Toggle("Parse references, as Author does, and read the library's copies again", isOn: $job.parseReferences)
                 .disabled(job.isRunning)
                 .help("Numbered and author–date citations become live citations. Every book read here has them; chosen, the library's own copies of these books are read again at the end, so its readers show them now.")
@@ -278,15 +369,49 @@ struct DepthBatchView: View {
                 Spacer()
                 if job.isRunning {
                     Button("Stop") { job.stop() }
+                } else if job.isChecking {
+                    ProgressView().controlSize(.small)
+                    Text("Checking the books…").foregroundStyle(.secondary)
                 } else {
-                    Button("Analyse \(job.items.count) Books") { job.start(model: model) }
+                    Button("Analyse \(job.toAnalyse.count) Books") { job.start(model: model) }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(job.items.isEmpty)
+                        .disabled(job.toAnalyse.isEmpty)
                 }
             }
         }
         .padding(20)
         .frame(minWidth: 720, minHeight: 520)
+    }
+
+    /// Everything the run would meet, said before it starts — the reader
+    /// is likely to leave the Mac to it.
+    @ViewBuilder
+    private var warnings: some View {
+        @Bindable var job = job
+        if !job.collisions.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("\(job.collisions.count) of these files share a name with another book in the library, and will be left out: their depth would land on that book's paragraphs. Rename the file to analyse it.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                ForEach(job.collisions) { item in
+                    Text("\(item.id.lastPathComponent) — the library's “\(item.collision ?? "")”")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 26)
+                }
+            }
+        }
+        if !job.analysedBefore.isEmpty {
+            HStack {
+                Text("\(job.analysedBefore.count) books were given both depths before.")
+                Picker("Books analysed before", selection: $job.again) {
+                    ForEach(DepthBatchJob.Again.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .disabled(job.isRunning)
+            }
+        }
     }
 
     private func row(_ item: DepthBatchJob.Item) -> some View {
@@ -301,8 +426,14 @@ struct DepthBatchView: View {
             Spacer()
             mark("Who is talking", made: item.madeQuotes)
             mark(item.timeNote.map { "Time (\($0))" } ?? "Time", made: item.madeTime)
-            stage(item.stage)
-                .frame(width: 150, alignment: .trailing)
+            Group {
+                if item.stage == .waiting, item.analysedBefore, job.again == .skip {
+                    Text("Analysed before").foregroundStyle(.secondary)
+                } else {
+                    stage(item.stage)
+                }
+            }
+            .frame(width: 150, alignment: .trailing)
         }
     }
 
@@ -321,6 +452,7 @@ struct DepthBatchView: View {
         case .time(let fraction): ProgressView(value: fraction) { Text("Time") }.controlSize(.small)
         case .done: Text("Done").foregroundStyle(.green)
         case .failed(let why): Text(why).foregroundStyle(.red).lineLimit(2).help(why)
+        case .skipped(let why): Text("Left out").foregroundStyle(.orange).help(why)
         }
     }
 }
