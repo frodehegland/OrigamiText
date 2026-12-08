@@ -530,6 +530,21 @@ final class ReadingDepthRoom {
         let entities = DepthOverviewRenderer.make(overview, text: text)
         content.addChild(entities.root)
         overviewEntities = entities
+        // Each layer titled in the space (8 Dec 2026, Frode): its name in
+        // its colour just above the Overview's top edge, at its own depth —
+        // spread apart along the edge so near and far never cover each
+        // other. On the layer, so spread, focus and Show / Hide carry it.
+        let titled = text.layers.filter { entities.layers.indices.contains($0.index) && entities.layers[$0.index] != nil }
+        for (slot, layer) in titled.enumerated() {
+            guard let entity = entities.layers[layer.index] else { continue }
+            let title = Entity()
+            title.name = "depth.layer.title"
+            title.components.set(ViewAttachmentComponent(rootView: DepthLayerTitle(layer: layer)))
+            let step = DepthOverviewLayout.width / Float(max(titled.count, 1))
+            title.position = [-DepthOverviewLayout.width / 2 + step * (Float(slot) + 0.5),
+                              DepthOverviewLayout.height / 2 + 0.014, 0.001]
+            entity.addChild(title)
+        }
 
         let input = Entity()
         input.components.set(ViewAttachmentComponent(rootView: DepthSurfaceInput(

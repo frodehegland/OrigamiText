@@ -78,6 +78,9 @@ nonisolated struct DepthText: Sendable {
     let layers: [DepthLayer]
     /// The layer on the text plane: ghost marks and margin addresses go there.
     let planeLayer: Int
+    /// The main wall: the record's default layer, the one most of the text
+    /// stands in (mid-grey). Picked elements' sentences stand just before it.
+    let mainLayer: Int
     let suggestedSpread: Float
     let sections: [DepthSection]
     /// Whether the book carries a depth record at all.
@@ -364,7 +367,7 @@ extension DepthText {
 
         return DepthText(docID: docID, axisName: record?.axis?.name ?? "Depth",
                          behind: record?.axis?.behind ?? "Behind", front: record?.axis?.front ?? "In front",
-                         about: record?.about ?? "", layers: layers, planeLayer: planeLayer,
+                         about: record?.about ?? "", layers: layers, planeLayer: planeLayer, mainLayer: plane ?? planeLayer,
                          suggestedSpread: record == nil ? 0 : DepthGeometry.defaultSpread,
                          sections: sections, hasRecord: record != nil, isDraft: record?.draft == true,
                          issues: issues, isTimeBased: isTimeBased(record))

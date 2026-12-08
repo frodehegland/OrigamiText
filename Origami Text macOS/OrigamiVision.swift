@@ -1858,6 +1858,30 @@ final class VisionModel {
         let text: String
         let year: Int?
         let record: EPUBRecord?
+        /// Where the work can be read when the library lacks it: its DOI's
+        /// page, else its own URL (8 Dec 2026).
+        var link: URL? = nil
+        /// The reading's paragraphs that cite it, in order.
+        var paragraphIDs: [String] = []
+    }
+
+    /// The cited work chosen behind each reading (8 Dec 2026, Frode: "show
+    /// lines connecting them to where they appear in the document when
+    /// selected"), by reading; one at a time.
+    var behindSelection: [String: String] = [:]
+    /// The paragraphs whose place on the page the chosen work's lines need,
+    /// by reading — they report it, as Transpoint's do.
+    var behindReport: [String: Set<String>] = [:]
+
+    /// A cited work behind a reading chosen, or chosen again to let go.
+    func toggleBehindSelection(docID: String, citation: BehindCitation) {
+        if behindSelection[docID] == citation.id {
+            behindSelection[docID] = nil
+            behindReport[docID] = nil
+        } else {
+            behindSelection[docID] = citation.id
+            behindReport[docID] = Set(citation.paragraphIDs)
+        }
     }
 
     /// Every reference of a reading with its year and its library book —
@@ -1878,6 +1902,12 @@ final class VisionModel {
                                uniquingKeysWith: { first, _ in first })
         let byTitle = Dictionary(epubRecords.map { (key($0.title), $0) }, uniquingKeysWith: { first, _ in first })
         let references = document(docID)?.references ?? []
+        // Each reference's citing paragraphs, read once: `[cite:key]` in the
+        // text (numbered references become these at import).
+        var citing: [String: [String]] = [:]
+        for paragraph in document(docID)?.body ?? [] where paragraph.text.contains("[cite") {
+            for key in Transpoint.citationKeys(in: paragraph.text) { citing[key, default: []].append(paragraph.id) }
+        }
         return expandReferences(of: docID).enumerated().compactMap { index, item in
             guard references.indices.contains(index) else { return nil }
             let reference = references[index]
@@ -1889,7 +1919,11 @@ final class VisionModel {
             }
             // A reading never stands behind itself.
             if record?.id == docID { record = nil }
-            return BehindCitation(id: item.id, text: item.text, year: year, record: record)
+            let doi = fields["doi"].map(cleanDOI).flatMap { $0.isEmpty ? nil : URL(string: "https://doi.org/" + $0) }
+            let url = fields["url"].flatMap { URL(string: $0.trimmingCharacters(in: .whitespaces)) }
+                .flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
+            return BehindCitation(id: item.id, text: item.text, year: year, record: record,
+                                  link: doi ?? url, paragraphIDs: citing[reference.id] ?? [])
         }
     }
 
@@ -5949,19 +5983,15 @@ struct VisionVolumeToolbar: View {
         }
     }
 
-    /// The room's row: Documents first and Ask last; between them the
+    /// The room's row: Room first and Ask last; between them the
     /// keyword, the zones, and the arranging — Select All, Layout,
     /// Shapes — then where the room stands: Volume (All, or one).
     private var roomRow: some View {
         HStack(spacing: 40) {
             // No `<` to fold the bar any more (15 Nov 2026): the arm's
             // Hide Toolbar chit shows and hides it.
-            // Back to the document chooser: the library, where another
-            // journal, volume or series is chosen (the arm's Documents
-            // chip, now the arm chips are away).
-            // Library (19 Nov 2026, Frode; was Documents).
-            Button("Library") { openWindow(id: "library") }
-                .help("Choose another journal, volume or series")
+            // No Library here (8 Dec 2026, Frode): the arm's Documents
+            // chit opens it.
             // Room (19 Nov 2026, Frode): the physical room and the panels.
             roomMenu
             // Contents (19 Nov 2026, Frode): which of the volume's zones stand
@@ -8898,7 +8928,8 @@ struct VisionReaderView: View {
         // room where it stands on the page, so its lines meet it as
         // the page scrolls.
         .background {
-            if model.transpointReport[docID]?.contains(paragraph.id) == true {
+            if model.transpointReport[docID]?.contains(paragraph.id) == true
+                || model.behindReport[docID]?.contains(paragraph.id) == true {
                 Color.clear
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .named(FigureGeometry.pageSpace))
@@ -12296,6 +12327,32 @@ struct BehindCitationCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .hoverEffect(.highlight)
             .modifier(ExpandDrag(onDrag: onDrag))
+    }
+}
+
+/// A Citations Behind card, chosen and opened by hand (8 Dec 2026, Frode):
+/// a pinch chooses it — its lines run to where the reading cites it — and
+/// pinched again lets it go; a double pinch opens the work itself, when
+/// there is one to open. Chosen, it wears the citation lines' colour.
+struct BehindCitationChoice: ViewModifier {
+    let model: VisionModel
+    let docID: String
+    let citation: VisionModel.BehindCitation
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        let chosen = model.behindSelection[docID] == citation.id
+        let canOpen = citation.record != nil || citation.link != nil
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(Color(uiColor: XRColourRoles.citationLine.uiColor), lineWidth: chosen ? 3 : 0)
+            }
+            .onTapGesture(count: 2) { if canOpen { open() } }
+            .onTapGesture { model.toggleBehindSelection(docID: docID, citation: citation) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(canOpen ? "Pinch to show where it is cited; pinch twice to open it"
+                                       : "Pinch to show where it is cited")
     }
 }
 

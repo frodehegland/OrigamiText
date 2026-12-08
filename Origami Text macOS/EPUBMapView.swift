@@ -2308,14 +2308,10 @@ struct EPUBMapView: View {
            // the cube's foot); Done while editing.
            ArmMenu.Chip(id: EPUBMapView.editCubeChipID, title: "Edit Cube", side: .left,
                         underside: EPUBMapView.toolbarChipUnderside),
-           // Liquid Space (6 Dec 2026, Frode): always worn, wherever the
-           // reader is — the Tray, from reading or from the room.
-           ArmMenu.Chip(id: EPUBMapView.liquidSpaceChipID, title: "Liquid Space", side: .left,
-                        underside: EPUBMapView.toolbarChipUnderside),
-           // Find Data (7 Dec 2026, Frode: "the user needs to be able to
-           // load almost any data"): always worn, beside Liquid Space.
-           ArmMenu.Chip(id: EPUBMapView.findDataChipID, title: "Find Data", side: .left,
-                        underside: EPUBMapView.toolbarChipUnderside),
+           // Liquid Space and Find Data are off the arm for now (8 Dec
+           // 2026, Frode); their chits' ids and acts stay, ready to come
+           // back as ArmMenu.Chip(id: EPUBMapView.liquidSpaceChipID,
+           // title: "Liquid Space", …) and (…findDataChipID, "Find Data").
            // Open Interatlas (5 Dec 2026, Frode: "on the users arm when the
            // globe is shown"), after Edit, only while a cube is a Globe.
            ArmMenu.Chip(id: EPUBMapView.openInteratlasChipID, title: "Open Interatlas", side: .left,
@@ -3436,6 +3432,11 @@ struct EPUBMapView: View {
                                                  references: model.referencedReadings.contains(docID))
                         readerPanels.setCitationsBehind(docID: docID,
                                                         on: model.citationsBehindReadings.contains(docID))
+                        // Put away: its chosen work is let go, and its lines.
+                        if !model.citationsBehindReadings.contains(docID), model.behindSelection[docID] != nil {
+                            model.behindSelection[docID] = nil
+                            model.behindReport[docID] = nil
+                        }
                     }
                 }))
             // A piece corrected, or a zone shown or put away: the room
@@ -4798,6 +4799,16 @@ struct EPUBMapView: View {
                 return citations.map { citation in
                     // Unknown year: the middle distance.
                     let age = citation.year.map { Float(newest - $0) / span } ?? 0.5
+                    // A double pinch opens the work (8 Dec 2026, Frode):
+                    // the library's book as a reading, else its DOI or URL.
+                    let open = {
+                        if let record = citation.record {
+                            openReading(docID: record.id, title: record.title)
+                        } else if let link = citation.link {
+                            UIApplication.shared.open(link)
+                        }
+                    }
+                    let choice = BehindCitationChoice(model: model, docID: docID, citation: citation, open: open)
                     if let record = citation.record {
                         var item = items.first(where: { $0.id == record.id }) ?? EPUBMapItem(
                             id: record.id, title: record.title, author: record.author,
@@ -4806,6 +4817,7 @@ struct EPUBMapView: View {
                         item.isSelected = false
                         let face = ReaderPanels.ExpandCard(id: citation.id, size: CGSize(width: 140, height: 110)) { actions in
                             AnyView(cardFace(for: item, withAbstract: false)
+                                .modifier(choice)
                                 .modifier(ExpandDrag(onDrag: actions.drag)))
                         }
                         // The map's faces are drawn at the crisp factor and
@@ -4813,10 +4825,20 @@ struct EPUBMapView: View {
                         return (face, age, 1.36 / Float(Self.crisp))
                     }
                     let card = ReaderPanels.ExpandCard(id: citation.id, size: BehindCitationCard.size) { actions in
-                        AnyView(BehindCitationCard(text: citation.text, onDrag: actions.drag))
+                        AnyView(BehindCitationCard(text: citation.text, onDrag: actions.drag).modifier(choice))
                     }
                     return (card, age, 1)
                 }
+            }
+            // The chosen cited work's lines (8 Dec 2026): its card, and the
+            // passages citing it as they stand on the page.
+            readerPanels.behindLink = { [model] docID in
+                guard let id = model.behindSelection[docID],
+                      let page = model.figureGeometry.size(ofPage: docID) else { return nil }
+                let frames = (model.behindReport[docID] ?? []).compactMap {
+                    model.transpointGeometry.frame(document: docID, paragraph: $0)
+                }
+                return (id, frames, page)
             }
             readerPanels.isScaling = { [model] docID in model.scalingReadings.contains(docID) }
             // Done ends Scale (4 Dec 2026, Frode: "add a 'Done' button
@@ -16807,6 +16829,7 @@ final class ReaderPanels {
             MainActor.assumeIsolated {
                 self?.snapFlatPanels()
                 self?.layEndnoteLines()
+                self?.layBehindLines()
                 self?.showFacingSides()
             }
         }
@@ -16833,6 +16856,74 @@ final class ReaderPanels {
                 let show = (face.name == "front") == facing
                 if face.isEnabled != show { face.isEnabled = show }
             }
+        }
+    }
+
+    // MARK: A chosen cited work's lines (8 Dec 2026, Frode)
+
+    /// What the lines read each frame: a reading's chosen cited work (its
+    /// card's id), the frames of the passages citing it on the page, and
+    /// the page's size — in the page's points. Set by the room.
+    var behindLink: (_ docID: String) -> (cardID: String, passages: [CGRect], page: CGSize)? = { _ in nil }
+    private var behindLines: [String: [ModelEntity]] = [:]
+
+    /// From the chosen card's foot to the start of each passage citing it,
+    /// following the page as it scrolls and the card as it is carried. A
+    /// passage scrolled out of the page has no line; with none in view (or
+    /// a page that cannot say where its passages are) one line runs to the
+    /// page's top edge, so the choice still shows.
+    private func layBehindLines() {
+        for (docID, root) in roots {
+            var used = 0
+            defer {
+                for (index, line) in (behindLines[docID] ?? []).enumerated() where index >= used {
+                    line.isEnabled = false
+                }
+            }
+            guard let link = behindLink(docID), let page = pages[docID], link.page.width > 1,
+                  let card = expanded[docID + "|behind"]?.first(where: { $0.name == "expand." + link.cardID }),
+                  card.parent != nil else { continue }
+            let width = page.visualBounds(relativeTo: page).extents.x
+            guard width.isFinite, width > 0.01 else { continue }
+            let perPoint = width / Float(link.page.width)
+            let cardBounds = card.visualBounds(relativeTo: card)
+            let foot = cardBounds.min.y.isFinite ? cardBounds.min.y : 0
+            let from = card.convert(position: [0, foot, 0], to: nil)
+            var ends: [SIMD3<Float>] = []
+            for frame in link.passages {
+                let y = frame.minY + 14
+                guard y > 0, y < link.page.height else { continue }
+                let x = max(frame.minX, 0)
+                ends.append(root.convert(position: [Float(x - link.page.width / 2) * perPoint,
+                                                     Float(link.page.height / 2 - y) * perPoint, 0.004], to: nil))
+            }
+            if ends.isEmpty {
+                ends.append(root.convert(position: [0, Float(link.page.height / 2) * perPoint, 0], to: nil))
+            }
+            for to in ends {
+                let line: ModelEntity
+                if used < behindLines[docID, default: []].count {
+                    line = behindLines[docID]![used]
+                } else {
+                    var ink = UnlitMaterial(color: XRColourRoles.citationLine.uiColor)
+                    ink.blending = .transparent(opacity: 0.9)
+                    line = ModelEntity(mesh: .generateCylinder(height: 1, radius: 0.0012), materials: [ink])
+                    content?.add(line)
+                    behindLines[docID, default: []].append(line)
+                }
+                used += 1
+                let span = to - from
+                let length = simd_length(span)
+                guard length > 0.005 else { line.isEnabled = false; continue }
+                line.isEnabled = true
+                line.position = (from + to) / 2
+                line.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: span / length)
+                line.scale = SIMD3<Float>(1, length, 1)
+            }
+        }
+        for (docID, lines) in behindLines where roots[docID] == nil {
+            lines.forEach { $0.removeFromParent() }
+            behindLines[docID] = nil
         }
     }
 
@@ -17908,9 +17999,11 @@ final class ReaderPanels {
     var behindCards: (_ docID: String) -> [(card: ExpandCard, age: Float, scale: Float)] = { _ in [] }
 
     /// Citations Behind on or off for a reading: its cited works stand behind
-    /// the page, in rows across twice the page's breadth, each further back
-    /// the older it is — the newest 35 cm behind, the oldest two and a half
-    /// metres — so a glance past the page reads how far back its sources go.
+    /// the page, in rows across twice the page's breadth rising from just
+    /// above its top edge (8 Dec 2026, Frode: "make them higher up"), each
+    /// further back the older it is — the newest 35 cm behind, the oldest
+    /// two and a half metres — so a glance past the page reads how far back
+    /// its sources go.
     /// Each is carried like any Expand card. (More room behind since 6 Dec
     /// 2026, Frode: "the cited documents should have more space behind the
     /// document" — was a third wider than the page, 10 cm to 1.5 m back.)
@@ -17919,6 +18012,7 @@ final class ReaderPanels {
         guard let root = roots[docID] else { return }
         if !on {
             expanded.removeValue(forKey: key)?.forEach { $0.removeFromParent() }
+            behindLines.removeValue(forKey: docID)?.forEach { $0.removeFromParent() }
             return
         }
         guard expanded[key] == nil else { return }
@@ -17934,7 +18028,8 @@ final class ReaderPanels {
         for (index, entry) in cards.enumerated() {
             let column = index % columns, row = index / columns
             let x = columns == 1 ? 0 : (Float(column) / Float(columns - 1) - 0.5) * spanX
-            let y = top - 0.04 - Float(row % 5) * 0.22
+            // Above the page, row on row upward, clear of its words.
+            let y = top + 0.1 + Float(row % 5) * 0.16
             let z = -(0.35 + entry.age * 2.15)
             // Read from behind too (6 Dec 2026, Frode: "needs to be readable
             // from the back as well"): a face each way.

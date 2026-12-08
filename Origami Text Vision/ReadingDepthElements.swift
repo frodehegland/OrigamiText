@@ -238,7 +238,10 @@ struct DepthElementsSidePanel: View {
                 EmptyView()
             }
         }
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 22), displayMode: parts.isEmpty && !(side == .bottom && elements.analysis == nil) ? .never : .always)
+        // Much more see-through than glass, its elements as they were,
+        // and a hairline of white round it (8 Dec 2026, Frode).
+        .background(RoundedRectangle(cornerRadius: 22).fill(Color.black.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color.white.opacity(0.85), lineWidth: 0.75))
         .opacity(parts.isEmpty && !(side == .bottom && elements.analysis == nil) ? 0 : 1)
         .allowsHitTesting(!parts.isEmpty)
     }
@@ -341,9 +344,11 @@ struct DepthElementsEditPanel: View {
 /// their strokes (8 Dec 2026, Frode: "the elements chosen from one of the
 /// panels needs to replace the line representing the text and not appear
 /// in front … and only be twice the height of the placeholder lines").
-/// Each word stands where its stroke was, on its own layer — so spread,
-/// focus and Show / Hide carry it — twice the strokes' height, narrowed
-/// where it would run into the next word. Only the element's own words
+/// Each word stands where its stroke was, twice the strokes' height,
+/// all on one baseline and narrowed evenly to the strokes' measure; the
+/// words all 1 cm in front of the main wall (8 Dec 2026, Frode: "make
+/// any shown text be 1cm in front of the main wall"), so spread, focus and
+/// Show / Hide of that layer carry them. Only the element's own words
 /// coloured, the rest white. Small until the view is made large.
 @MainActor
 enum DepthElementSentences {
@@ -356,8 +361,8 @@ enum DepthElementSentences {
         let word: Int
     }
 
-    /// One word written: its entity (placed in its layer's space) and its
-    /// layer.
+    /// One word written: its entity (placed in its layer's space) and the
+    /// layer it stands before — the main wall.
     struct Standing {
         let entity: Entity
         let layer: Int
@@ -368,6 +373,9 @@ enum DepthElementSentences {
         let plain = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
         return plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: size) } ?? plain
     }
+
+    /// How far in front of the main wall the words stand, in metres.
+    static let forward: Float = 0.01
 
     static func make(picks: [DepthElements.Pick], text: DepthText, layout: DepthOverviewLayout,
                      colour: (String) -> UIColor) -> (standing: [Standing], replaced: Set<WordKey>) {
@@ -406,6 +414,20 @@ enum DepthElementSentences {
             return made
         }
         let plain = UIColor(white: 0.95, alpha: 1)
+        // One baseline for every word: placed by the font's own measure,
+        // never by a word's ink (which rises and falls with its letters).
+        // Its x-height is centred where the strokes ran.
+        let reference = MeshResource.generateText("x", extrusionDepth: 0.00005, font: plainFont).bounds
+        let baselineY = -layout.strokeHeight / 2 - (reference.min.y + reference.max.y) / 2
+        // One narrowing for every word: the font's mean letter to the
+        // strokes' letter unit, so the text keeps the strokes' measure
+        // evenly instead of word by word.
+        let alphabet = MeshResource.generateText("the quick brown fox jumps over a lazy dog",
+                                                 extrusionDepth: 0.00005, font: plainFont).bounds
+        // 33 letters and 8 spaces, a space about half a letter.
+        let perLetter = alphabet.extents.x / 37
+        let squeeze = perLetter > 0 ? min(1, layout.letterUnit / perLetter) : 1
+        let gap = layout.letterUnit * DepthOverviewLayout.wordGapLetters
 
         for key in order {
             guard layout.wordStrokes.indices.contains(key.section) else { continue }
@@ -429,16 +451,14 @@ enum DepthElementSentences {
                 }
                 let bounds = mesh.bounds
                 guard bounds.extents.x > 0 else { continue }
-                // Narrowed to the stroke's width when wider, so words
-                // never run into each other.
-                let squeeze = min(1, stroke.width / bounds.extents.x)
+                // The even narrowing, and a little more only where a long
+                // word would reach into the next.
+                let fit = min(squeeze, (stroke.width + gap * 0.8) / bounds.extents.x)
                 let glyphs = ModelEntity(mesh: mesh, materials: [material(tint ?? plain)])
                 glyphs.name = "depth.sentence.word"
-                glyphs.scale = [squeeze, 1, 1]
-                glyphs.position = [stroke.x - bounds.min.x * squeeze,
-                                   stroke.y - layout.strokeHeight / 2 - bounds.center.y,
-                                   0.0005]
-                made.append(Standing(entity: glyphs, layer: section.words[index].layer))
+                glyphs.scale = [fit, 1, 1]
+                glyphs.position = [stroke.x - bounds.min.x * fit, stroke.y + baselineY, forward]
+                made.append(Standing(entity: glyphs, layer: text.mainLayer))
             }
         }
         return (made, replaced)

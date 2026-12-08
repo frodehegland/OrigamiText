@@ -139,12 +139,29 @@ struct DepthSettingsButton: View {
     }
 }
 
+// MARK: - A layer's title
+
+/// A layer's name in the space, in its colour, over the Overview's top edge.
+struct DepthLayerTitle: View {
+    let layer: DepthLayer
+
+    var body: some View {
+        Text(layer.label)
+            .font(.system(size: 13, weight: .semibold, design: .serif))
+            .foregroundStyle(Color(cgColor: layer.color))
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.black.opacity(0.45)))
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - The controls
 
 /// Beside the stage: sections, focus, spread and the layers.
 struct DepthControlsPanel: View {
     @PhysicalMetric(from: .meters) private var pointsPerMeter = 1.0
-    @Environment(\.physicalMetrics) private var metrics
 
     private var room: ReadingDepthRoom { ReadingDepthRoom.shared }
 
@@ -177,17 +194,8 @@ struct DepthControlsPanel: View {
                 }
             }
             if room.isLoading { ProgressView("Laying out…") }
-            Capsule()
-                .fill(.white.opacity(0.55))
-                .frame(width: 160, height: 10)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-                .hoverEffect(.highlight)
-                .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .immersiveSpace)
-                    .onChanged { room.dragStage(by: depthRoomTravel($0.translation3D, metrics), ended: false) }
-                    .onEnded { room.dragStage(by: depthRoomTravel($0.translation3D, metrics), ended: true) })
-                .accessibilityLabel("Move Depth")
+            // No grab bar here (8 Dec 2026, Frode): the grab row under the
+            // stage carries Depth.
         }
         .padding(24)
         .frame(width: 0.4 * pointsPerMeter)
