@@ -132,7 +132,12 @@ nonisolated struct DepthRecord: Decodable, Sendable {
         let layer: String
     }
     struct Assignment: Decodable, Sendable {
-        let ref: String
+        /// The element's id; may be missing in a record made outside
+        /// Origami for a book whose paragraphs have none (9 Dec 2026).
+        let ref: String?
+        /// The element's opening words, exactly: found by them when `ref`
+        /// names no element.
+        let starts: String?
         let address: String?
         let layer: String
         let scope: String?
@@ -261,19 +266,68 @@ extension DepthText {
         var issues: [String] = []
         var elementAssignments: [String: DepthRecord.Assignment] = [:]
         var sectionAssignments: [String: DepthRecord.Assignment] = [:]
-        for assignment in record?.assignments ?? [] {
-            if assignment.scope == "section" {
-                sectionAssignments[assignment.ref] = assignment
-            } else {
-                elementAssignments[assignment.ref] = assignment
-            }
-        }
-        var used = Set<String>()
-
         /// An element's stable id: the part of `path#id` after the `#`.
         func ref(of paragraph: LiquidDoc.Paragraph) -> String {
             paragraph.id.split(separator: "#").last.map(String.init) ?? paragraph.id
         }
+
+        // An element named by its opening words (9 Dec 2026, Frode: a
+        // record Claude made for a Gutenberg book, whose paragraphs carry
+        // no ids): found reading on from the last one found, so a speaker's
+        // name that opens many paragraphs lands on the right one; failing
+        // that, anywhere.
+        func tokens(_ text: String) -> [String] {
+            text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        }
+        let bodyKeys = Set(body.map(ref(of:)))
+        let byOpening = (record?.assignments ?? []).filter { assignment in
+            assignment.scope != "section" && !(assignment.ref.map(bodyKeys.contains) ?? false)
+                && !(assignment.starts ?? "").isEmpty
+        }
+        var openingKeys: [Int: String] = [:]   // index in byOpening → element key
+        if !byOpening.isEmpty {
+            let openings = body.filter { $0.tableID == nil }.map { paragraph -> (key: String, tokens: [String]) in
+                var text = paragraph.text
+                if let markdown = LiquidDoc.markdownHeading(in: text) { text = markdown.text }
+                return (ref(of: paragraph), tokens(plain(text)))
+            }
+            var cursor = 0
+            var taken = Set<String>()
+            for (index, assignment) in byOpening.enumerated() {
+                let wanted = Array(tokens(assignment.starts ?? "").prefix(8))
+                guard !wanted.isEmpty else { continue }
+                func begins(_ at: Int) -> Bool {
+                    let have = openings[at].tokens
+                    let length = min(wanted.count, have.count)
+                    return length > 0 && !taken.contains(openings[at].key)
+                        && Array(have.prefix(length)) == Array(wanted.prefix(length))
+                        && (length == wanted.count || length == have.count)
+                }
+                if let found = (cursor..<openings.count).first(where: begins) ?? (0..<cursor).first(where: begins) {
+                    openingKeys[index] = openings[found].key
+                    taken.insert(openings[found].key)
+                    cursor = found + 1
+                }
+            }
+        }
+        var openingIndex = 0
+        for assignment in record?.assignments ?? [] {
+            var key = assignment.ref ?? ""
+            if assignment.scope != "section", !bodyKeys.contains(key), !(assignment.starts ?? "").isEmpty {
+                defer { openingIndex += 1 }
+                guard let found = openingKeys[openingIndex] else {
+                    issues.append("“\(assignment.starts ?? "")”: no paragraph begins so")
+                    continue
+                }
+                key = found
+            }
+            if assignment.scope == "section" {
+                sectionAssignments[key] = assignment
+            } else {
+                elementAssignments[key] = assignment
+            }
+        }
+        var used = Set<String>()
         func letters(_ ordinal: Int) -> String {
             var n = ordinal, out = ""
             while n > 0 {
@@ -357,8 +411,15 @@ extension DepthText {
                         issues.append("\(assignment.address ?? key): unknown layer “\(split.layer)”")
                         continue
                     }
+                    // Exactly, else with any run of spaces or line breaks
+                    // between its words (9 Dec 2026: a record made outside
+                    // Origami from the source's wrapped lines).
+                    let loose = split.at.split(whereSeparator: \.isWhitespace)
+                        .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "\\s+")
                     guard let range = text.range(of: split.at, range: searchFrom..<text.endIndex)
-                            ?? text.range(of: split.at) else {
+                            ?? text.range(of: split.at)
+                            ?? text.range(of: loose, options: .regularExpression, range: searchFrom..<text.endIndex)
+                            ?? text.range(of: loose, options: .regularExpression) else {
                         issues.append("\(assignment.address ?? key): phrase not found “\(split.at)”")
                         continue
                     }

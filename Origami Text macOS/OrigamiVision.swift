@@ -7340,10 +7340,19 @@ struct VisionReaderView: View {
     /// The chosen theme's paper, read in its light dress — a page held up
     /// in the room; nil for the room's glass.
     private var themePage: Color? {
-        readingTheme.map { $0.background(for: .light) ?? .white }
+        if seeThrough { return nil }
+        return readingTheme.map { $0.background(for: .light) ?? .white }
     }
 
+    /// Citations Behind (9 Dec 2026, Frode: "make the document fully
+    /// transparent so that the citations can be seen through, and show any
+    /// cited passages … like the analysis-deep but all the text remain"):
+    /// no glass and no paper, white words with a dark edge to read against
+    /// the room, every sentence that cites a work in the citation colour.
+    private var seeThrough: Bool { model.citationsBehindReadings.contains(docID) }
+
     private var readingScheme: ColorScheme {
+        if seeThrough { return .dark }
         if readingTheme != nil { return .light }
         // Focus keeps the pages' own look (19 Nov 2026, Frode): only the
         // rest of the room goes, never the reading's dress.
@@ -7498,7 +7507,9 @@ struct VisionReaderView: View {
                     themePage.ignoresSafeArea()
                 }
             }
-            .foregroundStyle(readingTheme?.textColor(for: .light) ?? .primary)
+            .foregroundStyle(seeThrough ? Color.white : (readingTheme?.textColor(for: .light) ?? .primary))
+            // Seen through to the works behind: a dark edge to every word.
+            .shadow(color: .black.opacity(seeThrough ? 0.9 : 0), radius: seeThrough ? 1.5 : 0)
             .environment(\.colorScheme, readingScheme)
             // Opening a reading no longer makes it the desk: the desk —
             // this document alone, every node stepped away — is entered
@@ -7851,7 +7862,7 @@ struct VisionReaderView: View {
         .background {
             if let themePage { RoundedRectangle(cornerRadius: 18).fill(themePage) }
         }
-        .glassBackgroundEffect(in: .rect(cornerRadius: 18), displayMode: themePage != nil ? .never : .always)
+        .glassBackgroundEffect(in: .rect(cornerRadius: 18), displayMode: themePage != nil || seeThrough ? .never : .always)
     }
 
     /// A Curved page's size in points.
@@ -7896,7 +7907,7 @@ struct VisionReaderView: View {
                         }
                     }
                     .glassBackgroundEffect(in: .rect(cornerRadius: 18),
-                                           displayMode: themePage != nil ? .never : .always)
+                                           displayMode: themePage != nil || seeThrough ? .never : .always)
                     // A page not yet unfolded lies folded back against the
                     // one before it, swinging open from that page's edge.
                     .rotation3DEffect(.degrees(index < foldOpen ? 0 : -88),
@@ -8651,6 +8662,7 @@ struct VisionReaderView: View {
                                                   appearance: readingScheme)
         out = painted(out, paragraphID: paragraph.id)
         if let focus = model.endnoteShelves[docID]?.focus { out = markingNote(focus, in: out, doc: doc) }
+        if seeThrough { out = markingCitingSentences(in: out) }
         if let concept = model.conceptShelves[docID]?.focus { out = markingConcept(concept, in: out) }
         // Landed on from the abstract: lit a moment.
         if abstractTarget == paragraph.id { out.backgroundColor = Color.accentColor.opacity(0.22) }
@@ -8661,6 +8673,36 @@ struct VisionReaderView: View {
                 openStretch.contains(trailing.id) ? " \u{2039}" : " \u{00BB}")
             mark.link = url
             out += mark
+        }
+        return out
+    }
+
+    /// Every sentence that cites a work, in the citation colour, its mark
+    /// bold — the passages the works behind the page are cited in.
+    private func markingCitingSentences(in attributed: AttributedString) -> AttributedString {
+        var out = attributed
+        let marks = out.runs.compactMap { run -> Range<AttributedString.Index>? in
+            guard let link = run.link, OrigamiReading.citationKey(from: link) != nil else { return nil }
+            return run.range
+        }
+        guard !marks.isEmpty else { return out }
+        let plain = String(out.characters)
+        let text = plain as NSString
+        var sentences: [NSRange] = []
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .bySentences) { _, range, _, _ in
+            sentences.append(range)
+        }
+        let colour = XRColourRoles.citationLine.color
+        for mark in marks {
+            let characters = out.characters.distance(from: out.startIndex, to: mark.lowerBound)
+            let lower = plain.index(plain.startIndex, offsetBy: characters, limitedBy: plain.endIndex)
+                .map { $0.utf16Offset(in: plain) } ?? 0
+            if let sentence = sentences.first(where: { NSLocationInRange(lower, $0) }),
+               let range = Range(sentence, in: plain), let attrRange = Range(range, in: out) {
+                out[attrRange].foregroundColor = colour
+            }
+            out[mark].foregroundColor = colour
+            out[mark].inlinePresentationIntent = .stronglyEmphasized
         }
         return out
     }

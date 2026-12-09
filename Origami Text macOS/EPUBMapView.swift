@@ -404,6 +404,10 @@ struct EPUBMapView: View {
     /// The reading view Transpoint stepped away from — its lines need
     /// the native page, whose passages can say where they stand.
     @State private var modeBeforeTranspoint: String?
+    /// The reading view before Citations Behind took the native page (9 Dec
+    /// 2026): the publisher's own pages are a web page on its own paper,
+    /// which cannot be seen through, nor say where its passages stand.
+    @State private var modeBeforeBehind: String?
     /// Per-document colored lines to shared citations (3+ selected).
     @State private var selectedCitationLines = SelectedCitationLines()
     /// Blue lines from each concept card to the articles it was extracted from.
@@ -3437,6 +3441,17 @@ struct EPUBMapView: View {
                             model.behindSelection[docID] = nil
                             model.behindReport[docID] = nil
                         }
+                    }
+                    // A see-through page needs the native page: the
+                    // publisher's own pages give way to Scroll while any
+                    // reading shows its citations behind, and come back after.
+                    let shown = UserDefaults.standard.string(forKey: "visionReaderMode") ?? "faithful"
+                    if !model.citationsBehindReadings.isEmpty, shown == "faithful" {
+                        modeBeforeBehind = shown
+                        readerModeRaw = "scroll"
+                    } else if model.citationsBehindReadings.isEmpty, let before = modeBeforeBehind {
+                        modeBeforeBehind = nil
+                        readerModeRaw = before
                     }
                 }))
             // A piece corrected, or a zone shown or put away: the room
@@ -20675,10 +20690,12 @@ struct MapReaderPanel: View {
             panel
                 .background(RoundedRectangle(cornerRadius: 24).fill(theme.page))
                 .environment(\.colorScheme, theme.scheme)
-        } else if isHorizontal {
+        } else if isHorizontal || model.citationsBehindReadings.contains(docID) {
             // Horizontal in the room curves its columns, each wearing
             // its own glass inside the reader — the panel adds no flat
-            // slab for the text to stick out of.
+            // slab for the text to stick out of. With its citations
+            // behind (9 Dec 2026, Frode), no glass at all: the page is
+            // seen through to the cited works.
             panel
         } else {
             panel

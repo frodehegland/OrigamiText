@@ -17,6 +17,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Where a book's associated depth record is kept. Keep in step with
 /// `DepthText.associatedRecord` on the headset (ReadingDepth.swift).
@@ -38,6 +39,85 @@ nonisolated enum DepthSidecar {
     static func communityURL(_ community: URL, book folder: String, basis: DepthBasis) -> URL {
         community.appendingPathComponent(folderName, isDirectory: true)
             .appendingPathComponent(recordFileName(book: folder, basis: basis))
+    }
+
+    /// Associated JSON… (a book's row menu, 9 Dec 2026, Frode: "allow the
+    /// user to choose the JSON and origami renames it and moves it"). A
+    /// depth record made elsewhere is checked, named for the book and the
+    /// basis it says it has (or, from before bases were written, quotes
+    /// when it has a "quotes" layer), and moved into the community folder's
+    /// Depth folder — asking first before it replaces one there. Said
+    /// plainly how it went.
+    @MainActor
+    static func associate(with record: EPUBRecord, community: URL?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Associate")
+        panel.message = String(format: String(localized: "Choose a depth record (.json) for “%@”."), record.title)
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+
+        func tell(_ title: String, _ text: String, style: NSAlert.Style = .informational) {
+            let alert = NSAlert()
+            alert.alertStyle = style
+            alert.messageText = title
+            alert.informativeText = text
+            alert.runModal()
+        }
+        guard let data = try? Data(contentsOf: source),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["format"] as? String == "origami-depth",
+              let layers = json["layers"] as? [[String: Any]], !layers.isEmpty else {
+            tell(String(localized: "Not a Depth Record"),
+                 String(localized: "This file is not an Origami depth record: it needs \"format\": \"origami-depth\" and its layers."),
+                 style: .warning)
+            return
+        }
+        let basis: DepthBasis
+        if let named = json["basis"] as? String {
+            basis = named == DepthBasis.quotes.rawValue ? .quotes : .time
+        } else {
+            basis = layers.contains { $0["id"] as? String == "quotes" } ? .quotes : .time
+        }
+        guard let community else {
+            tell(String(localized: "No Community Folder"),
+                 String(localized: "Choose the community folder first (File ▸ Choose Community Folder…): the headset reads depth records from there."),
+                 style: .warning)
+            return
+        }
+        let communityScoped = community.startAccessingSecurityScopedResource()
+        defer { if communityScoped { community.stopAccessingSecurityScopedResource() } }
+        let target = communityURL(community, book: record.folder, basis: basis)
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: target.path), target.standardizedFileURL != source.standardizedFileURL {
+            let alert = NSAlert()
+            alert.messageText = String(format: String(localized: "Replace the %@ depth already kept for this book?"),
+                                       basis == .quotes ? DepthBasis.quotes.title : DepthBasis.time.title)
+            alert.informativeText = target.lastPathComponent
+            alert.addButton(withTitle: String(localized: "Replace"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        try? fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var coordinationError: NSError?
+        var written = false
+        NSFileCoordinator().coordinate(writingItemAt: target, options: .forReplacing, error: &coordinationError) { url in
+            written = (try? data.write(to: url, options: .atomic)) != nil
+        }
+        guard written else {
+            tell(String(localized: "Could Not Keep It"),
+                 coordinationError?.localizedDescription ?? String(localized: "The community folder could not be written to."),
+                 style: .warning)
+            return
+        }
+        // Moved: the chosen file goes once its copy is safely kept.
+        if target.standardizedFileURL != source.standardizedFileURL { try? fileManager.removeItem(at: source) }
+        let placed = (json["assignments"] as? [Any])?.count ?? 0
+        tell(String(localized: "Associated"),
+             String(format: String(localized: "Kept for “%@” as its %@ depth (%d passages placed): %@ in the community folder. Open Depth on the headset to see it."),
+                    record.title, basis.title, placed, folderName + "/" + target.lastPathComponent))
     }
 }
 
