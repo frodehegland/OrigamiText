@@ -894,7 +894,8 @@ struct OrigamiVisionApp: App {
             VisionOpeningView()
                 .environment(model)
         }
-        .defaultSize(width: 560, height: 720)
+        // A third taller (9 Dec 2026, Frode): more of the shelf at a glance.
+        .defaultSize(width: 560, height: 960)
         .defaultWindowPlacement { _, _ in
             // Panels open IN FRONT of the reader, within reach — never
             // where the closed window last stood, possibly behind them
@@ -7325,7 +7326,7 @@ struct VisionReaderView: View {
     private var singlePage: Bool { inRoom && Mode(rawValue: modeRaw) == .scroll }
     /// Spread's pages in the room (30 Nov 2026): 2 or 3 side by side, or 0
     /// for all of them; the bar's pages icon sets it (1 is Scroll).
-    @AppStorage("visionReaderSpreadPages") private var spreadPages = 0
+    @AppStorage("visionReaderSpreadPages") private var spreadPages = 3
 
     private var isDesk: Bool { model.readingDeskDocID == docID }
     private var deskTheme: ReadingDeskTheme {

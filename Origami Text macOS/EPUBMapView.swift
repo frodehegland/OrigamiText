@@ -390,7 +390,7 @@ struct EPUBMapView: View {
     @AppStorage("visionReaderMode") private var readerModeRaw = "scroll"
     @AppStorage("visionReaderMargin") private var readerMarginOn = false
     /// Spread's pages (30 Nov 2026): 2, 3 or all — the panel measured anew.
-    @AppStorage("visionReaderSpreadPages") private var readerSpreadPages = 0
+    @AppStorage("visionReaderSpreadPages") private var readerSpreadPages = 3
 
     /// 3D figures pinched out of their pages and standing in the room.
     @State private var spatialModels = SpatialModels()
@@ -13405,6 +13405,10 @@ struct EPUBMapView: View {
         // 2026). Transpoint keeps the flowing page it has just chosen.
         if model.transpointDocID != docID {
             readerModeRaw = "horizontal"
+            // Three pages side by side (9 Dec 2026, Frode: "when a
+            // document opens, make it by default 3 page spread"); the
+            // bar's pages icon still changes it once open.
+            readerSpreadPages = 3
         }
         // Every reading opens in front of the reader's head, wherever
         // its card stands — a card high on the wall opened its page
@@ -15795,7 +15799,7 @@ struct ReaderPadBar: View {
     let model: VisionModel
     let docID: String
     @AppStorage("visionReaderMode") private var modeRaw = "faithful"
-    @AppStorage("visionReaderSpreadPages") private var spreadPages = 0
+    @AppStorage("visionReaderSpreadPages") private var spreadPages = 3
     @State private var findOpen = false
     @State private var findDraft = ""
     @State private var question = ""

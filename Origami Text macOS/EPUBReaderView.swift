@@ -4456,11 +4456,33 @@ struct EPUBReaderView: NSViewRepresentable {
         && window.webkit.messageHandlers.origami;
       if (!bridge) return;
       document.addEventListener('click', function(e){
+        // The click that ends a selection is the selection's, not the
+        // paragraph's: no note for it (9 Dec 2026 — the note redrew the
+        // window as the selection sphere was showing).
+        var s = window.getSelection ? window.getSelection() : null;
+        if (s && !s.isCollapsed && String(s).trim()) return;
         var info = classify(e.target);
         if (!info) return;
         var text = (e.target.textContent || '').trim().slice(0, 200);
         bridge.postMessage({event:'activate', kind:info.kind, id:info.id, text:text});
       }, true);
+      // The print pages' break markers, found once (9 Dec 2026, Frode: the
+      // selection sphere was slow to come — every release searched every
+      // element of the whole book for them); found again only if the page
+      // has grown since.
+      var pageBreaks = null, pageBreaksFor = -1;
+      function findPageBreaks() {
+        var all = document.getElementsByTagName('*');
+        if (pageBreaks && pageBreaksFor === all.length) return pageBreaks;
+        pageBreaks = Array.prototype.filter.call(all, function(e){
+          return /(^|\\s)pagebreak(\\s|$)/.test(e.getAttribute('epub:type') || '')
+            || e.getAttribute('role') === 'doc-pagebreak';
+        });
+        pageBreaksFor = all.length;
+        return pageBreaks;
+      }
+      // Found while the reader settles in, not when they first select.
+      setTimeout(findPageBreaks, 1200);
       // Where the hand let go, in the page's own coordinates, so the dot
       // stays by it as the page scrolls.
       var dotAnchor = null;
@@ -4481,10 +4503,7 @@ struct EPUBReaderView: NSViewRepresentable {
           if (host) info.fragment = host.getAttribute('data-id') || host.id || '';
           // The print page: the last page-break marker before the words.
           var anchorNode = sel.anchorNode;
-          var breaks = Array.prototype.filter.call(document.getElementsByTagName('*'), function(e){
-            return /(^|\\s)pagebreak(\\s|$)/.test(e.getAttribute('epub:type') || '')
-              || e.getAttribute('role') === 'doc-pagebreak';
-          });
+          var breaks = findPageBreaks();
           for (var b = breaks.length - 1; b >= 0; b--) {
             if (breaks[b].compareDocumentPosition(anchorNode) & Node.DOCUMENT_POSITION_FOLLOWING) {
               var pb = breaks[b];
@@ -4501,7 +4520,15 @@ struct EPUBReaderView: NSViewRepresentable {
             var href = gloss.getAttribute('href');
             info.glossary = href.slice(href.lastIndexOf('#') + 1);
           }
-          var context = (host || document.body || {textContent:''}).textContent || '';
+          // The words either side, from the paragraph that holds the
+          // selection — not the whole chapter or book when the nearest
+          // element with an id is the chapter itself.
+          var block = el && el.closest
+            ? el.closest('p, li, h1, h2, h3, h4, h5, h6, blockquote, dd, dt, td, th, figcaption, pre') : null;
+          var context = block ? (block.textContent || '') : '';
+          if (!block || context.indexOf(raw) < 0) {
+            context = (host || document.body || {textContent:''}).textContent || '';
+          }
           var at = context.indexOf(raw);
           if (at >= 0) {
             info.prefix = context.slice(Math.max(0, at - 32), at);

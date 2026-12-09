@@ -102,6 +102,9 @@ struct OrigamiTextMacApp: App {
                 Divider()
                 Button("Choose Community Folder…") { model.chooseFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
+                // Books imported here before they went to the community
+                // folder on import (9 Dec 2026).
+                Button("Copy Library to Community Folder…") { model.copyLibraryToCommunity() }
             }
             // Where paper meets the app, as in Knowledge Space: the
             // camera reads a printed page and opens its document at

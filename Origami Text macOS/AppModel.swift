@@ -2628,6 +2628,9 @@ final class AppModel {
         // under the same author — fulfils it: the wish is crossed off.
         if letter == nil {
             linkLibraryCopy(record)
+            // Into the community folder too, so the headset and the phone
+            // have it (9 Dec 2026).
+            shareToCommunity(record)
             crossOffAcquisitions(title: fresh.title, authors: authors.isEmpty
                                      ? [meta.author ?? ""] : authors,
                                  doi: meta.doi)
@@ -2650,6 +2653,112 @@ final class AppModel {
         // have a room of their own), beside the EPUBs, for every device.
         if record.dialogue != nil { refreshDialogueAnalyses() }
         return record
+    }
+
+    // MARK: - Books into the community folder (9 Dec 2026, Frode)
+
+    /// A book imported on this Mac goes into the community folder as well,
+    /// named as the other devices name it, so the headset and the phone
+    /// read it too ("it seems like origami text is placing EPUBs into
+    /// application support now, not into the community folder"). Never
+    /// over a file already there: a book the folder holds — by its own name
+    /// or any name that comes to the same book, downloaded or not — is left
+    /// as it is. Off the main actor; letters stay private.
+    func shareToCommunity(_ record: EPUBRecord) {
+        guard record.letterThread == nil, let community = index.folderURL else { return }
+        let source = storedEPUBURL(for: record)
+        let folder = record.folder
+        Task.detached(priority: .utility) {
+            _ = Self.copyToCommunity(source: source, folder: folder, community: community)
+        }
+    }
+
+    /// The books the community folder holds, by folder name: every .epub in
+    /// it and its folders, and iCloud's placeholders for those not yet
+    /// downloaded.
+    nonisolated static func communityBookFolders(in community: URL) -> Set<String> {
+        let scoped = community.startAccessingSecurityScopedResource()
+        defer { if scoped { community.stopAccessingSecurityScopedResource() } }
+        var held = Set<String>()
+        guard let walker = FileManager.default.enumerator(at: community, includingPropertiesForKeys: nil,
+                                                          options: [.skipsPackageDescendants]) else { return held }
+        for case let url as URL in walker {
+            var name = url.lastPathComponent
+            if name.hasSuffix(".icloud") {
+                if name.hasPrefix(".") { name.removeFirst() }
+                name = String(name.dropLast(".icloud".count))
+            }
+            guard name.lowercased().hasSuffix(".epub") else { continue }
+            held.insert(EPUBSupersession.folderName(forFileName: String(name.dropLast(".epub".count))))
+        }
+        return held
+    }
+
+    /// The book's .epub copied in as <folder>.epub, unless the folder holds
+    /// it already. True when it was copied.
+    nonisolated static func copyToCommunity(source: URL, folder: String, community: URL,
+                                            held: Set<String>? = nil) -> Bool {
+        guard FileManager.default.fileExists(atPath: source.path),
+              !(held ?? communityBookFolders(in: community)).contains(folder) else { return false }
+        let scoped = community.startAccessingSecurityScopedResource()
+        defer { if scoped { community.stopAccessingSecurityScopedResource() } }
+        let target = community.appendingPathComponent(folder + ".epub")
+        guard !FileManager.default.fileExists(atPath: target.path) else { return false }
+        var copied = false
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: target, options: [], error: &coordinationError) { url in
+            copied = (try? FileManager.default.copyItem(at: source, to: url)) != nil
+        }
+        return copied
+    }
+
+    /// File ▸ Copy Library to Community Folder…: every book here the
+    /// community folder lacks, copied in after saying how many and how
+    /// large — they go up to iCloud.
+    func copyLibraryToCommunity() {
+        guard let community = index.folderURL else {
+            let alert = NSAlert()
+            alert.messageText = "No Community Folder"
+            alert.informativeText = "Choose the community folder first (File ▸ Choose Community Folder…): the headset and the phone read their books from there."
+            alert.runModal()
+            return
+        }
+        let held = Self.communityBookFolders(in: community)
+        let missing = epubRecords.filter { record in
+            record.letterThread == nil && !held.contains(record.folder)
+                && FileManager.default.fileExists(atPath: storedEPUBURL(for: record).path)
+        }
+        guard !missing.isEmpty else {
+            let alert = NSAlert()
+            alert.messageText = "Every Book Is There"
+            alert.informativeText = "The community folder already holds every book in this library."
+            alert.runModal()
+            return
+        }
+        let bytes = missing.reduce(Int64(0)) { total, record in
+            let size = (try? storedEPUBURL(for: record).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            return total + Int64(size)
+        }
+        let alert = NSAlert()
+        alert.messageText = "Copy \(missing.count) \(missing.count == 1 ? "Book" : "Books") to the Community Folder?"
+        alert.informativeText = "\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) in all, uploaded to iCloud so the headset and the phone can read them. Books the folder already holds are left as they are."
+        alert.addButton(withTitle: "Copy")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let jobs = missing.map { (storedEPUBURL(for: $0), $0.folder) }
+        Task {
+            let copied = await Task.detached(priority: .utility) { () -> Int in
+                var held = held
+                var count = 0
+                for (source, folder) in jobs where Self.copyToCommunity(source: source, folder: folder,
+                                                                         community: community, held: held) {
+                    held.insert(folder)
+                    count += 1
+                }
+                return count
+            }.value
+            showNote("Copied \(copied) \(copied == 1 ? "book" : "books") to the community folder")
+        }
     }
 
     /// Unpacks an EPUB into the app container (once per identity) and remembers

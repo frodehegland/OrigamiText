@@ -246,6 +246,10 @@ struct ContentView: View {
         // at the foot of the letters list.
         .toolbar(removing: .title)
         .overlay(alignment: .bottom) {
+            // The note's own fade, on the note alone (9 Dec 2026): on the
+            // window it animated whatever changed with it — the reader's
+            // selection sphere faded in instead of standing at once.
+            ZStack {
             if let note = model.transientNote {
                 Text(note)
                     .padding(.horizontal, 14)
@@ -260,8 +264,9 @@ struct ContentView: View {
                     // under MoveTransition + AppKitPlatformViewHost).
                     .transition(.opacity)
             }
+            }
+            .animation(.default, value: model.transientNote)
         }
-        .animation(.default, value: model.transientNote)
         // The window toolbar stays available in full screen: macOS tucks
         // it away with the menu bar, and mousing to the top edge brings
         // it back — carrying the right toolbar's commands.
