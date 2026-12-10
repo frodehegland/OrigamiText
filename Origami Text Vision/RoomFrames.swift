@@ -3649,7 +3649,12 @@ final class PhysicalRooms {
     /// sight; only the main window. A panel put up or brought back meanwhile
     /// comes before the reader in Edit & Move, to be placed by hand, and
     /// lasts this opening. A room recognised later does not take over.
-    private(set) var noRoom = false
+    /// No Room from the first moment, not only once tracking has started (10
+    /// Dec 2026, Frode: "when opening Reader … do not ask any questions about
+    /// room or panels"): until then the card asked "Name this room" — on a
+    /// new install, or while visionOS asked for world sensing, it stood
+    /// waiting.
+    private(set) var noRoom = PhysicalRooms.startsWithNoRoom
     /// Every opening starts with No Room, without the room card.
     static let startsWithNoRoom = true
 
