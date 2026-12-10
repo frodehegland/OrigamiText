@@ -5417,8 +5417,15 @@ struct VisionOpeningView: View {
                 }
             }
         }
-        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { model.openFolder(url) }
+        // The folder's picker on a view of its own (10 Dec 2026, Frode: the
+        // folder could not be chosen, only an item): two fileImporters on
+        // one view and visionOS presents only the last — the EPUB one below,
+        // files only — whichever was asked for.
+        .background {
+            Color.clear
+                .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+                    if case .success(let url) = result { model.openFolder(url) }
+                }
         }
         // An EPUB opened directly — no community folder, no Mac: the
         // book imports on this device and opens at once. The reviewer's
