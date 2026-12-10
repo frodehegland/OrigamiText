@@ -1560,6 +1560,14 @@ final class VisionModel {
                 toolbarBeforeAlone = nil
                 toolbarHidden = before
             }
+            // The room's concepts read here, not by the toolbar (10 Dec 2026,
+            // Frode: "I cannot get any concepts out of the 9th of december
+            // EPUB"): a single EPUB's room stands with no toolbar, and its
+            // concepts were never read.
+            if openJournalVenue != oldValue {
+                if libraryTerms.isEmpty { reloadConcepts() }
+                reloadRoomConcepts()
+            }
         }
     }
 
@@ -5848,8 +5856,8 @@ struct VisionVolumeToolbar: View {
             }
         }
             .task { model.reloadConcepts() }
-            // The room's own concepts, read again as the room changes.
-            .task(id: model.openJournalVenue) { model.reloadRoomConcepts() }
+            // (The room's own concepts are read by the model as the room
+            // changes — openJournalVenue — toolbar or no toolbar.)
     }
 
     /// Concepts: make one, look again for what the Mac has brought in —
