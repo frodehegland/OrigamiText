@@ -100,7 +100,7 @@ extension AppModel {
     func addFloorTimeline(_ theme: SankeySpace.FloorTheme) async throws {
         let events = try await SankeySpace.fetchFloorHistory(theme: theme)
         guard !events.isEmpty else {
-            throw NSError(domain: "OrigamiText", code: 1, userInfo: [
+            throw NSError(domain: "Reader", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Wikidata returned no events for \(theme.displayName)."])
         }
         guard let folder = index.folderURL else { return }
@@ -143,7 +143,7 @@ extension AppModel {
     func addUserFloorTimeline(name: String, query: String) async throws {
         let events = try await SankeySpace.fetchFloorEvents(query: query)
         guard !events.isEmpty else {
-            throw NSError(domain: "OrigamiText", code: 1, userInfo: [
+            throw NSError(domain: "Reader", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: """
                     Wikidata returned no events. The query must SELECT \
                     ?itemLabel, ?year, and ?links.
@@ -160,13 +160,13 @@ extension AppModel {
         let data = try Data(contentsOf: fileURL)
         guard let text = String(data: data, encoding: .utf8)
                 ?? String(data: data, encoding: .isoLatin1) else {
-            throw NSError(domain: "OrigamiText", code: 2, userInfo: [
+            throw NSError(domain: "Reader", code: 2, userInfo: [
                 NSLocalizedDescriptionKey:
                     "\u{201C}\(fileURL.lastPathComponent)\u{201D} could not be read as text."])
         }
         let events = SankeySpace.parseFloorEvents(text: text)
         guard !events.isEmpty else {
-            throw NSError(domain: "OrigamiText", code: 3, userInfo: [
+            throw NSError(domain: "Reader", code: 3, userInfo: [
                 NSLocalizedDescriptionKey: """
                     No events found. Each line needs a year, then the \
                     event's words \u{2014} comma or tab separated.

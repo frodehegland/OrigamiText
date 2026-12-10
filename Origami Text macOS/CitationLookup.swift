@@ -311,7 +311,7 @@ enum CitationLookup {
     /// failures — a card is never worth an error dialog.
     private static func json(from url: URL) async -> [String: Any]? {
         var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("OrigamiText/1.0 (mailto:frode@hegland.com)",
+        request.setValue("Reader/7.0 (mailto:frode@hegland.com)",
                          forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200

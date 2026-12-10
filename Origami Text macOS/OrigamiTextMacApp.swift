@@ -23,7 +23,7 @@ struct OrigamiTextMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Origami Text", id: "main") {
+        WindowGroup("Reader", id: "main") {
             ZStack {
                 ContentView()
                 MainWindowConnector()
@@ -63,7 +63,7 @@ struct OrigamiTextMacApp: App {
             // shelf photographed with the phone lands in Books.
             ImportFromDevicesCommands()
             CommandGroup(replacing: .appInfo) {
-                Button("About Origami Text") { showAboutPanel() }
+                Button("About Reader") { showAboutPanel() }
             }
             CommandGroup(replacing: .newItem) {
                 Button("New Document") { model.newDraft() }
@@ -176,7 +176,7 @@ struct OrigamiTextMacApp: App {
             // Help leads somewhere: the built-in guide (an Origami EPUB,
             // opened like any book) and the lab's site.
             CommandGroup(replacing: .help) {
-                Button("Origami Text Guide") { model.openUserGuide() }
+                Button("Reader Guide") { model.openUserGuide() }
                 Button("Future Text Lab Website") {
                     if let url = URL(string: "https://futuretextlab.info") { NSWorkspace.shared.open(url) }
                 }
@@ -310,7 +310,7 @@ struct OrigamiTextMacApp: App {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         let credits = NSMutableAttributedString(
-            string: "Origami Text is a Future Text Lab project. It was initiated by Frode Hegland, who designed the format and built the first implementation. Please feel free to learn more about what we are doing and to join any of our open lab sessions on Mondays.\n",
+            string: "Reader is a Future Text Lab project. It was initiated by Frode Hegland, who designed the format and built the first implementation. Please feel free to learn more about what we are doing and to join any of our open lab sessions on Mondays.\n",
             attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                 .foregroundColor: NSColor.labelColor,
@@ -326,7 +326,7 @@ struct OrigamiTextMacApp: App {
         credits.append(NSAttributedString(string: "https://futuretextlab.info",
                                           attributes: linkAttributes))
         credits.append(NSAttributedString(
-            string: "\n\nThe Origami Text application and the document specifications are fully free and open source, released under the MIT License.",
+            string: "\n\nThe Reader application and the document specifications are fully free and open source, released under the MIT License.",
             attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                 .foregroundColor: NSColor.labelColor,
@@ -679,7 +679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard let model else {
-            error.pointee = "Origami Text is still starting up — try again." as NSString
+            error.pointee = "Reader is still starting up — try again." as NSString
             return
         }
         NSApp.activate(ignoringOtherApps: true)

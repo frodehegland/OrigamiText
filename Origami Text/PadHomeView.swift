@@ -153,7 +153,7 @@ struct PadHomeView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             // The app's name over the list, as on the Mac.
-            Text("Origami Text")
+            Text("Reader")
                 .font(.headline)
                 .fontWeight(.regular)
                 .lineLimit(1)
@@ -201,9 +201,9 @@ struct PadHomeView: View {
                     Label("Settings", systemImage: "gearshape")
                 }
                 Button {
-                    let subject = "Origami Text Feedback"
+                    let subject = "Reader Feedback"
                         .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-                        ?? "Origami%20Text%20Feedback"
+                        ?? "Reader%20Feedback"
                     if let url = URL(string: "mailto:frode@hegland.com?subject=\(subject)") {
                         openURL(url)
                     }
@@ -379,7 +379,7 @@ private struct PadPlaceView: View {
             ContentUnavailableView {
                 Label(title, systemImage: "macbook")
             } description: {
-                Text("\(title) is on Origami Text for Mac for now. It keeps its place in this column so the iPad and the Mac stay the same shape.")
+                Text("\(title) is on Reader for Mac for now. It keeps its place in this column so the iPad and the Mac stay the same shape.")
             }
         }
     }

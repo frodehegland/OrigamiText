@@ -3,7 +3,7 @@ import CoreLocation
 import UniformTypeIdentifiers
 import os
 
-private let log = Logger(subsystem: "com.origami.letters", category: "letters")
+private let log = Logger(subsystem: "com.liquid.reader.osx.letters", category: "letters")
 
 /// Origami Text for iOS: the letters end of the format. The inbox is
 /// the front page — letters from the community, unread first in bold —

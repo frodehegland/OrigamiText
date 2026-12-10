@@ -341,7 +341,7 @@ nonisolated enum PhotoSearchClient {
         guard let url = components?.url else { return [] }
         var request = URLRequest(url: url)
         // Wikimedia asks API clients to identify themselves.
-        request.setValue("OrigamiText/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Reader/7.0 (macOS)", forHTTPHeaderField: "User-Agent")
         let (data, _) = try await URLSession.shared.data(for: request)
 
         struct Envelope: Decodable {

@@ -426,7 +426,7 @@ extension AppModel {
             } else if Self.importableExtensions.contains(ext) || ext == "json" {
                 pending.append(url)
             } else {
-                showNote("“\(url.lastPathComponent)” is not a kind Origami Text can bind.")
+                showNote("“\(url.lastPathComponent)” is not a kind Reader can bind.")
             }
         }
         guard !pending.isEmpty else { return }

@@ -85,7 +85,7 @@ struct BookNotices: View {
                     }
                     if newerProfile {
                         // §16.2: said plainly, and read as an ordinary EPUB.
-                        Label("This book follows Origami profile \(profile?.declaredVersion ?? "?"), newer than this version of Origami Text knows. It is read as an ordinary EPUB.",
+                        Label("This book follows Origami profile \(profile?.declaredVersion ?? "?"), newer than this version of Reader knows. It is read as an ordinary EPUB.",
                               systemImage: "info.circle")
                     }
                     if !untrusted.isEmpty {

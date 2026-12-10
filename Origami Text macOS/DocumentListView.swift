@@ -141,7 +141,7 @@ struct EPUBPileMenu: View {
         Button("Associated JSON\u{2026}") {
             DepthSidecar.associate(with: record, community: model.index.folderURL)
         }
-        .help("Choose a depth record made elsewhere for this book; Origami names it and keeps it where the headset finds it")
+        .help("Choose a depth record made elsewhere for this book; Reader names it and keeps it where the headset finds it")
         // Who cites what across the volume's series — published beside
         // the books for the headset's cards. Dimmed for an unbound book.
         Button("Build Corpus Relations\u{2026}") {

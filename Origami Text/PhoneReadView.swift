@@ -2672,7 +2672,7 @@ struct PhoneGuideView: View {
                 // one-screen version.
                 VStack(spacing: 0) {
                     bookRow("Introduction", symbol: "book",
-                            detail: "Welcome to Origami Text",
+                            detail: "Welcome to Reader",
                             record: model.introductionRecord)
                     Divider().padding(.leading, 44)
                     bookRow("User Guide", symbol: "questionmark.circle",
@@ -2681,7 +2681,7 @@ struct PhoneGuideView: View {
                             record: model.userGuideRecord)
                 }
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-                Text("Origami Text reads research papers and letters whose citations, notes and structure stay alive — EPUBs published from Origami Text on the Mac, from Author, or any EPUB you have.")
+                Text("Reader reads research papers and letters whose citations, notes and structure stay alive — EPUBs published from Reader on the Mac, from Author, or any EPUB you have.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 guideRow("books.vertical", "Getting books in",

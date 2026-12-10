@@ -145,7 +145,7 @@ enum OnlineFetch {
         // to know which software is calling so they can reach its
         // maintainer, and a reader's address is not ours to send.
         request.setValue(
-            "OrigamiText/1.0 (https://futuretextlab.info; mailto:info@futuretextlab.info)",
+            "Reader/7.0 (https://futuretextlab.info; mailto:info@futuretextlab.info)",
             forHTTPHeaderField: "User-Agent")
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         return request

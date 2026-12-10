@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import Origami_Text
+@testable import Reader
 
 /// The binder (Origami Binding Profile §5): works lifted out of shelved
 /// books by their collection declarations, written as one new EPUB.

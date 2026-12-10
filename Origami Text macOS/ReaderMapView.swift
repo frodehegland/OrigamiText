@@ -1332,13 +1332,13 @@ private extension Array {
 /// (y-up, as exported) — for the preview.
 private func welcomeMapSample() -> LiquidDoc {
     var doc = LiquidDoc(format: LiquidDoc.knownFormat, id: "preview-welcome",
-                        title: "Welcome to Origami Text", author: "Frode Hegland",
+                        title: "Welcome to Reader", author: "Frode Hegland",
                         created: .now, body: [], links: [], wraps: nil,
                         fileURL: FileManager.default.temporaryDirectory)
     let epub = LiquidDoc.Concept(id: "EPUB", name: "EPUB", description: "A document format")
     let lab = LiquidDoc.Concept(id: "FTL", name: "Future Text Lab",
                                 description: "Open lab for discussing the future of text.")
-    let app = LiquidDoc.Concept(id: "APP", name: "Origami Text application",
+    let app = LiquidDoc.Concept(id: "APP", name: "Reader application",
                                 description: "Software for reading EPUB with extended interactions for Origami Text Variant EPUB. Developed by the Future Text Lab.")
     let variant = LiquidDoc.Concept(id: "VAR", name: "Origami Text Variant EPUB",
                                     description: "Variant of EPUB. Adheres to EPUB 3 and feaures further metadata, both in the main document and in JSON form in the EPUB package to enable richer interactions. Developed by the Future Text Lab.")
@@ -1353,7 +1353,7 @@ private func welcomeMapSample() -> LiquidDoc {
     return doc
 }
 
-#Preview("Map — Welcome to Origami Text", traits: .fixedLayout(width: 900, height: 600)) {
+#Preview("Map — Welcome to Reader", traits: .fixedLayout(width: 900, height: 600)) {
     ReaderMapView(doc: welcomeMapSample(), extras: AuthoredMapExtras(yUpViews: ["MAP-1"]),
                   bookKey: "preview-welcome", onShowInText: { _ in }, onClose: {})
         .environment(AppModel())

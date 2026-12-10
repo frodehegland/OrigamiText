@@ -67,14 +67,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		000000000000000000000120 /* Origami Text.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Origami Text.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000120 /* Reader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Reader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5F02BA9E3069BA7E004EE9D2 /* EPUBQuickLook.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = EPUBQuickLook.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5F1962D43053FF1A00922704 /* Quartz.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Quartz.framework; path = System/Library/Frameworks/Quartz.framework; sourceTree = SDKROOT; };
-		5FA61253300CE184002F8851 /* Origami Text.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Origami Text.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5FA61253300CE184002F8851 /* Reader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Reader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5FA6125F300CE184002F8851 /* Origami TextTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Origami TextTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		5FA61269300CE184002F8851 /* Origami TextUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Origami TextUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		5FAFC90B301BAF9C00FDBED8 /* Ori-logo-2.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = "Ori-logo-2.icon"; sourceTree = "<group>"; };
-		5FD0137F3005785700F5A4F0 /* Origami Text Vision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Origami Text Vision.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5FD0137F3005785700F5A4F0 /* Reader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Reader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -306,9 +306,9 @@
 		000000000000000000000020 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000120 /* Origami Text.app */,
-				5FD0137F3005785700F5A4F0 /* Origami Text Vision.app */,
-				5FA61253300CE184002F8851 /* Origami Text.app */,
+				000000000000000000000120 /* Reader.app */,
+				5FD0137F3005785700F5A4F0 /* Reader.app */,
+				5FA61253300CE184002F8851 /* Reader.app */,
 				5FA6125F300CE184002F8851 /* Origami TextTests.xctest */,
 				5FA61269300CE184002F8851 /* Origami TextUITests.xctest */,
 				5F02BA9E3069BA7E004EE9D2 /* EPUBQuickLook.appex */,
@@ -358,7 +358,7 @@
 				5FA35B5D30980A95002DC780 /* HuggingFace */,
 			);
 			productName = MyApp;
-			productReference = 000000000000000000000120 /* Origami Text.app */;
+			productReference = 000000000000000000000120 /* Reader.app */;
 			productType = "com.apple.product-type.application";
 		};
 		5F02BA9D3069BA7E004EE9D2 /* EPUBQuickLook */ = {
@@ -399,7 +399,7 @@
 				5FC96CA630960577005A8546 /* LiquidAssistant */,
 			);
 			productName = "Origami Text";
-			productReference = 5FA61253300CE184002F8851 /* Origami Text.app */;
+			productReference = 5FA61253300CE184002F8851 /* Reader.app */;
 			productType = "com.apple.product-type.application";
 		};
 		5FA6125E300CE184002F8851 /* Origami TextTests */ = {
@@ -464,7 +464,7 @@
 				5FC96C9F30960577005A8546 /* LiquidSpeech */,
 			);
 			productName = "Origami Text Vision";
-			productReference = 5FD0137F3005785700F5A4F0 /* Origami Text Vision.app */;
+			productReference = 5FD0137F3005785700F5A4F0 /* Reader.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -757,9 +757,10 @@
 				AUTOMATION_APPLE_EVENTS = YES;
 				CODE_SIGN_ENTITLEMENTS = "Origami Text macOS/OrigamiText.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_APP_SANDBOX = YES;
+				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readwrite;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -776,10 +777,10 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Origami Text macOS/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Origami Text";
+				INFOPLIST_KEY_CFBundleDisplayName = Reader;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Origami Text asks Apple Mail to send your published letters and to file arriving letters into your community folder. No passwords or account details ever touch Origami Text.";
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Reader asks Apple Mail to send your published letters and to file arriving letters into your community folder. No passwords or account details ever touch Reader.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Hold Up a Page uses the camera to read a printed page and open its document from your library.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Frode Hegland and Future Text Lab contributors. Released under the MIT License.";
 				INFOPLIST_KEY_NSLocationUsageDescription = "When you share your general location (Settings ▸ Dialog), a published letter carries the place it was written — a place name like “Wimbledon, London”, never coordinates.";
@@ -798,9 +799,9 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext;
-				PRODUCT_NAME = "Origami Text";
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx;
+				PRODUCT_NAME = Reader;
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
@@ -828,9 +829,10 @@
 				AUTOMATION_APPLE_EVENTS = YES;
 				CODE_SIGN_ENTITLEMENTS = "Origami Text macOS/OrigamiText.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_APP_SANDBOX = YES;
+				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readwrite;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -847,10 +849,10 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Origami Text macOS/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Origami Text";
+				INFOPLIST_KEY_CFBundleDisplayName = Reader;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Origami Text asks Apple Mail to send your published letters and to file arriving letters into your community folder. No passwords or account details ever touch Origami Text.";
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Reader asks Apple Mail to send your published letters and to file arriving letters into your community folder. No passwords or account details ever touch Reader.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Hold Up a Page uses the camera to read a printed page and open its document from your library.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Frode Hegland and Future Text Lab contributors. Released under the MIT License.";
 				INFOPLIST_KEY_NSLocationUsageDescription = "When you share your general location (Settings ▸ Dialog), a published letter carries the place it was written — a place name like “Wimbledon, London”, never coordinates.";
@@ -869,9 +871,9 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext;
-				PRODUCT_NAME = "Origami Text";
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx;
+				PRODUCT_NAME = Reader;
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
@@ -895,7 +897,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -910,8 +912,8 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext.EPUBQuickLook;
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx.EPUBQuickLook;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -927,7 +929,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -942,8 +944,8 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext.EPUBQuickLook;
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx.EPUBQuickLook;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -962,11 +964,12 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Origami-Text-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Reader;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -983,9 +986,9 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext;
-				PRODUCT_NAME = "Origami Text";
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx;
+				PRODUCT_NAME = Reader;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -1005,11 +1008,12 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Origami-Text-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Reader;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -1026,9 +1030,9 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext;
-				PRODUCT_NAME = "Origami Text";
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx;
+				PRODUCT_NAME = Reader;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -1052,7 +1056,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "Origami.Origami-TextTests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx.Tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1061,7 +1065,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Origami Text.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Origami Text";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Reader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Reader";
 			};
 			name = Debug;
 		};
@@ -1075,7 +1079,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "Origami.Origami-TextTests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx.Tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1084,7 +1088,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Origami Text.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Origami Text";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Reader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Reader";
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -1097,7 +1101,7 @@
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "Origami.Origami-TextUITests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx.UITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1118,7 +1122,7 @@
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "Origami.Origami-TextUITests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx.UITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1139,26 +1143,26 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "$(TARGET_NAME)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Origami Text";
+				INFOPLIST_KEY_CFBundleDisplayName = Reader;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSContactsUsageDescription = "Origami Text can fill in a person's record from a card in your Contacts. Contacts is only read, never changed.";
-				INFOPLIST_KEY_NSHandsTrackingUsageDescription = "Origami Text tracks your hands to place the arm menus — Settings and Documents ride above your right hand.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Origami Text reaches the AI model you chose in Settings ▸ AI — such as Ollama running on your Mac — over your local network.";
+				INFOPLIST_KEY_NSContactsUsageDescription = "Reader can fill in a person's record from a card in your Contacts. Contacts is only read, never changed.";
+				INFOPLIST_KEY_NSHandsTrackingUsageDescription = "Reader tracks your hands to place the arm menus — Settings and Documents ride above your right hand.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Reader reaches the AI model you chose in Settings ▸ AI — such as Ollama running on your Mac — over your local network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "The microphone carries your voice into a spatial note while you dictate. Nothing is recorded or kept — only the words.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Speech recognition turns your dictation into the text of a spatial note, on this device when the hardware allows.";
-				INFOPLIST_KEY_NSWorldSensingUsageDescription = "Origami Text senses the surfaces around you so a reading laid flat can rest on your actual desk.";
+				INFOPLIST_KEY_NSWorldSensingUsageDescription = "Reader senses the surfaces around you so a reading laid flat can rest on your actual desk.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx;
+				PRODUCT_NAME = Reader;
 				SDKROOT = xros;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "xros xrsimulator";
@@ -1178,26 +1182,26 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = 9Q5N4A727S;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "$(TARGET_NAME)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Origami Text";
+				INFOPLIST_KEY_CFBundleDisplayName = Reader;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSContactsUsageDescription = "Origami Text can fill in a person's record from a card in your Contacts. Contacts is only read, never changed.";
-				INFOPLIST_KEY_NSHandsTrackingUsageDescription = "Origami Text tracks your hands to place the arm menus — Settings and Documents ride above your right hand.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Origami Text reaches the AI model you chose in Settings ▸ AI — such as Ollama running on your Mac — over your local network.";
+				INFOPLIST_KEY_NSContactsUsageDescription = "Reader can fill in a person's record from a card in your Contacts. Contacts is only read, never changed.";
+				INFOPLIST_KEY_NSHandsTrackingUsageDescription = "Reader tracks your hands to place the arm menus — Settings and Documents ride above your right hand.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Reader reaches the AI model you chose in Settings ▸ AI — such as Ollama running on your Mac — over your local network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "The microphone carries your voice into a spatial note while you dictate. Nothing is recorded or kept — only the words.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Speech recognition turns your dictation into the text of a spatial note, on this device when the hardware allows.";
-				INFOPLIST_KEY_NSWorldSensingUsageDescription = "Origami Text senses the surfaces around you so a reading laid flat can rest on your actual desk.";
+				INFOPLIST_KEY_NSWorldSensingUsageDescription = "Reader senses the surfaces around you so a reading laid flat can rest on your actual desk.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = info.futuretextlab.origamitext;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.liquid.reader.osx;
+				PRODUCT_NAME = Reader;
 				SDKROOT = xros;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "xros xrsimulator";

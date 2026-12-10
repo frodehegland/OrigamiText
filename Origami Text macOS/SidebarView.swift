@@ -209,7 +209,7 @@ struct SidebarView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
-                    Text("Origami Text")
+                    Text("Reader")
                         .font(.headline)
                         .fontWeight(.regular)
                         .foregroundStyle(.primary)
@@ -271,9 +271,9 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.plain)
                 Button {
-                    let subject = "Origami Text Feedback"
+                    let subject = "Reader Feedback"
                         .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-                        ?? "Origami%20Text%20Feedback"
+                        ?? "Reader%20Feedback"
                     if let url = URL(string: "mailto:frode@hegland.com?subject=\(subject)") {
                         NSWorkspace.shared.open(url)
                     }
@@ -289,7 +289,7 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(theme.background(for: colorScheme) ?? Color(nsColor: .controlBackgroundColor))
-        .navigationTitle("Origami Text")
+        .navigationTitle("Reader")
         // Wide enough for the longest place names ("Alphabetical",
         // journal names) with their counts beside them, at the large
         // sidebar text size too; draggable out to 560 for a venue's

@@ -632,7 +632,7 @@ private struct ContactsSearchSheet: View {
 
     private nonisolated struct ContactsAccessError: LocalizedError {
         var errorDescription: String? {
-            "macOS declined access to Contacts. Allow Origami Text in System Settings → Privacy & Security → Contacts, then search again."
+            "macOS declined access to Contacts. Allow Reader in System Settings → Privacy & Security → Contacts, then search again."
         }
     }
 

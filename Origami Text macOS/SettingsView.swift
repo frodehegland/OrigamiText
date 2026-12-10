@@ -988,7 +988,7 @@ private struct ServeAISettingsSection: View {
         } header: {
             Text("Vision Pro")
         } footer: {
-            Text("While on, this Mac answers Vision Pro\u{2019}s AI requests with the model chosen above \u{2014} one Origami downloaded and runs here, Apple Intelligence, or a server you added \u{2014} so the headset needs no Ollama and nothing typed: it finds this Mac through the community folder, which also carries the private key only your devices hold. Your Mac must be awake and on the same network.")
+            Text("While on, this Mac answers Vision Pro\u{2019}s AI requests with the model chosen above \u{2014} one Reader downloaded and runs here, Apple Intelligence, or a server you added \u{2014} so the headset needs no Ollama and nothing typed: it finds this Mac through the community folder, which also carries the private key only your devices hold. Your Mac must be awake and on the same network.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1212,7 +1212,7 @@ private struct ModulesSettingsView: View {
                 export(id: xcodeExportID, asSwift: true)
             }
             Divider()
-            Picker("For Origami Text", selection: $origamiExportID) {
+            Picker("For Reader", selection: $origamiExportID) {
                 ForEach(LibraryViewRegistry.modules) { module in
                     Text(module.name).tag(module.id)
                 }
@@ -1230,7 +1230,7 @@ private struct ModulesSettingsView: View {
         } header: {
             Text("Share")
         } footer: {
-            Text("A Swift file goes into another user's Xcode project (plus one registry line). A .origamiview file imports straight into Origami Text: a module this build already contains becomes shareable from here; a new one is kept ready for its pass through Xcode.")
+            Text("A Swift file goes into another user's Xcode project (plus one registry line). A .origamiview file imports straight into Reader: a module this build already contains becomes shareable from here; a new one is kept ready for its pass through Xcode.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1353,14 +1353,14 @@ private struct OpenSourceSettingsView: View {
                                               title: "The Origami Document Format")
                     }
                 }
-                LabeledContent("Origami Text — What We Have Built") {
+                LabeledContent("Reader — What We Have Built") {
                     Button("Open") {
                         model.openBundledSpec(resource: "ORIGAMI-TEXT-OVERVIEW",
-                                              title: "Origami Text — What We Have Built")
+                                              title: "Reader — What We Have Built")
                     }
                 }
             } footer: {
-                Text("The complete .origamitext specification, self-contained, and the account of what Origami Text does and why. Both open right here, converted to Origami EPUBs on your shelf — the app reading its own story. Together they should be enough for your own AI, in a coding environment such as Xcode, to produce an app such as this — apart from the community's views, which travel as modules.")
+                Text("The complete .origamitext specification, self-contained, and the account of what Reader does and why. Both open right here, converted to Origami EPUBs on your shelf — the app reading its own story. Together they should be enough for your own AI, in a coding environment such as Xcode, to produce an app such as this — apart from the community's views, which travel as modules.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2016,7 +2016,7 @@ private struct SignInToHypermediaAccountSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Sign In to an Existing Account")
                 .font(.headline)
-            Text("Your account IS a signing key, so signing in means giving Origami Text that key. Paste the private key Seed shows you — hex, base64 or base58, in whatever shape it comes — and the account it names appears below. A twelve-word recovery phrase works too.")
+            Text("Your account IS a signing key, so signing in means giving Reader that key. Paste the private key Seed shows you — hex, base64 or base58, in whatever shape it comes — and the account it names appears below. A twelve-word recovery phrase works too.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2080,7 +2080,7 @@ private struct SignInToHypermediaAccountSheet: View {
                     .buttonStyle(.plain)
                 }
             } else if !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("That is not yet a key Origami Text can read, or twelve words.")
+                Text("That is not yet a key Reader can read, or twelve words.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

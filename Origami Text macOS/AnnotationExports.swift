@@ -64,7 +64,7 @@ enum AnnotationExports {
                 foot.append(entry.tags.map { "#" + $0.replacingOccurrences(of: " ", with: "-") }.joined(separator: " "))
             }
             if let page = entry.page { foot.append("p. \(page)") }
-            if let link = entry.link { foot.append("[Open in Origami Text](\(link))") }
+            if let link = entry.link { foot.append("[Open in Reader](\(link))") }
             if !foot.isEmpty { lines += ["", foot.joined(separator: " \u{00B7} ")] }
             lines += ["", "---", ""]
         }

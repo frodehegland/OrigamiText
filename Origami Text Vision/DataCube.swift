@@ -274,7 +274,7 @@ final class DataCubes {
         var linePlane: String?
     }
     /// What the copied line begins with — what Author looks for in a Note.
-    static let visualSettingsPrefix = "Origami Text cube view: "
+    static let visualSettingsPrefix = "Reader cube view: "
 
     /// The cube's settings as the one line Copy Visual Settings writes.
     func visualSettingsLine(for id: String) -> String? {

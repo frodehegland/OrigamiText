@@ -22,7 +22,7 @@ nonisolated enum OrigamiEPUBImportError: LocalizedError {
         case .missingContent:
             "No content document was found inside the EPUB."
         case .protected(let scheme):
-            "This book is copy-protected (\(scheme)). Origami Text can open only books without DRM — open it in the app it was bought for, or ask the publisher for a DRM-free copy."
+            "This book is copy-protected (\(scheme)). Reader can open only books without DRM — open it in the app it was bought for, or ask the publisher for a DRM-free copy."
         }
     }
 }

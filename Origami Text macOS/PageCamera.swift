@@ -333,7 +333,7 @@ struct PageCaptureView: View {
                 Spacer()
                 if cameraDenied {
                     Button("Open Camera Settings") { openCameraSettings() }
-                        .help("System Settings ▸ Privacy & Security ▸ Camera — turn Origami Text on there, then reopen this window")
+                        .help("System Settings ▸ Privacy & Security ▸ Camera — turn Reader on there, then reopen this window")
                 }
                 if finished {
                     Button("Scan Another Page") {
@@ -371,7 +371,7 @@ struct PageCaptureView: View {
     private func watch() async {
         guard await PageCamera.authorized() else {
             cameraDenied = true
-            status = "The camera is not permitted for Origami Text."
+            status = "The camera is not permitted for Reader."
             return
         }
         let camera = self.camera

@@ -183,7 +183,7 @@ enum MailCarrier {
                 ?? "Mail did not answer."
             let number = errorInfo[NSAppleScript.errorNumber] as? Int
             if number == -1743 {
-                throw CarrierError(message: "macOS declined: allow Origami Text to control Mail in System Settings → Privacy & Security → Automation.")
+                throw CarrierError(message: "macOS declined: allow Reader to control Mail in System Settings → Privacy & Security → Automation.")
             }
             if number == -600 {
                 throw CarrierError(message: "Mail was not reachable — open Mail, then try again.")
@@ -266,7 +266,7 @@ final class LetterPostStore {
             do {
                 try MailCarrier.send(
                     subject: "Origami Letter: \(doc.title)",
-                    body: "A letter from \(doc.displayAuthor): “\(doc.title)”. The attached file opens in Origami Text; its address is [\(doc.id)].",
+                    body: "A letter from \(doc.displayAuthor): “\(doc.title)”. The attached file opens in Reader; its address is [\(doc.id)].",
                     to: to, cc: cc, attachment: file)
                 pendingSendIDs.removeAll { $0 == id }
                 sent += 1
@@ -460,7 +460,7 @@ struct LetterSharingSections: View {
                 }
                 .pickerStyle(.radioGroup)
             } footer: {
-                Text("Apple Mail carries the letters: your existing mail accounts do the sending and receiving, and no password or account detail ever touches Origami Text. The first use asks your permission for Origami Text to control Mail. Other services may follow.")
+                Text("Apple Mail carries the letters: your existing mail accounts do the sending and receiving, and no password or account detail ever touches Reader. The first use asks your permission for Reader to control Mail. Other services may follow.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -534,7 +534,7 @@ struct LetterSharingSections: View {
                 } header: {
                     Text("Receiving")
                 } footer: {
-                    Text("Each published letter goes as one message with the .origamitext file attached — To: the people it is for the attention of, CC: everyone else in People with an email address. Arriving letters are filed straight into the community folder. Both happen only while Origami Text is running; letters sent while you are offline wait in Mail's outbox.")
+                    Text("Each published letter goes as one message with the .origamitext file attached — To: the people it is for the attention of, CC: everyone else in People with an email address. Arriving letters are filed straight into the community folder. Both happen only while Reader is running; letters sent while you are offline wait in Mail's outbox.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

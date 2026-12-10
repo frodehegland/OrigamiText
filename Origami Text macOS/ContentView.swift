@@ -683,7 +683,7 @@ struct ContentView: View {
             // Nothing open: the app's name, and the way into it — centred
             // in the pane the reading would fill.
             VStack(spacing: 10) {
-                Text("Origami Text")
+                Text("Reader")
                     .font(.largeTitle.weight(.semibold))
                 Button { model.openIntroduction() } label: {
                     Text("Introduction")
@@ -1061,7 +1061,7 @@ struct FormatChoiceSheet: View {
             + "and its README.txt says how to compile it. To make the PDF "
             + "here, install MacTeX (free, about 7 GB): Get MacTeX downloads "
             + "its installer; open it, follow the steps, then come back. "
-            + "Origami Text supplies the current ACM class itself."
+            + "Reader supplies the current ACM class itself."
         }
     }
 

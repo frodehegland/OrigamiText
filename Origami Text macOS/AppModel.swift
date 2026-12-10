@@ -338,7 +338,7 @@ final class AppModel {
             && $0.styleMask.contains(.titled)
             && !$0.styleMask.contains(.utilityWindow)
             && ($0.collectionBehavior.contains(.fullScreenPrimary)
-                || $0.title == "Origami Text")
+                || $0.title == "Reader")
         }) {
             mainNSWindow = main
             if main.styleMask.contains(.fullScreen) { main.toggleFullScreen(nil) }
@@ -983,7 +983,7 @@ final class AppModel {
             importFile(at: url)
         default:
             NSSound.beep()
-            showNote("Origami Text opens EPUB files and imports LaTeX, ACM XML, Word, Markdown, Typst, AsciiDoc, reStructuredText, PDF, HTML, ODT, BibTeX, RIS, EndNote, CSL-JSON, and gemtext.")
+            showNote("Reader opens EPUB files and imports LaTeX, ACM XML, Word, Markdown, Typst, AsciiDoc, reStructuredText, PDF, HTML, ODT, BibTeX, RIS, EndNote, CSL-JSON, and gemtext.")
         }
     }
 
@@ -1902,7 +1902,7 @@ final class AppModel {
 
     /// The gate: a defaults flag with no Settings UI — Editor Mode is
     /// for the editors who answer for the EPUBs, invisible to readers.
-    /// `defaults write info.futuretextlab.origamitext editorMode -bool YES`
+    /// `defaults write com.liquid.reader.osx editorMode -bool YES`
     static let editorModeKey = "editorMode"
     var isEditorModeOn: Bool { UserDefaults.standard.bool(forKey: Self.editorModeKey) }
 
@@ -3461,7 +3461,7 @@ final class AppModel {
             return
         }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Introducing Origami Text.epub")
+            .appendingPathComponent("Introducing Reader.epub")
         do {
             // The guide has no house title: its header is the title alone.
             try OrigamiEPUBExporter.$writesTitleOnly.withValue(true) {
@@ -3564,7 +3564,7 @@ final class AppModel {
     @discardableResult
     func ensureUserGuide() -> EPUBRecord? {
         bundledDocumentRecord(resource: "OrigamiTextUserGuide",
-                              title: "Origami Text User Guide",
+                              title: "Reader User Guide",
                               id: Self.userGuideID, quietly: true)
     }
 
@@ -6741,7 +6741,7 @@ final class AppModel {
                 parts.append(note)
             }
             guard !parts.isEmpty else { continue }
-            parts.append("\u{2014} shared from Origami Text")
+            parts.append("\u{2014} shared from Reader")
             try await hypermedia.postComment(text: parts.joined(separator: "\n"),
                                              on: link.canonicalID, replyTo: nil)
             // Remembered one by one: an error mid-run keeps what was said.
@@ -8061,7 +8061,7 @@ final class AppModel {
         if given.isEmpty, LaTeXImporter.needsBibliography(ofTeXAt: url),
            let folder = requestFolderAccess(
             for: url.deletingLastPathComponent(),
-            reason: "“\(url.lastPathComponent)” cites a bibliography kept beside it. Allow Origami Text to read its folder?") {
+            reason: "“\(url.lastPathComponent)” cites a bibliography kept beside it. Allow Reader to read its folder?") {
             let scopedFolder = folder.startAccessingSecurityScopedResource()
             defer { if scopedFolder { folder.stopAccessingSecurityScopedResource() } }
             importLaTeX(at: url)
@@ -8536,7 +8536,7 @@ final class AppModel {
                     if result.needsFolderAccess,
                        let folder = requestFolderAccess(
                         for: url.deletingLastPathComponent(),
-                        reason: "“\(url.lastPathComponent)” uses figures or a bibliography beside it. Allow Origami Text to read its folder?") {
+                        reason: "“\(url.lastPathComponent)” uses figures or a bibliography beside it. Allow Reader to read its folder?") {
                         let scopedFolder = folder.startAccessingSecurityScopedResource()
                         defer { if scopedFolder { folder.stopAccessingSecurityScopedResource() } }
                         result = try MarkupImport.importFile(at: url, companions: companions)

@@ -127,6 +127,6 @@ enum HypermediaKeychain {
     }
 
     private static func keychainKey(_ service: String) -> String {
-        "com.origamitext.hypermedia.\(service)"
+        "com.liquid.reader.osx.hypermedia.\(service)"
     }
 }

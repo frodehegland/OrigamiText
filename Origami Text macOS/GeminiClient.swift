@@ -68,7 +68,7 @@ nonisolated enum GeminiError: LocalizedError, Sendable {
             }
             return meta
         case .clientCertificateRequired:
-            return "That page wants a client certificate, which Origami Text does not support yet."
+            return "That page wants a client certificate, which Reader does not support yet."
         case .bodyTooLarge:
             return "That page is larger than 10 MB."
         }

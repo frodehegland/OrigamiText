@@ -66,10 +66,10 @@ nonisolated enum OrigamiEPUBExportError: LocalizedError {
         switch self {
         case let .malformedContent(file, line, column, detail):
             "The exported \(file) was not valid XML (line \(line), column \(column): \(detail)). "
-                + "This is a bug in Origami Text — please report it; the document was not exported."
+                + "This is a bug in Reader — please report it; the document was not exported."
         case let .danglingAnchor(file, target):
             "The exported \(file) links to #\(target), but no element carries that id. "
-                + "This is a bug in Origami Text — please report it; the document was not exported."
+                + "This is a bug in Reader — please report it; the document was not exported."
         case let .profileViolation(detail):
             detail + " The document was not exported, because the EPUB would be broken."
         }
@@ -848,7 +848,7 @@ nonisolated enum OrigamiEPUBExporter {
         let visualMeta = VisualMetaDocument(
             info: VisualMetaDocument.Info(
                 describes: edition,
-                generator: "Origami Text for macOS",
+                generator: "Reader for macOS",
                 introduction: "This is Visual-Meta: the document's intellectual structure — its concepts, its citations, and any spatial layouts — carried with the document itself, readable by people and machines alike. See https://visual-meta.info."),
             document: VisualMetaDocument.DocumentInfo(
                 title: value(doc.title, "title", of: doc),
@@ -888,7 +888,7 @@ nonisolated enum OrigamiEPUBExporter {
 
         let interaction = InteractionDocument(
             info: InteractionDocument.Info(
-                describes: edition, created: modified, generator: "Origami Text for macOS"),
+                describes: edition, created: modified, generator: "Reader for macOS"),
             tables: doc.tables.isEmpty ? nil : doc.tables.map { table in
                 InteractionDocument.TableNode(
                     identifier: table.identifier,

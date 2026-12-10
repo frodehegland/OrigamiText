@@ -25,7 +25,7 @@ nonisolated struct AuthorIdentity: Sendable {
 nonisolated enum VisualMeta {
 
     static let startMarker = "@{visual-meta-start}"
-    static let generator = "Origami Text 1.0"
+    static let generator = "Reader 1.0"
 
     /// Returns a copy of the document with the Visual-Meta appendix at the
     /// end of the body. Sidecars and documents that already carry

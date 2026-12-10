@@ -6,7 +6,7 @@
 //
 
 import Testing
-@testable import Origami_Text
+@testable import Reader
 
 struct Origami_TextTests {
 

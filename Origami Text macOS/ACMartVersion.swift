@@ -56,7 +56,7 @@ enum ACMartVersion {
         }
         guard let url = URL(string: "https://ctan.org/json/2.0/pkg/acmart") else { return latest }
         var request = URLRequest(url: url, timeoutInterval: 20)
-        request.setValue("OrigamiText/1.0 (mailto:frode@hegland.com)",
+        request.setValue("Reader/7.0 (mailto:frode@hegland.com)",
                          forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
@@ -283,7 +283,7 @@ struct ACMartStatusLine: View {
             }
             .controlSize(.small)
             .disabled(checking)
-            .help("Ask CTAN for the current acmart, and fetch and build it if Origami Text's copy is older")
+            .help("Ask CTAN for the current acmart, and fetch and build it if Reader's copy is older")
         }
         .task { refresh(force: false) }
     }

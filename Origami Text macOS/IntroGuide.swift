@@ -11,7 +11,7 @@ extension AppModel {
     /// Bump whenever the guide's text changes: the next Intro click
     /// replaces the unpacked copy with the new edition. The document id
     /// stays `introGuideID`, so the reader's annotations survive editions.
-    nonisolated static let introGuideVersion = 6
+    nonisolated static let introGuideVersion = 7
     nonisolated static let introGuideID = "origami-text-intro"
 
     nonisolated static func introGuideDoc() -> LiquidDoc {
@@ -26,8 +26,8 @@ extension AppModel {
             // MARK: Welcome
 
             p("Welcome", heading: 1),
-            p("Origami Text is a reader for EPUB books and academic papers, made by the Future Text Lab. It is open source under the MIT license, and it is built on one conviction: the book belongs to its author, and the reading belongs to you. Everything you do here — highlights, notes, judgments, AI readings — lives beside the books, in open formats, never inside them."),
-            p("This guide is itself a book in your library, exported by Origami Text through its own EPUB writer. Read it in any of the reading styles, annotate it, fold it to its headings — everything described here works on the page you are looking at. The Intro button in the sidebar always brings it back."),
+            p("Reader is a reader for EPUB books and academic papers, made by the Future Text Lab. It is open source under the MIT license, and it is built on one conviction: the book belongs to its author, and the reading belongs to you. Everything you do here — highlights, notes, judgments, AI readings — lives beside the books, in open formats, never inside them."),
+            p("This guide is itself a book in your library, exported by Reader through its own EPUB writer. Read it in any of the reading styles, annotate it, fold it to its headings — everything described here works on the page you are looking at. The Intro button in the sidebar always brings it back."),
 
             // MARK: The library
 
@@ -78,11 +78,11 @@ extension AppModel {
 
             p("Reaching Out", heading: 1),
             p("A book behind a link", heading: 2),
-            p("An address that names an EPUB — anywhere: in a book you are reading, in a letter, on a capsule page, in a citation's editions — is Origami Text's to answer, not a browser's. Click it and the book is fetched, checked to be a book at all, and opened on your shelf. A share link from Dropbox works in either form, the preview address and the download one alike, and they count as one book, so clicking either again simply opens the copy you already have. A link that turns out to be a web page, or a file behind a login, says so plainly rather than quietly handing you to Safari."),
+            p("An address that names an EPUB — anywhere: in a book you are reading, in a letter, on a capsule page, in a citation's editions — is Reader's to answer, not a browser's. Click it and the book is fetched, checked to be a book at all, and opened on your shelf. A share link from Dropbox works in either form, the preview address and the download one alike, and they count as one book, so clicking either again simply opens the copy you already have. A link that turns out to be a web page, or a file behind a login, says so plainly rather than quietly handing you to Safari."),
             p("A DOI", heading: 2),
-            p("Click a DOI and Origami Text goes looking for an EPUB edition of the work: first in the publisher's own full-text records at Crossref, then on the page the DOI leads to. When an edition is advertised it downloads and opens like any book. Most publishers offer only PDF, so most of the time it reports that nothing was found and opens the page — the honest answer, quickly."),
+            p("Click a DOI and Reader goes looking for an EPUB edition of the work: first in the publisher's own full-text records at Crossref, then on the page the DOI leads to. When an edition is advertised it downloads and opens like any book. Most publishers offer only PDF, so most of the time it reports that nothing was found and opens the page — the honest answer, quickly."),
             p("Gemini and gemtext", heading: 2),
-            p("Gemtext is the hypertext of the Gemini protocol: six line types, no inline markup, no fonts, no control over how it looks — the client decides, which is to say you do. Origami Text reads it as another hypermedia protocol beside Seed. Open a capsule with File, Open Gemini URL, or drop a .gmi file in; the page becomes a document on your shelf, annotatable like any book, its original bytes kept beside it untouched. Links on the page open the next capsule page here, so a capsule can be walked without leaving the reader. Certificates are trusted on first sight and pinned, as the Gemini community does; if a capsule ever serves a different certificate, the reading stops and shows you both fingerprints before anything is sent."),
+            p("Gemtext is the hypertext of the Gemini protocol: six line types, no inline markup, no fonts, no control over how it looks — the client decides, which is to say you do. Reader reads it as another hypermedia protocol beside Seed. Open a capsule with File, Open Gemini URL, or drop a .gmi file in; the page becomes a document on your shelf, annotatable like any book, its original bytes kept beside it untouched. Links on the page open the next capsule page here, so a capsule can be walked without leaving the reader. Certificates are trusted on first sight and pinned, as the Gemini community does; if a capsule ever serves a different certificate, the reading stops and shows you both fingerprints before anything is sent."),
             p("Any document here exports as gemtext too, from File or a document's own menu. Everything the format cannot carry — emphasis, tables, mathematics, spatial maps — degrades decisively, and the whole Visual-Meta appendix rides along in a preformatted block at the end: visible monospaced text in any Gemini client, and machine-readable with no server involved."),
 
             p("Approaches and Technologies", heading: 1),
@@ -94,20 +94,20 @@ extension AppModel {
             p("Documents change; anchors must survive. When an annotation's words are sought, the selectors are tried most-specific first: the stable id with the exact words, then a fuzzy search inside that paragraph, then the exact words anywhere scored by their context, then a fuzzy search everywhere, ordered outward from where the position and progression selectors expect the words to be. The fuzzy match is an edit-distance search with a budget proportional to the quote, and it highlights the document's own current words, not the stale quote. An annotation that fails every rung becomes an orphan: kept, listed, and marked unanchored rather than silently dropped. A page slip's position travels inside its annotation as a placement extension — nearest paragraph plus offset — so the layer is portable, not just the text."),
             p("The whole-document annotation is the same model with the W3C's describing motivation and no selectors at all: its target is the document itself. And a book's annotations export as a self-contained W3C AnnotationCollection, the interchange shape the Readium community is standardising for EPUB annotations."),
             p("The reader itself", heading: 2),
-            p("Origami Text is native SwiftUI, macOS 26. The Scrolling style renders the EPUB's own HTML in a WebView, where highlights are painted with the CSS Custom Highlight API — colour laid over the page without touching the author's markup. The native styles set the same document in Swift text, which is what makes the folding, the find-fold, sentence-level annotation, and the type controls possible. The AI readings run on the model chosen in Settings, AI: Apple's FoundationModels on device by default, or a local or remote model you add. Imports understand EPUB 3, LaTeX with BibTeX, and Visual-Meta; citation abstracts are enriched from open scholarly indexes when the network allows, and cached."),
+            p("Reader is native SwiftUI, macOS 26. The Scrolling style renders the EPUB's own HTML in a WebView, where highlights are painted with the CSS Custom Highlight API — colour laid over the page without touching the author's markup. The native styles set the same document in Swift text, which is what makes the folding, the find-fold, sentence-level annotation, and the type controls possible. The AI readings run on the model chosen in Settings, AI: Apple's FoundationModels on device by default, or a local or remote model you add. Imports understand EPUB 3, LaTeX with BibTeX, and Visual-Meta; citation abstracts are enriched from open scholarly indexes when the network allows, and cached."),
             p("License", heading: 2),
-            p("Origami Text is MIT-licensed, from the Future Text Lab. The formats it writes — the Origami EPUB profile, the Visual-Meta appendix, the Web Annotation sidecars — are documented and open, on the grounds that a reader you cannot leave is a trap, not a tool."),
+            p("Reader is MIT-licensed, from the Future Text Lab. The formats it writes — the Origami EPUB profile, the Visual-Meta appendix, the Web Annotation sidecars — are documented and open, on the grounds that a reader you cannot leave is a trap, not a tool."),
 
             // MARK: Colophon
 
             p("About This Guide", heading: 1),
-            p("This guide was written as an Origami document and exported by the copy of Origami Text you are running, through the same EPUB writer any document here goes through. When the guide is revised, the Intro button quietly replaces it with the new edition — and because your annotations live beside the book, not inside it, whatever you marked here survives."),
+            p("This guide was written as an Origami document and exported by the copy of Reader you are running, through the same EPUB writer any document here goes through. When the guide is revised, the Intro button quietly replaces it with the new edition — and because your annotations live beside the book, not inside it, whatever you marked here survives."),
         ]
 
         var doc = LiquidDoc(
             format: LiquidDoc.knownFormat,
             id: introGuideID,
-            title: "Introducing Origami Text",
+            title: "Introducing Reader",
             author: "Future Text Lab",
             created: LiquidDoc.parseISO8601("2026-08-23T09:00:00Z") ?? .now,
             body: body,

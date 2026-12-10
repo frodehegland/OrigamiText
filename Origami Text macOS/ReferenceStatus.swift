@@ -37,7 +37,7 @@ enum ReferenceStatus {
 
     /// Who is asking — the polite pools want an address to write to.
     nonisolated static let contactEmail = "frode@hegland.com"
-    nonisolated static let userAgent = "OrigamiText/1.0 (mailto:\(contactEmail))"
+    nonisolated static let userAgent = "Reader/7.0 (mailto:\(contactEmail))"
 
     private static func isOn(_ key: String) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true

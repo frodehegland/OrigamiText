@@ -295,11 +295,11 @@ final class DepthAnalysisJob {
                             options: .atomic)
         }
         let about = (result.basis == .quotes
-            ? "Made by Origami Text's Analyse Depth from who is talking — quotation marks, citations and endnotes (no AI); not reviewed by the author."
-            : "Made by Origami Text's Analyse Depth with \(result.model); not reviewed by the author.")
+            ? "Made by Reader's Analyse Depth from who is talking — quotation marks, citations and endnotes (no AI); not reviewed by the author."
+            : "Made by Reader's Analyse Depth with \(result.model); not reviewed by the author.")
             + (result.isDraft ? " A rough draft: " + (result.quality?.reasons.joined(separator: " ") ?? "") : "")
         let onlyHere = String(localized: "Kept on this Mac only: choose a community folder to share it with the headset.")
-        guard let data = result.recordJSON(describes: bookID, generator: "Origami Text for macOS", about: about)
+        guard let data = result.recordJSON(describes: bookID, generator: "Reader for macOS", about: about)
         else { return onlyHere }
         try? data.write(to: localFolder.appendingPathComponent(DepthSidecar.recordFileName(book: folder, basis: basis)),
                         options: .atomic)

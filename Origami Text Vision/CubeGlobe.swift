@@ -213,7 +213,7 @@ nonisolated enum InteratlasHandoff {
         var credit: String
         var licence: String
         var notes: String
-        var sourceFormat = "Origami Text"
+        var sourceFormat = "Reader"
         var sourceFileName: String
         var created = Date()
         var frame = "earth"
@@ -264,7 +264,7 @@ nonisolated enum InteratlasHandoff {
             title: export.title.isEmpty ? "Dataset" : export.title,
             credit: export.credit ?? "Not stated in the document",
             licence: "As stated by the source",
-            notes: "From Origami Text's globe, with its colours, sizes and shapes.",
+            notes: "From Reader's globe, with its colours, sizes and shapes.",
             sourceFileName: export.title,
             style: Style(pointSize: export.pointSize),
             valueName: export.valueName,

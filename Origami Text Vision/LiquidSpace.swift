@@ -314,7 +314,7 @@ final class LiquidSpace {
             // Who made it, once.
             let space = folder.appendingPathComponent("space.json")
             if !FileManager.default.fileExists(atPath: space.path) {
-                let head = #"{"format": "liquid-space/0.1", "title": "My Liquid Space", "note": "Made by Origami Text. See LIQUID-SPACE-ARCHITECTURE.md."}"#
+                let head = #"{"format": "liquid-space/0.1", "title": "My Liquid Space", "note": "Made by Reader. See LIQUID-SPACE-ARCHITECTURE.md."}"#
                 try? Data(head.utf8).write(to: space, options: .atomic)
             }
         }

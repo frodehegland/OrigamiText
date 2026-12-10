@@ -300,7 +300,7 @@ nonisolated enum SankeySpace {
                                    scale: Double) async throws -> [Series.YearValue] {
         let url = URL(string: "https://ourworldindata.org/grapher/\(slug).csv")!
         var request = URLRequest(url: url, timeoutInterval: 60)
-        request.setValue("OrigamiText/1.0 (mailto:frode@hegland.com)",
+        request.setValue("Reader/7.0 (mailto:frode@hegland.com)",
                          forHTTPHeaderField: "User-Agent")
         let (data, _) = try await URLSession.shared.data(for: request)
         let text = String(decoding: data, as: UTF8.self)
@@ -552,7 +552,7 @@ nonisolated enum SankeySpace {
             URLQueryItem(name: "format", value: "json"),
         ]
         var request = URLRequest(url: components.url!, timeoutInterval: 30)
-        request.setValue("OrigamiText/1.0 (mailto:frode@hegland.com)",
+        request.setValue("Reader/7.0 (mailto:frode@hegland.com)",
                          forHTTPHeaderField: "User-Agent")
         let (data, _) = try await URLSession.shared.data(for: request)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -670,7 +670,7 @@ nonisolated enum SankeySpace {
             URLQueryItem(name: "format", value: "json"),
         ]
         var request = URLRequest(url: components.url!, timeoutInterval: 60)
-        request.setValue("OrigamiText/1.0 (mailto:frode@hegland.com)",
+        request.setValue("Reader/7.0 (mailto:frode@hegland.com)",
                          forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         // A bad query comes back as a Java exception in plain text —

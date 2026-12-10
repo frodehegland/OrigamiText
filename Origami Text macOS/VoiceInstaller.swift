@@ -84,7 +84,7 @@ final class VoiceInstaller {
                 for: .applicationSupportDirectory,
                 in: .userDomainMask,
                 appropriateFor: nil, create: true)
-            return support.appending(path: "Origami Text/Voices", directoryHint: .isDirectory)
+            return support.appending(path: "Reader/Voices", directoryHint: .isDirectory)
         }
     }
 

@@ -48,7 +48,7 @@ final class ConceptLibraryModel {
     private(set) var isUserChosenFolder = false
 
     private static let bookmarkKey = "conceptsFolderBookmark"
-    private static let appName = "Origami Text"
+    private static let appName = "Reader"
     private var scopedFolder: URL?
 
     /// The device, for a readable history.

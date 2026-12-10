@@ -20,7 +20,7 @@ import Security
 /// opens. Read only when a Vimeo video is played — never at launch.
 @MainActor
 enum VimeoAccess {
-    private static let service = "info.futuretextlab.origamitext.vimeo"
+    private static let service = "com.liquid.reader.osx.vimeo"
 
     static var token: String {
         get {

@@ -216,7 +216,7 @@ nonisolated enum EPUBLink {
     static let epubMIME = "application/epub+zip"
 
     /// Crossref etiquette, as the citation verifier practises it.
-    static let userAgent = "OrigamiText/1.0 (mailto:frode@hegland.com)"
+    static let userAgent = "Reader/7.0 (mailto:frode@hegland.com)"
 
     /// A book is a big file; this is where a runaway download stops.
     static let maximumBytes = 200 * 1024 * 1024

@@ -2556,7 +2556,7 @@ struct EPUBMapView: View {
             return page + toward * 0.25
         }
         DataCubes.shared.open(id: DataCubes.placesPrefix + docID, title: "Places in \(title)",
-                              credit: "Places named in the text, found by Origami Text — places from Natural Earth and GeoNames (CC BY 4.0), the rest Apple Maps",
+                              credit: "Places named in the text, found by Reader — places from Natural Earth and GeoNames (CC BY 4.0), the rest Apple Maps",
                               at: place, toward: head?.position,
                               from: page,
                               emptyNote: "No places are named in \(title)",
@@ -13448,7 +13448,7 @@ struct EPUBMapView: View {
     /// it can be brought over.
     private func openIntroduction() {
         guard let record = model.epubRecords.first(where: {
-            $0.id == Self.introGuideDocID || $0.title == "Introducing Origami Text"
+            $0.id == Self.introGuideDocID || $0.title == "Introducing Reader" || $0.title == "Introducing Origami Text"
         }) else {
             openWindow(id: "library")
             return

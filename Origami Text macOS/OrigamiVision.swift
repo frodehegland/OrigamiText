@@ -3527,7 +3527,7 @@ final class VisionModel {
                                  tags: tags, originDocumentName: origin, sourceID: sourceID)
         guard draft.isPublishable else { return false }
         let made = (try? withConceptStore { store -> Bool in
-            store.noteLibrary(app: "Origami Text")
+            store.noteLibrary(app: "Reader")
             let all = store.readAll().records
             let existing = draft.sourceID.flatMap { id in all.first { $0.id == id } }
                 ?? all.first { !$0.isDeleted && ConceptTerm.normalise($0.headTerm) == draft.normalisedTerm }
@@ -6241,7 +6241,7 @@ struct VisionVolumeToolbar: View {
                 }
                 Button("Not Now", role: .cancel) {}
             } message: {
-                Text("The microphone was not allowed, and visionOS asks only once. Turn on Microphone in Origami Text's settings, then choose Bounce again. Only how loud the room is is measured — nothing is recorded or kept.")
+                Text("The microphone was not allowed, and visionOS asks only once. Turn on Microphone in Reader's settings, then choose Bounce again. Only how loud the room is is measured — nothing is recorded or kept.")
             }
             .help("The papers' shape: cards, spheres, coloured titles, blobs, covers, Fast plates, or solid spheres that bounce off the room")
             // While on, each is ringed as well as filled (4 Nov 2026), so a
@@ -11033,7 +11033,7 @@ struct YouTubeVideo: Codable, Hashable {
     /// The activity a video window answers to — a YouTube link dragged out
     /// of a reading carries it, so letting go in the room makes the window
     /// (3 Dec 2026). In Info.plist's NSUserActivityTypes.
-    static let activityType = "info.futuretextlab.origamitext.youtube"
+    static let activityType = "com.liquid.reader.osx.youtube"
 
     static func activity(for url: URL) -> NSUserActivity {
         let activity = NSUserActivity(activityType: activityType)
@@ -14068,7 +14068,7 @@ struct VisionNewConceptView: View {
                 Spacer()
                 Button("Keep Concept") {
                     let kept = term.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if model.defineConcept(term: kept, definition: definition, origin: "Origami Text") || !kept.isEmpty {
+                    if model.defineConcept(term: kept, definition: definition, origin: "Reader") || !kept.isEmpty {
                         if intoRoom, !editing { model.addSpaceKeyword(kept) }
                     }
                     dismissWindow()

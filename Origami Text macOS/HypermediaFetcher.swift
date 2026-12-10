@@ -37,7 +37,7 @@ enum HypermediaError: LocalizedError {
             if spaces.isEmpty { return "No document at \(address)." }
             return "No document at \(address) on \(spaces.joined(separator: ", "))."
         case .isComment:
-            return "That address is a comment, which Origami Text cannot open yet."
+            return "That address is a comment, which Reader cannot open yet."
         case .isDeleted:
             return "That document has been deleted."
         case .serverError(let message):

@@ -1,5 +1,5 @@
 import Testing
-@testable import Origami_Text
+@testable import Reader
 
 // MARK: - Citation clipboard contract tests
 //

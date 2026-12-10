@@ -617,7 +617,7 @@ nonisolated enum EPUBBinderWriter {
             .write(to: root.appendingPathComponent("visual-meta.json"))
         let interaction: [String: Any] = ["origami": ["format": "origami-text", "version": "1.0",
                                                       "profile": OrigamiEPUBExporter.profileURI,
-                                                      "describes": editionID, "generator": "Origami Text"]]
+                                                      "describes": editionID, "generator": "Reader"]]
         try JSONSerialization.data(withJSONObject: interaction, options: [.prettyPrinted, .sortedKeys])
             .write(to: root.appendingPathComponent("origami.json"))
         try Data((bibliography.joined(separator: "\n\n") + "\n").utf8).write(to: root.appendingPathComponent("references.bib"))
@@ -1060,7 +1060,7 @@ nonisolated enum EPUBBinderWriter {
         document["binding"] = binding
         var meta: [String: Any] = [
             "visual-meta": ["format": "visual-meta", "version": "1.1", "profile": OrigamiEPUBExporter.profileURI,
-                            "describes": editionID, "generator": "Origami Text",
+                            "describes": editionID, "generator": "Reader",
                             "introduction": "This is Visual-Meta: the document's intellectual structure — its concepts, its citations, and any spatial layouts — carried with the document itself, readable by people and machines alike. See https://visual-meta.info."],
             "document": document,
             "structure": ["headings": pieces.enumerated().map { index, piece -> [String: Any] in

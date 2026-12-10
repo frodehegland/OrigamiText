@@ -905,7 +905,7 @@ nonisolated enum ChatCompletionsClient {
 // MARK: - Keychain (spec §6 — keys never in defaults)
 
 private nonisolated enum LLMKeychain {
-    private static let service = "info.futuretextlab.origamitext.llm"
+    private static let service = "com.liquid.reader.osx.llm"
 
     static func read(account: String) -> String? {
         let query: [String: Any] = [
@@ -1219,7 +1219,7 @@ struct LLMModelSettingsSections: View {
                 set: { llm.selectedID = $0 })) {
                 #if os(macOS) && canImport(MLXLLM) && canImport(MLXEmbedders) && canImport(MLXHuggingFace)
                 ForEach(LocalModelChoice.ladder.filter { LocalModels.shared.isReady($0) }) { choice in
-                    Text("\(choice.modelName) \u{2014} in Origami").tag(OrigamiLLM.localID(choice))
+                    Text("\(choice.modelName) \u{2014} in Reader").tag(OrigamiLLM.localID(choice))
                 }
                 #endif
                 Text("Apple\u{2019}s built-in \u{2014} on \(OrigamiLLM.thisDevice)").tag("apple")

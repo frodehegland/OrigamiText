@@ -218,7 +218,7 @@ nonisolated struct ConceptExtensionEvent: Codable, Identifiable, Sendable, Hasha
     var form: String?
 
     init(kind: String, id: String = UUID().uuidString, created: Date = Date(), device: String,
-         app: String? = "Origami Text", sequence: Int) {
+         app: String? = "Reader", sequence: Int) {
         self.kind = kind
         self.id = id
         self.created = created

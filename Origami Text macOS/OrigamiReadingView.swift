@@ -1539,7 +1539,7 @@ struct OrigamiReadingView: View {
             if readerMode == .faithful {
                 // The book's own pages: these three re-read the text,
                 // and the publisher's HTML is not ours to re-read.
-                Text("These need one of Origami\u{2019}s own readings. "
+                Text("These need one of Reader\u{2019}s own readings. "
                      + "Scrolling shows the book\u{2019}s own pages — try "
                      + "Full Width, Horizontal or Focus.")
                     .font(.caption)
@@ -3866,7 +3866,7 @@ struct OrigamiReadingView: View {
                                        symbol: "viewfinder.rectangular") {
                     copy(OrigamiReading.viewSpecification(
                         for: paragraph, in: doc, view: viewState,
-                        generator: "Origami Text (macOS)").clipboardText())
+                        generator: "Reader (macOS)").clipboardText())
                 })
             case .highlight:
                 // The Annotate vocabulary (after Reader's): judgments
@@ -4442,7 +4442,7 @@ struct OrigamiReadingView: View {
     /// broken. (17 Sep 2026.)
     private func nativeReading(_ what: String) -> Bool {
         guard readerMode == .faithful else { return true }
-        flashNotice("\(what) needs one of Origami\u{2019}s own readings — "
+        flashNotice("\(what) needs one of Reader\u{2019}s own readings — "
                     + "Scrolling shows the book\u{2019}s own pages. "
                     + "Try Full Width, Horizontal or Focus.")
         expandParagraphs = false

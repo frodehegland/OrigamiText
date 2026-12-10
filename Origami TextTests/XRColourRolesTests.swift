@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import Origami_Text
+@testable import Reader
 
 /// The XR colour guard (CONCEPT-COLOURS-IN-XR-PLAN.md, section 4): no XR
 /// colour may sit near a concept colour unless a plan step already owns it.
