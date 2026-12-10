@@ -41,6 +41,51 @@ nonisolated enum DepthSidecar {
             .appendingPathComponent(recordFileName(book: folder, basis: basis))
     }
 
+    /// The other copies of a book in the community folder that a record fits
+    /// (10 Dec 2026, Frode): Author sends a letter again and again, each
+    /// copy its own file and its own shelf entry on the headset, and the
+    /// headset finds a record by the copy's own name — so a record made for
+    /// one copy left the others flat. A copy is one with the same
+    /// dc:identifier in which nearly every paragraph the record names
+    /// (98 %) is found; a re-export from Author gives its paragraphs new ids
+    /// and is left to an analysis of its own. Folder names, as the shelves
+    /// give them.
+    static func copies(of folder: String, record data: Data, in community: URL) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let assignments = json["assignments"] as? [[String: Any]] else { return [] }
+        let refs = Set(assignments.compactMap { $0["ref"] as? String })
+        guard !refs.isEmpty else { return [] }
+        let epubs = ((try? FileManager.default.contentsOfDirectory(at: community, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "epub" }
+        func identifier(_ zip: ZipReader) -> String? {
+            guard let opf = zip.entryNames.first(where: { $0.lowercased().hasSuffix(".opf") }),
+                  let text = zip.entry(opf).flatMap({ String(data: $0, encoding: .utf8) }),
+                  let open = text.range(of: "<dc:identifier"),
+                  let start = text.range(of: ">", range: open.upperBound..<text.endIndex),
+                  let end = text.range(of: "</dc:identifier>", range: start.upperBound..<text.endIndex)
+            else { return nil }
+            return text[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let own = epubs.first(where: { DepthBatchJob.folderName(for: $0) == folder }),
+              let ownZip = try? ZipReader(url: own), let book = identifier(ownZip) else { return [] }
+        let idPattern = try? NSRegularExpression(pattern: #"\bid="([^"]+)""#)
+        var found: [String] = []
+        for url in epubs {
+            let name = DepthBatchJob.folderName(for: url)
+            guard name != folder, let zip = try? ZipReader(url: url), identifier(zip) == book else { continue }
+            var ids = Set<String>()
+            for entry in zip.entryNames where [".html", ".xhtml", ".htm"].contains(where: { entry.lowercased().hasSuffix($0) }) {
+                guard let text = zip.entry(entry).flatMap({ String(data: $0, encoding: .utf8) }) else { continue }
+                let range = NSRange(text.startIndex..., in: text)
+                idPattern?.enumerateMatches(in: text, range: range) { match, _, _ in
+                    if let match, let r = Range(match.range(at: 1), in: text) { ids.insert(String(text[r])) }
+                }
+            }
+            if Double(refs.filter(ids.contains).count) >= 0.98 * Double(refs.count) { found.append(name) }
+        }
+        return found
+    }
+
     /// Associated JSON… (a book's row menu, 9 Dec 2026, Frode: "allow the
     /// user to choose the JSON and origami renames it and moves it"). A
     /// depth record made elsewhere is checked, named for the book and the
@@ -315,8 +360,31 @@ final class DepthAnalysisJob {
             written = (try? data.write(to: target, options: .atomic)) != nil
         }
         guard written else { return onlyHere }
-        return String(format: String(localized: "Saved beside the book: %@ in the community folder."),
-                      DepthSidecar.folderName + "/" + DepthSidecar.recordFileName(book: folder, basis: basis))
+        // The same record beside every other copy of the book it fits (10 Dec
+        // 2026), marked as copied — so a copy's own analysis, unmarked, is
+        // never written over, and a copy is brought up to date when the
+        // book is analysed again.
+        var copied = 0
+        if var marked = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            marked["copiedFrom"] = folder
+            if let copyData = try? JSONSerialization.data(withJSONObject: marked, options: [.prettyPrinted, .sortedKeys]) {
+                for copy in DepthSidecar.copies(of: folder, record: data, in: community) {
+                    let target = DepthSidecar.communityURL(community, book: copy, basis: basis)
+                    if let existing = try? Data(contentsOf: target),
+                       let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any],
+                       old["copiedFrom"] == nil { continue }
+                    var ok = false
+                    NSFileCoordinator().coordinate(writingItemAt: target, options: .forReplacing, error: &coordinationError) { url in
+                        ok = (try? copyData.write(to: url, options: .atomic)) != nil
+                    }
+                    if ok { copied += 1 }
+                }
+            }
+        }
+        let saved = String(format: String(localized: "Saved beside the book: %@ in the community folder."),
+                           DepthSidecar.folderName + "/" + DepthSidecar.recordFileName(book: folder, basis: basis))
+        guard copied > 0 else { return saved }
+        return saved + " " + String(format: String(localized: "Also beside %d other copies of the book."), copied)
     }
 
     // MARK: - The text

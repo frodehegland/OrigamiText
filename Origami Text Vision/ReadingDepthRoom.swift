@@ -164,9 +164,16 @@ final class ReadingDepthRoom {
     func open(_ docID: String, basis wanted: DepthText.Basis? = nil) {
         close()
         guard let model else { return }
-        let available = Set(DepthText.records(docID: docID, model: model).keys)
-        let chosen = wanted.flatMap { available.contains($0) ? $0 : nil }
-            ?? (available.contains(.time) ? .time : available.contains(.quotes) ? .quotes : .time)
+        let records = DepthText.records(docID: docID, model: model)
+        let available = Set(records.keys)
+        // Unasked, the basis whose record places most of the text (10 Dec
+        // 2026, Frode): a book can carry a near-empty time record of its own
+        // beside a full who-is-talking one, and opened on time it stood flat.
+        // Time on a tie.
+        let fullest = records.max { a, b in
+            (a.value.assignments.count, a.key == .time ? 1 : 0) < (b.value.assignments.count, b.key == .time ? 1 : 0)
+        }?.key
+        let chosen = wanted.flatMap { available.contains($0) ? $0 : nil } ?? fullest ?? .time
         guard let text = DepthText.read(docID: docID, model: model, basis: chosen) else { return }
         basis = chosen
         bases = available
