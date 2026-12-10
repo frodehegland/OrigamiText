@@ -1458,7 +1458,7 @@ private struct LibrarySettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button("Choose Community Folder…") { model.chooseFolder() }
+                    Button("Choose EPUB Folder…") { model.chooseFolder() }
                     Button("Rescan for EPUBs") { model.scanCommunityFolderForEPUBs() }
                         .disabled(model.index.folderURL == nil)
                 }
@@ -1474,7 +1474,7 @@ private struct LibrarySettingsView: View {
                         .truncationMode(.middle)
                         .foregroundStyle(.secondary)
                 }
-                Button("Choose PDF Library Folder…") { model.chooseReaderLibrary() }
+                Button("Choose PDF Folder…") { model.chooseReaderLibrary() }
             } footer: {
                 Text("Citations to PDFs resolve against your PDF library folder, so a cited PDF does not need to be in the community folder. Clicking such a citation opens the PDF here, in a reading window of its own.")
                     .font(.caption)
