@@ -1,18 +1,21 @@
 ---
-title: Origami Text User Guide
+title: Reader User Guide
 subtitle: For macOS
 author: Future Text Lab
-date: 2026-10-09
+date: 2026-12-10
 ---
 
-# Origami Text User Guide
+# Reader User Guide
 
-*For Origami Text on macOS, version 1.1. Origami Text also runs on iPad and
+*For Reader on macOS, version 7.0. Reader also runs on iPad, iPhone and
 Apple Vision Pro, which share your library through a community folder
-(section 13).*
+(section 13). Reader was called Origami Text until version 7.0; Origami Text
+is now the name of the EPUB format it reads and writes. Coming from Origami
+Text? **File ▸ Bring In Origami Text Library…** brings your library across
+once (section 2.3).*
 
-Origami Text is a reader for scholarly documents. Its home format is the
-**Origami EPUB**: an ordinary EPUB, readable in any EPUB reader, that also
+Reader is a reader for scholarly documents — EPUBs and PDFs. Its home format
+is the **Origami Text EPUB**: an ordinary EPUB, readable in any EPUB reader, that also
 carries records about itself — who wrote it, where it was published, how to
 cite it, what it cites, its glossary and its map. Because the book knows
 these things, the reader can do far more with it than show pages: follow a
@@ -56,8 +59,7 @@ The main window has three parts:
 - **The reading pane** on the right: the book you are reading, with the
   **foot bar** of reading words along its bottom edge.
 
-**Intro**, at the foot of the sidebar, opens the introduction to Origami
-Text. It also opens by itself when you start the app with nothing else open.
+**Intro**, at the foot of the sidebar, opens the introduction to Reader. It also opens by itself when you start the app with nothing else open.
 
 ### 1.2 Your first books
 
@@ -74,7 +76,7 @@ you have closed it, as does clicking the app's icon in the Dock.
 ### 1.4 This guide
 
 This guide is itself an Origami EPUB on your shelf: open it any time with
-**Help ▸ Origami Text Guide**. It is updated with each new version of the
+**Help ▸ Reader Guide**. It is updated with each new version of the
 app, and the copy on your shelf is replaced when it is.
 
 ---
@@ -94,7 +96,8 @@ onto the window.
 | A **web page** (`.html`, `.xhtml`) or **OpenDocument** (`.odt`) | A converted EPUB in your library |
 | A reference list: **BibTeX** (`.bib`), **RIS** (`.ris`), **EndNote** (`.enw` or EndNote XML), **CSL-JSON** | A converted EPUB in your library |
 | A **Markdown**, **Typst** (`.typ`), **AsciiDoc** (`.adoc`) or **reStructuredText** (`.rst`) paper | A converted EPUB in your library |
-| A **Word**, **RTF**, **PDF** (with text) or **Author** document | A document you can edit and publish |
+| A **PDF** | Opens to read, in a window of its own (section 4.14); **File ▸ Import…** or **Convert to Draft…** makes its text a document you can edit |
+| A **Word**, **RTF** or **Author** document | A document you can edit and publish |
 | A **zip of many EPUBs** (a whole proceedings, say) | Every book joins the library at once |
 
 **A paper and its bibliography together.** Choose or drop a paper (LaTeX,
@@ -102,13 +105,13 @@ Markdown, Typst, AsciiDoc or reStructuredText) together with its
 bibliography file, and it imports as one document, every citation linked to
 a reference list built from that file. Otherwise the paper's own
 bibliography is used — the one it names, or one kept beside it. When that
-file sits beside the paper, Origami Text asks once for access to its folder.
+file sits beside the paper, Reader asks once for access to its folder.
 
 **Word papers in the ACM template** are read by their paragraph styles —
 title, authors, affiliations, abstract, CCS concepts, keywords, headings,
 figures, tables and references. ACM's own CCS code, which the template keeps
 in the document's properties, is read too. If ACM's TAPS HTML for the paper
-(same name, `.html`) sits beside the `.docx`, Origami also takes the DOI,
+(same name, `.html`) sits beside the `.docx`, Reader also takes the DOI,
 the ACM Reference Format, the licence, ORCIDs and equations from it.
 
 **Author documents** import with their citations linked: each citation in
@@ -126,7 +129,7 @@ duplicates.
 ### 2.2 From the web and other places
 
 - **File ▸ Fetch by DOI or URL…** brings in a paper from the web: type a DOI
-  (such as `10.1145/3603163.3609048`) or an address. Origami looks for a
+  (such as `10.1145/3603163.3609048`) or an address. Reader looks for a
   free, legal copy — an EPUB, a PDF, or the full text at Europe PMC or
   arXiv.
 - **File ▸ Browse Catalogues…** browses online catalogues of books.
@@ -136,8 +139,18 @@ duplicates.
   ACM Hypertext series dataset). Citation cards then show its records and
   citation counts.
 - **File ▸ Import Annotations…** brings in highlights and comments exported
-  from another copy of Origami Text.
+  from another copy of Reader.
 - **File ▸ Hold Up a Page…** uses the camera to read a printed page.
+
+### 2.3 From Origami Text
+
+Reader was called Origami Text until version 7.0. If you used Origami Text on
+this Mac, choose **File ▸ Bring In Origami Text Library…** once: the panel
+opens on Origami Text's library, already selected — click **Bring In**.
+Reader copies its books, drafts, concepts, people and settings (Origami Text
+is left as it was), then quits; open it again. macOS keeps folder
+permissions and passwords for the app that was given them, so choose your
+community folder and concepts folder once more, and enter any AI keys again.
 
 ---
 
@@ -147,7 +160,7 @@ duplicates.
 
 | Place | What it holds |
 |---|---|
-| **Inbox** | The newest arrivals — everything added in the last 30 days, at least the 20 newest — newest first, in bold until you open them. The row is bold while anything waits. **Letters** sent from Author arrive here quietly, without bringing Origami Text forward, each with an envelope under its title (the letter's subject). A conversation's letters stand together, newest first; each is kept, and a letter sent twice arrives once |
+| **Inbox** | The newest arrivals — everything added in the last 30 days, at least the 20 newest — newest first, in bold until you open them. The row is bold while anything waits. **Letters** sent from Author arrive here quietly, without bringing Reader forward, each with an envelope under its title (the letter's subject). A conversation's letters stand together, newest first; each is kept, and a letter sent twice arrives once |
 | **Pinned** | The books (and authors) you have pinned, sorted by the **Title**, **Author** or **Date** tab |
 | **Authors** | Everyone who wrote what you read, sorted by the **Name**, **Papers** or **Date** tab |
 | **Papers** | Every book, sorted by the **Title**, **Author** or **Date** tab — click the chosen tab again to reverse the order. Settings ▸ Layout can call this **Articles** |
@@ -194,7 +207,7 @@ To Read, Pins and Set Aside travel to your iPhone, iPad and Vision Pro.
 Choosing a journal focuses the sidebar on it alone: its name, its
 **Authors** (with sort buttons — first name, last name, or most papers across
 the series) and its **Concepts**. The **AI Analyse** pill reads the whole
-journal and gathers its topics. Click **Origami Text** at the top of the
+journal and gathers its topics. Click **Reader** at the top of the
 sidebar, or press **Esc**, to see every place again.
 
 Right-click a journal for **Re-Generate AI Analysis**, and to merge two names
@@ -235,7 +248,7 @@ them.
 A work you ask to get — from a citation card's **Acquire** — waits here, with
 buttons to look for it: **DOI**, **Open Copy**, **Scholar**, **Books** and
 **Open Library**. When the work arrives in your library — as an EPUB or a PDF,
-on this Mac or another device — Origami Text recognises it by its DOI, or by
+on this Mac or another device — Reader recognises it by its DOI, or by
 its title and first author, crosses it off the list and tells you so. You can
 still dismiss a wish by hand.
 
@@ -248,7 +261,7 @@ your library (the library's own book EPUBs appear here by themselves).
 - **Drop a photo of books** on the list — a shelf of spines (straight on,
   readable) or a single cover; from Finder, Photos, a browser or a screenshot.
   Or take one now with your iPhone: click the list, then **File ▸ Import from
-  iPhone or iPad ▸ Take Photo**. Origami Text reads the spines, looks each one
+  iPhone or iPad ▸ Take Photo**. Reader reads the spines, looks each one
   up, and adds the books it is sure of as books in print. The spines it is
   not sure of wait under **Not Sure**, each with its picture, what it read, the
   books it might be (**This Is It** adds one), a search, and buttons to look in
@@ -451,6 +464,36 @@ Parallel**. **Exit Parallel Reading** returns to one. **Go ▸ Back** (⌘[) and
 - A paper's **authors** are shown with their affiliation, email and ORCID,
   which are live links.
 
+### 4.14 PDFs
+
+A PDF opens to read in a window of its own, sized to its page: double-click
+it in the Finder, drop it on Reader's icon or window, or choose **File ▸ Open
+PDF…** (⌥⌘O). **File ▸ Open Recent PDF** and the sidebar's **PDFs** section
+bring back the ones you have read. A locked PDF asks for its password.
+
+- **Escape** shows two pages side by side, full screen; Escape again goes
+  back. The **arrow keys** turn pages. **Focus Mode** (⇧Space) leaves the
+  page alone on the screen.
+- **Panels**, each one key away and gone again: **Contents** (⌘1) — the
+  PDF's own outline, or its Visual-Meta headings; **Highlights** (⌘2);
+  **Search** (⌘F); **Info** (⌥⌘I) — the abstract and Visual-Meta record.
+- **Select text** and a **dot** appears after it; click the dot for its
+  commands: the eight kinds of mark — **Highlight, Important, Quotable,
+  Great, Disagree, Language Issue, Problematic, What is this?** — plus
+  strikethrough and a colour of your own; **Ask AI**; **Find** in the
+  document, in your library or online; **Copy** as text, quote or citation,
+  and **To Cite** (⇧⌘C), which Author pastes as a live citation. Click
+  without a selection for the document's own commands: **Annotate
+  Document…**, **Add Sticky Note**, **Ask AI** (Analysis, Timeline, People)
+  and the **View** filters that show one kind of mark at a time.
+- Which commands appear is yours to choose in **Settings ▸ PDF**, with how a
+  PDF is shown when it opens and the name your notes carry.
+- Marks made in **Reader 6.7, Preview or Acrobat** are read in. Your own
+  marks and notes are kept beside the PDF in Reader, never written into it;
+  **View ▸ PDF ▸ Save Annotated Copy…** writes a copy that carries them.
+- **View ▸ PDF** holds the display — Displays as Book, zoom, single or two
+  pages, continuous or not — and **Convert to Draft…**.
+
 ---
 
 ## 5. Selecting text: the dot, its menu and Context
@@ -498,7 +541,7 @@ the quote on the page as a slip) and **AI ▸** (your own prompts).
 
 Click a citation in the text — [3], or "(Hegland 2025)" — to see its card:
 the work's title, authors, year and abstract. Where the paper did not carry
-an abstract, Origami asks Crossref and Semantic Scholar (and OpenAlex, if you
+an abstract, Reader asks Crossref and Semantic Scholar (and OpenAlex, if you
 have a key) and shows what they know, naming the source.
 
 From the card:
@@ -518,7 +561,7 @@ and its evidence.
 
 **Books from other publishers.** A book that is not an Origami EPUB usually
 cites only by number — [1], [3, 7], [2–5] — with its References printed at
-the end. Origami reads that list when it imports the book, picking out each
+the end. Reader reads that list when it imports the book, picking out each
 entry's authors, year, title and DOI where it can, so a click on [1] opens
 that entry's card like any other — with an abstract looked up online, and
 Acquire. It works in Scrolling and in the native views. It only happens when
@@ -544,7 +587,7 @@ Click a work to open its card. Right-click for **Show Citation Card**, **Open
 in Library**, **Open on the Web**, **Read the Free Copy**, **Show Citation
 Tree** and **Copy Citation**.
 
-### 6.3 Marks: what Origami knows about each work
+### 6.3 Marks: what Reader knows about each work
 
 Under each work, small marks tell you its standing.
 
@@ -574,7 +617,7 @@ A red line at the top of the page counts any retracted, withdrawn or
 not-replicated works the paper cites.
 
 **You may know better.** In a citation card, click any pill and choose
-**Remove**. Origami remembers this on your Mac for that work, in every
+**Remove**. Reader remembers this on your Mac for that work, in every
 document that cites it. **Restore** in the same card brings it back.
 
 **Where the marks come from:** the Retraction Watch database and FORRT's
@@ -595,7 +638,7 @@ owned or not. A work is checked again after a month.
 ### 6.4 The Time Map
 
 The works stand in columns by year, oldest at the left. A line joins two
-works when one cites the other — the newer always citing the older. Origami
+works when one cites the other — the newer always citing the older. Reader
 finds these lines by reading each cited work's own reference list: from your
 shelf when the work is there, otherwise from Semantic Scholar, OpenAlex,
 Crossref and OpenCitations. The status line shows progress the first time;
@@ -827,7 +870,7 @@ macOS sandbox, the first time the sheet offers **Save Compile Helper…**:
 click it and press **Save** without changing the folder or name. From then on
 PDFs are made automatically.
 
-**The current ACM template, always.** Origami fetches the current release of
+**The current ACM template, always.** Reader fetches the current release of
 ACM's `acmart` class from CTAN, builds it once, and sets every ACM paper with
 it — whatever version your TeX installation has. The line under **Also
 compile to PDF** shows the version used and **Check Now** looks for a newer
@@ -849,7 +892,7 @@ still written.
 - **Show All** — select words and choose **Show All** from the dot's menu
   (section 5).
 - **Where Have I Read This?** (⌥⌘F) — copy a phrase from anywhere, such as an
-  email or a web page, and choose this command: Origami shows where in your
+  email or a web page, and choose this command: Reader shows where in your
   own reading it appears. It is also in every app's **Services** menu.
 - **The Links panel** — **Window ▸ Show Links Panel** (⌥⌘L) shows everything
   the current document links to, what links to it, and where your library
@@ -866,7 +909,7 @@ Drive — that your Mac, iPad and Vision Pro all use. Books placed there appear
 on every device; pins, Set Aside and Map layouts follow. **Rescan for
 EPUBs** (Settings ▸ Library) reads the folder again.
 
-**Hypermedia (Seed):** Settings ▸ Hypermedia connects Origami to the Seed
+**Hypermedia (Seed):** Settings ▸ Hypermedia connects Reader to the Seed
 Hypermedia network: create an account or sign in, and follow spaces. The
 spaces you follow appear in the sidebar's **Hypermedia** section, where you
 can read and comment.
@@ -928,7 +971,7 @@ can read and comment.
 
 ## 16. What goes online, and when
 
-Origami Text works offline. It goes online only for what you ask of it, and
+Reader works offline. It goes online only for what you ask of it, and
 never asks you to sign in to anything when it starts.
 
 | When | What is asked | Of whom |
@@ -955,7 +998,7 @@ online**. Answers are kept on your Mac, so nothing is asked twice.
 - **No PDF from Import to Format:** check that MacTeX is installed and that
   the compile helper was saved (section 11.4). The folder's README gives the
   command that makes the PDF by hand.
-- **Lines on the Time Map are missing:** the first time, Origami is still
+- **Lines on the Time Map are missing:** the first time, Reader is still
   reading the cited works' reference lists — the status line shows progress.
   An OpenAlex key (Settings ▸ Reading ▸ Cited Works) finds more.
 - **A mark is wrong:** remove it from the work's citation card (section 6.3).
@@ -963,4 +1006,4 @@ online**. Answers are kept on your Mac, so nothing is asked twice.
 **Contact**, at the foot of the sidebar, emails your feedback to the
 developers. **Help ▸ Future Text Lab Website** opens our site.
 
-*Origami Text is made by the Future Text Lab.*
+*Reader is made by the Future Text Lab.*

@@ -1,23 +1,23 @@
 ---
-title: Origami Text User Guide
+title: Reader User Guide
 subtitle: For iPad
 author: Future Text Lab
 date: 2026-10-11
 ---
 
-# Origami Text User Guide
+# Reader User Guide
 
-*For Origami Text on iPad, version 1.1. Origami Text also runs on iPhone,
+*For Reader on iPad, version 7.0. Reader also runs on iPhone,
 the Mac and Apple Vision Pro, which share your library through a community
-folder (section 11).*
+folder (section 11). Reader was called Origami Text until version 7.0; Origami Text is now the name of the EPUB format it reads.*
 
-Origami Text is a reader for scholarly documents. Its home format is the
-**Origami EPUB**: an ordinary EPUB, readable in any EPUB reader, that also
+Reader is a reader for scholarly documents. Its home format is the
+**Origami Text EPUB**: an ordinary EPUB, readable in any EPUB reader, that also
 carries records about itself — who wrote it, where it was published, how to
 cite it, what it cites. Because the book knows these things, a citation in
 it is not just a mark on the page: tap it and the source appears.
 
-On iPad, Origami Text wears the Mac's shape: the same column on the left,
+On iPad, Reader wears the Mac's shape: the same column on the left,
 with the same places in the same order, so moving between the two needs no
 relearning. Some places in the column are the Mac's alone for now; they say
 so when you open them (section 12).
@@ -37,7 +37,7 @@ so when you open them (section 12).
 
 ## 1. Getting started
 
-The first time Origami Text opens, it shows the **Introduction**, a short
+The first time Reader opens, it shows the **Introduction**, a short
 welcome written by Frode Hegland and the Future Text Lab. The Introduction
 cites this guide; tap that citation and choose **Open** to come here.
 
@@ -48,7 +48,7 @@ Introduction, **User Guide** opens this book.
 
 Books arrive three ways, all on the iPad itself — no Mac required:
 
-- **From Files or a share sheet.** Open any `.epub` with Origami Text and it
+- **From Files or a share sheet.** Open any `.epub` with Reader and it
   opens straight into reading, in Scroll view.
 - **Open EPUB…** Tap **+** at the top right and choose Open EPUB… to pick
   one or several books.
@@ -322,6 +322,6 @@ The Mac is also where writing and exporting, AI summaries and questions,
 the References page and importing papers from LaTeX, Word, PDF and other
 formats live. Its own user guide describes them all.
 
-Origami Text is free and open source, made by the Future Text Lab. Send a
+Reader is free and open source, made by the Future Text Lab. Send a
 suggestion with **Contact**, or join the open Lab meetings on Mondays at
 https://futuretextlab.info.

@@ -1,12 +1,12 @@
-# Origami Text
+# Reader — and the Origami Text format
 
-Origami Text is a macOS app for reading, writing, and thinking in **Origami Documents** (`.origamitext`) — a plain-text document format owned by its community. It is a Future Text Lab project, initiated by Frode Hegland, who designed the format and built the first implementation.
+**Reader** is an app for macOS, iPad, iPhone and Apple Vision Pro for reading EPUBs and PDFs, and for writing and thinking in **Origami Documents** (`.origamitext`) — a plain-text document format owned by its community. Reader was called Origami Text until version 7.0, when it became the successor to the Mac App Store's Reader 6.7 (10 Dec 2026). **Origami Text** is now the name of the format: the Origami Text EPUB profile and the Origami document format documented here. It is a Future Text Lab project, initiated by Frode Hegland, who designed the format and built the first implementation.
 
 Learn more, or join one of our open lab sessions on Mondays: https://futuretextlab.info
 
 ## Building
 
-Open `OrigamiText.xcodeproj` and build the **Origami Text macOS** scheme — that is the macOS app. It requires macOS 26 or newer. The iOS and visionOS targets are experiments and are not currently supported; the macOS scheme is the one that builds and runs.
+Open `OrigamiText.xcodeproj` and build the **Origami Text macOS** scheme — that is Reader for the Mac (the targets keep their old names). It requires macOS 27 or newer. The **Origami Text iOS** and **Origami Text Vision** schemes build Reader for iPad/iPhone and Apple Vision Pro.
 
 ## Documentation
 
@@ -21,6 +21,6 @@ Open `OrigamiText.xcodeproj` and build the **Origami Text macOS** scheme — tha
 
 ## License
 
-The Origami Text application and the document specifications are free and open source, released under the [MIT License](LICENSE).
+The Reader application and the document specifications are free and open source, released under the [MIT License](LICENSE).
 
 Copyright © 2026 Frode Hegland and Future Text Lab contributors.

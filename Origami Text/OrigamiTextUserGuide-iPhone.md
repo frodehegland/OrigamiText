@@ -1,23 +1,23 @@
 ---
-title: Origami Text User Guide
+title: Reader User Guide
 subtitle: For iPhone
 author: Future Text Lab
 date: 2026-10-11
 ---
 
-# Origami Text User Guide
+# Reader User Guide
 
-*For Origami Text on iPhone, version 1.1. Origami Text also runs on iPad,
+*For Reader on iPhone, version 7.0. Reader also runs on iPad,
 the Mac and Apple Vision Pro, which share your library through a community
-folder (section 10).*
+folder (section 10). Reader was called Origami Text until version 7.0; Origami Text is now the name of the EPUB format it reads.*
 
-Origami Text is a reader for scholarly documents. Its home format is the
-**Origami EPUB**: an ordinary EPUB, readable in any EPUB reader, that also
+Reader is a reader for scholarly documents. Its home format is the
+**Origami Text EPUB**: an ordinary EPUB, readable in any EPUB reader, that also
 carries records about itself — who wrote it, where it was published, how to
 cite it, what it cites. Because the book knows these things, a citation in
 it is not just a mark on the page: tap it and the source appears.
 
-The iPhone is the pocket end of Origami Text. It is for reading: the shelf,
+The iPhone is the pocket end of Reader. It is for reading: the shelf,
 the reader, highlights and notes. Writing, AI and the Views live on the Mac
 (section 11).
 
@@ -35,7 +35,7 @@ the reader, highlights and notes. Writing, AI and the Views live on the Mac
 
 ## 1. Getting started
 
-The first time Origami Text opens, it shows the **Introduction**, a short
+The first time Reader opens, it shows the **Introduction**, a short
 welcome written by Frode Hegland and the Future Text Lab. The Introduction
 cites this guide; tap that citation and choose **Open** to come here.
 
@@ -46,7 +46,7 @@ Guide** (this book), and a one-screen summary of how to read.
 
 Books arrive three ways, all on the phone itself — no Mac required:
 
-- **From Files or a share sheet.** Open any `.epub` with Origami Text and it
+- **From Files or a share sheet.** Open any `.epub` with Reader and it
   opens straight into reading, in Scroll view.
 - **Open.** Tap the folder icon at the foot of the shelf, right of Find, to
   pick one or several books.
@@ -273,12 +273,12 @@ from one library:
 
 ## 11. What lives on the Mac
 
-The Mac is where the full Origami Text lives: writing and exporting, AI
+The Mac is where the full Reader lives: writing and exporting, AI
 summaries and questions, the References page, the Views (Lineage,
 Glossary, Ask and many more), Hypermedia spaces, folders, People and
 Concepts, and importing papers from LaTeX, Word, PDF and other formats.
 Its own user guide describes them all.
 
-Origami Text is free and open source, made by the Future Text Lab. Send a
+Reader is free and open source, made by the Future Text Lab. Send a
 suggestion to frode@hegland.com, or join the open Lab meetings on Mondays
 at https://futuretextlab.info.
