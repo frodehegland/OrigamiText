@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "000000000000000100000000"
-               BuildableName = "Origami Text.app"
+               BuildableName = "Reader.app"
                ReferencedContainer = "container:Reader.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -45,7 +45,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "000000000000000100000000"
-            BuildableName = "Origami Text.app"
+            BuildableName = "Reader.app"
             ReferencedContainer = "container:Reader.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -61,7 +61,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "000000000000000100000000"
-            BuildableName = "Origami Text.app"
+            BuildableName = "Reader.app"
             ReferencedContainer = "container:Reader.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

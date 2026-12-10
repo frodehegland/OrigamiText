@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5FD0137E3005785700F5A4F0"
-               BuildableName = "Origami Text Vision.app"
+               BuildableName = "Reader.app"
                BlueprintName = "Origami Text Vision"
                ReferencedContainer = "container:Reader.xcodeproj">
             </BuildableReference>
@@ -46,7 +46,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5FD0137E3005785700F5A4F0"
-            BuildableName = "Origami Text Vision.app"
+            BuildableName = "Reader.app"
             BlueprintName = "Origami Text Vision"
             ReferencedContainer = "container:Reader.xcodeproj">
          </BuildableReference>
@@ -63,7 +63,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5FD0137E3005785700F5A4F0"
-            BuildableName = "Origami Text Vision.app"
+            BuildableName = "Reader.app"
             BlueprintName = "Origami Text Vision"
             ReferencedContainer = "container:Reader.xcodeproj">
          </BuildableReference>
