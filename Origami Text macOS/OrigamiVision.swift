@@ -2562,6 +2562,7 @@ final class VisionModel {
 
     func records(inVenue venue: String) -> [EPUBRecord] {
         if venue == Self.libraryVenue { return epubRecords }
+        if let alone = aloneRecord(forVenue: venue) { return [alone] }
         if let volume = volumeRecord(forVenue: venue) { return articleRecords(of: volume) }
         if let seriesID = seriesID(forVenue: venue) {
             return seriesVolumes(seriesID).flatMap(articleRecords(of:))
@@ -3166,6 +3167,7 @@ final class VisionModel {
     /// else the venue.
     func venueTitle(_ venue: String) -> String {
         if let volume = volumeRecord(forVenue: venue) { return volume.title }
+        if let alone = aloneRecord(forVenue: venue) { return alone.title }
         if let seriesID = seriesID(forVenue: venue),
            let first = seriesVolumes(seriesID).first,
            let series = boundVolume(for: first)?.series {
@@ -4245,6 +4247,32 @@ final class VisionModel {
             return
         }
         standMap(for: record)
+        roomReadingRequest = record.id
+    }
+
+    /// The room one article stands in by itself — opened from the
+    /// Library panel (9 Dec 2026, Frode: "when opening only one article
+    /// … there should not be all the others"), so its journal's other
+    /// articles do not stand round it.
+    static let aloneVenuePrefix = "alone:"
+
+    /// The article a venue names, when the venue is a room of one.
+    func aloneRecord(forVenue venue: String?) -> EPUBRecord? {
+        guard let venue, venue.hasPrefix(Self.aloneVenuePrefix) else { return nil }
+        let id = String(venue.dropFirst(Self.aloneVenuePrefix.count))
+        return epubRecords.first { $0.id == id }
+    }
+
+    /// Opens one article by itself: a room holding it alone, the
+    /// reading standing in front of the reader. A bound volume still
+    /// opens as its articles, as openInRoom does.
+    func openAlone(_ record: EPUBRecord) {
+        if boundVolume(for: record) != nil {
+            openArticles(of: record)
+            return
+        }
+        let venue = Self.aloneVenuePrefix + record.id
+        if openJournalVenue != venue { openJournalVenue = venue }
         roomReadingRequest = record.id
     }
 
@@ -5609,7 +5637,7 @@ struct VisionOpeningView: View {
                         .padding(.top, 6)
                     List(fresh) { record in
                         VisionShelfRow(record: record, open: {
-                            openFresh { model.openInRoom(record) }
+                            openFresh { model.openAlone(record) }
                         }, openArticles: {
                             openFresh { model.openArticles(of: record) }
                         })
@@ -5694,13 +5722,13 @@ struct VisionOpeningView: View {
 
     private func shelfRow(_ record: EPUBRecord) -> some View {
                 VisionShelfRow(record: record, open: {
-                    // Opened exactly as a journal's article is: its Map
-                    // up, and the reading standing in the room on the
-                    // same panel — the same paper, chrome and breadth
-                    // — rather than in a bare window of its own. The
-                    // panel steps aside as it does for a journal; the
-                    // right arm's Documents chip brings it back.
-                    openFresh { model.openInRoom(record) }
+                    // Opened on the same panel a journal's article is —
+                    // the same paper, chrome and breadth — but in a room
+                    // of its own, its journal's other articles not
+                    // standing round it. The panel steps aside as it
+                    // does for a journal; the right arm's Documents chip
+                    // brings it back.
+                    openFresh { model.openAlone(record) }
                 }, openArticles: {
                     // A bound volume's room: its articles, each a card.
                     openFresh { model.openArticles(of: record) }
