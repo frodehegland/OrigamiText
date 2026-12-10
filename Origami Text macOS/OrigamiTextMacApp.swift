@@ -105,6 +105,8 @@ struct OrigamiTextMacApp: App {
                 // Books imported here before they went to the community
                 // folder on import (9 Dec 2026).
                 Button("Copy Library to Community Folder…") { model.copyLibraryToCommunity() }
+                // Reader was Origami Text (10 Dec 2026): its library, once.
+                Button("Bring In Origami Text Library…") { model.bringInOrigamiTextLibrary() }
             }
             // Where paper meets the app, as in Knowledge Space: the
             // camera reads a printed page and opens its document at
