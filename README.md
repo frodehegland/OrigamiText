@@ -6,7 +6,7 @@ Learn more, or join one of our open lab sessions on Mondays: https://futuretextl
 
 ## Building
 
-Open `OrigamiText.xcodeproj` and build the **Origami Text macOS** scheme — that is Reader for the Mac (the targets keep their old names). It requires macOS 27 or newer. The **Origami Text iOS** and **Origami Text Vision** schemes build Reader for iPad/iPhone and Apple Vision Pro.
+Open `Reader.xcodeproj` and build the **Origami Text macOS** scheme — that is Reader for the Mac (the targets keep their old names). It requires macOS 27 or newer. The **Origami Text iOS** and **Origami Text Vision** schemes build Reader for iPad/iPhone and Apple Vision Pro.
 
 ## Documentation
 

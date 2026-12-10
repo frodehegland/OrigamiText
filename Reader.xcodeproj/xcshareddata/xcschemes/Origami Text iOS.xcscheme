@@ -17,7 +17,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5FA61252300CE184002F8851"
                BuildableName = "Origami Text.app"
-               ReferencedContainer = "container:OrigamiText.xcodeproj">
+               ReferencedContainer = "container:Reader.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -36,7 +36,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5FA6125E300CE184002F8851"
                BuildableName = "Origami TextTests.xctest"
-               ReferencedContainer = "container:OrigamiText.xcodeproj">
+               ReferencedContainer = "container:Reader.xcodeproj">
             </BuildableReference>
          </TestableReference>
          <TestableReference
@@ -46,7 +46,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5FA61268300CE184002F8851"
                BuildableName = "Origami TextUITests.xctest"
-               ReferencedContainer = "container:OrigamiText.xcodeproj">
+               ReferencedContainer = "container:Reader.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -68,7 +68,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5FA61252300CE184002F8851"
             BuildableName = "Origami Text.app"
-            ReferencedContainer = "container:OrigamiText.xcodeproj">
+            ReferencedContainer = "container:Reader.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -84,7 +84,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5FA61252300CE184002F8851"
             BuildableName = "Origami Text.app"
-            ReferencedContainer = "container:OrigamiText.xcodeproj">
+            ReferencedContainer = "container:Reader.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

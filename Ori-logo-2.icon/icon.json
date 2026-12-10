@@ -1,7 +1,4 @@
 {
-  "fill": {
-    "automatic-gradient": "extended-srgb:0.17000,0.17000,0.17000,1.00000"
-  },
   "groups": [
     {
       "layers": [
@@ -27,7 +24,7 @@
         },
         {
           "fill": "none",
-          "hidden": false,
+          "hidden": true,
           "image-name": "greyclean.png",
           "name": "greyclean",
           "opacity": 1,
@@ -62,6 +59,46 @@
         "enabled": false,
         "value": 0.5
       }
+    },
+    {
+      "blur-material-specializations": [
+        {
+          "appearance": "dark",
+          "value": null
+        }
+      ],
+      "layers": [
+        {
+          "hidden": false,
+          "image-name": "bgr.png",
+          "name": "bgr",
+          "position-specializations": [
+            {
+              "value": {
+                "scale": 1,
+                "translation-in-points": [
+                  0,
+                  0
+                ]
+              }
+            },
+            {
+              "idiom": "macOS",
+              "value": {
+                "scale": 1.13,
+                "translation-in-points": [
+                  0,
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
     }
   ],
   "supported-platforms": {
@@ -69,5 +106,18 @@
       "watchOS"
     ],
     "squares": "shared"
-  }
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "display-p3:0.19365,0.43407,0.73025,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "display-p3:0.80513,0.80513,0.80513,1.00000"
+      }
+    }
+  ]
 }
