@@ -128,9 +128,15 @@ struct PadHomeView: View {
         } message: {
             Text(model.storageFailure ?? "Check free space and iCloud, then try again.")
         }
-        .fileImporter(isPresented: $choosingFolder,
-                      allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { model.openFolder(url) }
+        // The folder's picker on a view of its own (10 Dec 2026): two
+        // fileImporters on one view and iOS presents only the last, so Open
+        // EPUB… opened the folder picker.
+        .background {
+            Color.clear
+                .fileImporter(isPresented: $choosingFolder,
+                              allowedContentTypes: [.folder]) { result in
+                    if case .success(let url) = result { model.openFolder(url) }
+                }
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active { model.scanFolderForEPUBs() }
@@ -343,6 +349,9 @@ private struct PadPlaceView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("Open EPUB\u{2026}", action: openEPUB)
+                        // PDFs, read here since Reader and Origami Text
+                        // became one app (10 Dec 2026).
+                        PDFOpenItems()
                         Button(model.folderURL == nil
                                ? "Choose Community Folder\u{2026}"
                                : "Change Community Folder\u{2026}", action: chooseFolder)
@@ -369,6 +378,7 @@ private struct PadPlaceView: View {
                     Text("Open an EPUB from Files, or choose the iCloud folder your community shares — everything published from a Mac appears here.")
                 } actions: {
                     Button("Open EPUB\u{2026}", action: openEPUB)
+                    Button("Open PDF\u{2026}") { PhonePDFReading.shared.choosing = true }
                     Button("Choose Community Folder\u{2026}", action: chooseFolder)
                 }
             } else {

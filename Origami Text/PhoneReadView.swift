@@ -66,6 +66,7 @@ struct ReadHomeView: View {
                         Text("Open an EPUB from Files, or choose the iCloud folder your community shares — everything published from a Mac appears here.")
                     } actions: {
                         Button("Open EPUB…") { choosingEPUB = true }
+                        Button("Open PDF…") { PhonePDFReading.shared.choosing = true }
                         Button("Choose Community Folder…") { choosingFolder = true }
                     }
                 } else {
@@ -170,9 +171,10 @@ struct ReadHomeView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .background(.quaternary.opacity(0.5), in: Capsule())
-                    // Open: an EPUB from Files.
-                    Button {
-                        choosingEPUB = true
+                    // Open: an EPUB from Files, or a PDF to read (10 Dec 2026).
+                    Menu {
+                        Button("Open EPUB…", systemImage: "book") { choosingEPUB = true }
+                        PDFOpenItems()
                     } label: {
                         Image(systemName: "folder")
                             .font(.title2)
@@ -180,7 +182,7 @@ struct ReadHomeView: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Open EPUB")
+                    .accessibilityLabel("Open")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -224,9 +226,14 @@ struct ReadHomeView: View {
         } message: {
             Text(model.storageFailure ?? "Check free space and iCloud, then try again.")
         }
-        .fileImporter(isPresented: $choosingFolder,
-                      allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { model.openFolder(url) }
+        // The folder's picker on a view of its own (10 Dec 2026): two
+        // fileImporters on one view and iOS presents only the last.
+        .background {
+            Color.clear
+                .fileImporter(isPresented: $choosingFolder,
+                              allowedContentTypes: [.folder]) { result in
+                    if case .success(let url) = result { model.openFolder(url) }
+                }
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active { model.scanFolderForEPUBs() }

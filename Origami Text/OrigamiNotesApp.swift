@@ -50,7 +50,14 @@ struct OrigamiLettersApp: App {
                 // An EPUB from Files or a share opens straight into
                 // reading — imported on this phone, no Mac, no folder
                 // required.
+                // PDFs, read full screen over the shelf (PhonePDF.swift).
+                .modifier(PhonePDFReader())
                 .onOpenURL { url in
+                    // A PDF from Files or a share: read, here (10 Dec 2026).
+                    if PDFOpening.isPDF(url) {
+                        PDFOpening.open(url)
+                        return
+                    }
                     guard url.isFileURL, url.pathExtension.lowercased() == "epub" else { return }
                     Task {
                         if let record = await shelf.openEPUBFile(at: url) {
