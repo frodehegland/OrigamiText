@@ -2402,6 +2402,10 @@ struct EPUBMapView: View {
     /// Whether the toolbar was hidden before the first reading opened.
     @State private var toolbarBeforeReading: Bool?
 
+    /// When the opening panel last cleared the room to open something new:
+    /// readings closed by that are not the reader closing one.
+    @State private var lastFreshRoom = Date.distantPast
+
     /// A reading fully open hides the toolbar (30 Nov 2026, Frode); the
     /// last one folded back, it stands again as it stood before.
     private func readingClearsToolbar(_ reading: Bool) {
@@ -3550,7 +3554,10 @@ struct EPUBMapView: View {
             .onChange(of: model.lineageShown) { lineageClearsToolbar(model.lineageShown) }
             .onChange(of: model.datasetRequest) { openDataCube() }
             .onChange(of: model.placesRequest) { openPlacesGlobe() }
-            .onChange(of: model.freshRoomStamp) { closeEverythingOpen() }
+            .onChange(of: model.freshRoomStamp) {
+                lastFreshRoom = Date()
+                closeEverythingOpen()
+            }
             .onChange(of: model.toolbarOnScreen) { nameToolbarChip() }
             // Only a cube that is not a globe clears the room (5 Dec 2026,
             // Frode: "leave the document open when the globe is open").
@@ -3566,8 +3573,22 @@ struct EPUBMapView: View {
             }
             // The microphone never listens for a room no longer shown.
             .onDisappear { roomBounce.isOn = false }
-            .onChange(of: model.openDocIDs) {
-                readingClearsToolbar(!model.openDocIDs.isEmpty)
+            .onChange(of: model.openDocIDs) { old, new in
+                readingClearsToolbar(!new.isEmpty)
+                // A document opened by itself, closed (10 Dec 2026, Frode:
+                // "do not show its card, instead show the … library panel
+                // to choose another document"): its room is put away and
+                // the Library panel comes, not its card. Not when the panel
+                // itself cleared the room to open something else.
+                if new.isEmpty,
+                   let alone = model.aloneRecord(forVenue: model.openJournalVenue),
+                   old.contains(alone.id),
+                   model.roomReadingRequest == nil,
+                   Date().timeIntervalSince(lastFreshRoom) > 1.5 {
+                    model.openJournalVenue = nil
+                    openWindow(id: "library")
+                    return
+                }
                 reload()
             }
             // A book opened from the shelf, from Files, or from a link:
