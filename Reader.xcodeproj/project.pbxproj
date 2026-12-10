@@ -752,7 +752,7 @@
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "Origami Text macOS" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "Ori-logo-2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = reader;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				AUTOMATION_APPLE_EVENTS = YES;
 				CODE_SIGN_ENTITLEMENTS = "Origami Text macOS/OrigamiText.entitlements";
@@ -824,7 +824,7 @@
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "Origami Text macOS" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "Ori-logo-2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = reader;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				AUTOMATION_APPLE_EVENTS = YES;
 				CODE_SIGN_ENTITLEMENTS = "Origami Text macOS/OrigamiText.entitlements";
@@ -960,7 +960,7 @@
 		5FA61270300CE184002F8851 /* Debug configuration for PBXNativeTarget "Origami Text iOS" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "Ori-logo-2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = reader;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -1004,7 +1004,7 @@
 		5FA61271300CE184002F8851 /* Release configuration for PBXNativeTarget "Origami Text iOS" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "Ori-logo-2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = reader;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -1139,7 +1139,7 @@
 		5FD0138F3005785700F5A4F0 /* Debug configuration for PBXNativeTarget "Origami Text Vision" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "Ori-logo-2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = reader;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -1179,7 +1179,7 @@
 		5FD013903005785700F5A4F0 /* Release configuration for PBXNativeTarget "Origami Text Vision" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "Ori-logo-2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = reader;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
