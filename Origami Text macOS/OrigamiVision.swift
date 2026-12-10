@@ -1544,7 +1544,27 @@ final class VisionModel {
     /// The journal whose articles stand on the Map right now — set by
     /// the opening panel, nil puts the Map back to rest. One journal at
     /// a time; opening another replaces the nodes.
-    var openJournalVenue: String?
+    var openJournalVenue: String? {
+        didSet {
+            // One EPUB opened by itself stands with no toolbar (10 Dec 2026,
+            // Frode: "do not show the main toolbar if user only opens a
+            // single EPUB … they can always spawn it from arm"): the bar
+            // goes as its room opens, the arm's Show Toolbar brings it, and
+            // a journal or the library opened after has it as it was.
+            let alone = openJournalVenue?.hasPrefix(Self.aloneVenuePrefix) == true
+            let wasAlone = oldValue?.hasPrefix(Self.aloneVenuePrefix) == true
+            if alone, !wasAlone {
+                toolbarBeforeAlone = toolbarHidden
+                toolbarHidden = true
+            } else if !alone, wasAlone, let before = toolbarBeforeAlone {
+                toolbarBeforeAlone = nil
+                toolbarHidden = before
+            }
+        }
+    }
+
+    /// Whether the toolbar was hidden before a single EPUB's room opened.
+    private var toolbarBeforeAlone: Bool?
 
     /// Raised by the opening panel just before it opens anything (5 Dec
     /// 2026, Frode: "be sure to close whatever was open when opening
