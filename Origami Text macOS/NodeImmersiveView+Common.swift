@@ -109,7 +109,10 @@ extension NodeImmersiveView {
                     // Origami's (4 Nov 2026): within a glide window a node
                     // moves to its new place rather than jumping (NodeGlide).
                     let target = item.position ?? defaultNodePosition
-                    if NodeGlide.isOpen, simd_distance(entity.position, target) > 0.005 {
+                    if entity.components.has(NodeFlowingComponent.self) {
+                        // Origami's (10 Dec 2026): placed every frame by the
+                        // caller until it lets go — left where it is.
+                    } else if NodeGlide.isOpen, simd_distance(entity.position, target) > 0.005 {
                         if entity.components[NodeGlideTargetComponent.self]?.target != target {
                             var moved = entity.transform
                             moved.translation = target
@@ -197,7 +200,14 @@ extension NodeImmersiveView {
                 // as the textured one is), with no image and no texture.
                 let texturedPlane: ModelEntity
                 if measuresNodesOnly {
-                    let size = UIView.sizeThatFits(framedView, maxWidth: maxWidth)
+                    let measureKey = nodeMeasureKeyBlock?(item).map { NodeMeasureCache.Key(key: $0, maxWidth: maxWidth) }
+                    let size: CGSize
+                    if let measureKey, let known = NodeMeasureCache.sizes[measureKey] {
+                        size = known
+                    } else {
+                        size = UIView.sizeThatFits(framedView, maxWidth: maxWidth)
+                        if let measureKey { NodeMeasureCache.sizes[measureKey] = size }
+                    }
                     guard size.width > 0, size.height > 0 else { continue }
                     texturedPlane = ModelEntity(mesh: .generatePlane(width: 0.001 * Float(size.width),
                                                                      height: 0.001 * Float(size.height)))
@@ -397,6 +407,21 @@ enum NodeGlide {
 
     /// Glide whatever moves in the next moment.
     static func open() { until = Date().addingTimeInterval(duration + 0.25) }
+}
+
+/// A node the caller moves itself, frame by frame (Origami, 10 Dec 2026:
+/// Hyperbolic's recentring): an update leaves its place alone.
+struct NodeFlowingComponent: Component {}
+
+/// Node sizes measured once per caller's key (`nodeMeasureKeyBlock`,
+/// Origami, 10 Dec 2026).
+@MainActor
+enum NodeMeasureCache {
+    struct Key: Hashable {
+        let key: AnyHashable
+        let maxWidth: CGFloat
+    }
+    static var sizes: [Key: CGSize] = [:]
 }
 
 /// The place a gliding node is on its way to, so an update during the

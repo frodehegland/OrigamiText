@@ -2354,11 +2354,42 @@ struct EPUBMapView: View {
     /// "very slow"): a dot brought to the centre moves and resizes every
     /// dot, nothing more — so only their places and sizes are asked again,
     /// and the threads; the room's records, frames and concepts stand.
-    private func relayHyperbolic() {
-        NodeGlide.open()
+    private func relayHyperbolic(settled: Bool = false) {
+        // A pinch while a flow is under way: the flow's own end lays the
+        // room, so this lay is left to it.
+        if !settled, cardTick.hyperbolicFlow != nil { return }
+        if !settled { NodeGlide.open() }
         placeHyperbolic()
         for item in items where floating.hyperbolicBase[item.id] != nil { resizeInPlace(item) }
         conceptConnectionLines.rebuild(items: items, edges: conceptEdges())
+    }
+
+    /// A Hyperbolic recentring as a flow through the space (10 Dec 2026,
+    /// Frode: "not smoothly interactive"): where every dot ends is laid on a
+    /// copy of the room's items, and the tick carries each there along the
+    /// ball's own curves (`MapCardTick.HyperbolicFlow`); arrived, the room's
+    /// items are laid to the same places, so nothing moves again.
+    private func flowHyperbolic(from oldCentre: SIMD3<Double>) {
+        guard let ball = floating.ball else { relayHyperbolic(); return }
+        var planned = items
+        let named = placeHyperbolic(into: &planned)
+        var dots: [String: MapCardTick.HyperbolicFlow.Dot] = [:]
+        for item in planned {
+            guard let base = floating.hyperbolicBase[item.id], let to = item.position else { continue }
+            dots[item.id] = .init(base: base, to: to, toScale: item.sizeScale)
+        }
+        cardTick.hyperbolicNamed = named
+        cardTick.hyperbolicReach = Self.titleReach
+        // A flow already under way starts again from wherever its dots
+        // stand now (each dot's start is taken from its entity).
+        cardTick.hyperbolicFlow = MapCardTick.HyperbolicFlow(
+            dots: dots, from: oldCentre, to: floating.hyperbolicCentre,
+            ballCentre: ball.centre, right: ball.right, forward: ball.forward,
+            radius: HyperbolicSpace.ballRadius, growth: Self.hyperbolicDotGrowth,
+            finished: {
+                guard isHyperbolic else { return }
+                relayHyperbolic(settled: true)
+            })
     }
 
     /// Floating as hyperbolic space (30 Nov 2026): the toolbar's toggle.
@@ -4043,6 +4074,13 @@ struct EPUBMapView: View {
         // and only a card that can show controls (chosen, not a ghost)
         // needs an attachment declared at all.
         view = view.measuresNodesOnly()
+        // A Cynapse dot's face is one of two fixed sizes — named or not —
+        // whatever it names (10 Dec 2026: Hyperbolic slow to stand, each of
+        // its hundreds of dots measured by a hosting controller of its own).
+        view = view.measureKey { item in
+            item.wearsCynapse && !item.isGhost
+                ? "cynapse.dot.\(!item.hidesTitle || item.isSelected)" : nil
+        }
         view = view.needsAttachment { $0.isAttachmentsEnabled }
         view = view.nodeMaxWidth { item in
             nodeMaxWidth(for: item)
@@ -5839,11 +5877,30 @@ struct EPUBMapView: View {
         // an article's title in warm orange, a named concept in blue — no
         // plate, no border, no dot. A concept too far to be named keeps
         // its dot, so it is still seen.
-        if isHyperbolic, item.kind == .article || named {
+        if isHyperbolic, item.kind == .article || item.isSelected {
             return hyperbolicWords(for: item, perPoint: perPoint)
         }
         let dot = Entity()
         guard let disc = Self.cynapseDisc else { return dot }
+        // A Hyperbolic concept (10 Dec 2026: a recentring rebuilt every dot
+        // whose name came or went): its dot and, made when first wanted, its
+        // words — the tick shows one or the other as it nears the reader or
+        // joins the chosen dot's rings, and nothing is rebuilt.
+        if isHyperbolic {
+            let plates = Entity()
+            dot.addChild(plates)
+            let ring = ModelEntity(mesh: disc, materials: [Self.cynapseConceptDisc])
+            ring.scale = SIMD3<Float>(repeating: 9 * s * perPoint)
+            let core = ModelEntity(mesh: disc, materials: [Self.cynapseCoreDisc])
+            core.scale = SIMD3<Float>(repeating: 4 * s * perPoint)
+            core.position = SIMD3<Float>(0, 0, 0.0005)
+            plates.addChild(ring)
+            plates.addChild(core)
+            dot.components.set(HyperbolicNameComponent(
+                id: item.id, plates: plates,
+                maker: .init { hyperbolicWords(for: item, perPoint: perPoint) }))
+            return dot
+        }
         let colour = item.id.hasPrefix("traversal.suggest") ? Self.cynapseSuggestionDisc
             : item.kind == .article ? Self.cynapseArticleDisc : Self.cynapseConceptDisc
         // Chosen: the colour wider, as far out as `cynapseDot`'s ring (no
@@ -5885,12 +5942,22 @@ struct EPUBMapView: View {
         let chosen = item.isSelected
         let article = item.kind == .article
         let text = chosen ? item.title : shortTitle(item.title)
-        let mesh = MeshResource.generateText(
-            text, extrusionDepth: 0,
-            font: .systemFont(ofSize: CGFloat((article ? 4.6 : 4.4) * s * perPoint),
-                              weight: chosen ? .bold : .medium),
-            containerFrame: CGRect(x: 0, y: 0, width: CGFloat(80 * s * perPoint), height: CGFloat(13 * s * perPoint)),
-            alignment: .center, lineBreakMode: .byTruncatingTail)
+        // Kept by its words and size (10 Dec 2026): Hyperbolic laid again,
+        // or a name shown a second time, makes no new mesh.
+        let key = "\(text)|\(article)|\(chosen)|\(perPoint)"
+        let mesh: MeshResource
+        if let known = Self.hyperbolicWordMeshes[key] {
+            mesh = known
+        } else {
+            mesh = MeshResource.generateText(
+                text, extrusionDepth: 0,
+                font: .systemFont(ofSize: CGFloat((article ? 4.6 : 4.4) * s * perPoint),
+                                  weight: chosen ? .bold : .medium),
+                containerFrame: CGRect(x: 0, y: 0, width: CGFloat(80 * s * perPoint), height: CGFloat(13 * s * perPoint)),
+                alignment: .center, lineBreakMode: .byTruncatingTail)
+            if Self.hyperbolicWordMeshes.count > 3000 { Self.hyperbolicWordMeshes.removeAll() }
+            Self.hyperbolicWordMeshes[key] = mesh
+        }
         let material = article
             ? (chosen ? Self.hyperbolicArticleChosen : Self.hyperbolicArticle)
             : (chosen ? Self.hyperbolicConceptChosen : Self.hyperbolicConcept)
@@ -5902,6 +5969,8 @@ struct EPUBMapView: View {
         return holder
     }
 
+    /// Hyperbolic's words, by text, kind, chosen and scale.
+    @MainActor static var hyperbolicWordMeshes: [String: MeshResource] = [:]
     @MainActor static let hyperbolicArticle = UnlitMaterial(color: UIColor(red: 1.0, green: 0.62, blue: 0.25, alpha: 1))
     @MainActor static let hyperbolicArticleChosen = UnlitMaterial(color: UIColor(red: 1.0, green: 0.78, blue: 0.5, alpha: 1))
     @MainActor static let hyperbolicConcept = UnlitMaterial(color: UIColor(red: 0.45, green: 0.62, blue: 1.0, alpha: 1))
@@ -12114,7 +12183,16 @@ struct EPUBMapView: View {
     /// Every Hyperbolic dot at its place and size in the ball, as seen with
     /// the present centre.
     private func placeHyperbolic() {
-        guard let ball = floating.ball else { return }
+        let named = placeHyperbolic(into: &items)
+        cardTick.hyperbolicNamed = named
+        cardTick.hyperbolicReach = Self.titleReach
+    }
+
+    /// Lays `list` as `placeHyperbolic` does, and gives the ids drawn round
+    /// the chosen dot (always named).
+    @discardableResult
+    private func placeHyperbolic(into items: inout [EPUBMapItem]) -> Set<String> {
+        guard let ball = floating.ball else { return [] }
         let r = HyperbolicSpace.ballRadius
         // The way from the eyes to the toolbar kept clear (30 Nov 2026): a
         // dot standing on it would take the pinch meant for the bar.
@@ -12124,7 +12202,7 @@ struct EPUBMapView: View {
         let standing = partFocusJoined()
         // What the centred dot is joined to, round it and named.
         // Traversal's tree is already round its concept: no rings.
-        let cluster = isTraversal ? [:] : hyperbolicCluster(ball: ball)
+        let cluster = isTraversal ? [:] : hyperbolicCluster(ball: ball, items: items)
         let reach = isTraversal ? Self.traversalTitleReach : Self.titleReach
         for index in items.indices {
             guard let base = floating.hyperbolicBase[items[index].id] else { continue }
@@ -12164,10 +12242,14 @@ struct EPUBMapView: View {
             // round the chosen dot, wherever that stands (1 Dec 2026).
             // Articles are titles in Hyperbolic (1 Dec 2026, Frode), always
             // named — so a recentring never rebuilds them.
-            let far = clustered == nil && !(isHyperbolic && items[index].kind == .article)
-                && (eye.map { simd_distance($0, place) > reach } ?? false)
+            // A Hyperbolic concept is always built as its dot (10 Dec 2026):
+            // the tick names it in place as it nears (HyperbolicNameComponent).
+            let far = isHyperbolic
+                ? items[index].kind != .article
+                : clustered == nil && (eye.map { simd_distance($0, place) > reach } ?? false)
             if items[index].hidesTitle != far { items[index].hidesTitle = far }
         }
+        return Set(cluster.keys)
     }
 
     /// The size of a dot drawn round the chosen one: near the centre's own.
@@ -12184,7 +12266,8 @@ struct EPUBMapView: View {
     /// they stand round it in rings on the plane facing the reader, a
     /// little nearer than it, each named. Nothing chosen at the centre, or
     /// a Gather standing, and every dot keeps its place in the ball.
-    private func hyperbolicCluster(ball: (centre: SIMD3<Float>, right: SIMD3<Float>, forward: SIMD3<Float>))
+    private func hyperbolicCluster(ball: (centre: SIMD3<Float>, right: SIMD3<Float>, forward: SIMD3<Float>),
+                                   items: [EPUBMapItem])
         -> [String: SIMD3<Float>] {
         guard floating.gatheredPlaces.isEmpty,
               let focus = items.first(where: { item in
@@ -12729,13 +12812,17 @@ struct EPUBMapView: View {
             if floatingDots, !isHyperbolic { Task { @MainActor in reload() } }
             if isHyperbolic, let base = floating.hyperbolicBase[item.id] {
                 let centred = simd_distance(floating.hyperbolicCentre, base) < 1e-6
+                let from = floating.hyperbolicCentre
                 if willSelect || centred {
                     floating.hyperbolicCentre = willSelect ? base : .zero
-                    NodeGlide.open()
                 }
                 // Laid again either way — the threads follow what is chosen —
-                // but the room is not rebuilt.
-                Task { @MainActor in relayHyperbolic() }
+                // but the room is not rebuilt. A new centre flows there
+                // through the space (10 Dec 2026), once the choice is made.
+                let to = floating.hyperbolicCentre
+                Task { @MainActor in
+                    if simd_distance(from, to) > 1e-6 { flowHyperbolic(from: from) } else { relayHyperbolic() }
+                }
             }
             // The bar's second row turns to the card just chosen.
             if willSelect { cardSizes.barItemID = item.id }
@@ -14500,6 +14587,22 @@ struct LookBylineComponent: Component {
 /// the tick can grow or shrink it in place to the room's new one.
 struct BuiltSizeComponent: Component {
     let scale: Float
+}
+
+/// A Hyperbolic concept's two looks (10 Dec 2026): its dot, and its name
+/// made the first time it is wanted. MapCardTick shows one or the other.
+struct HyperbolicNameComponent: Component {
+    let id: String
+    let plates: Entity
+    let maker: Maker
+    /// The name, once made, and whether it stands now.
+    var words: Entity?
+    var named = false
+
+    final class Maker {
+        let make: @MainActor () -> Entity
+        init(_ make: @escaping @MainActor () -> Entity) { self.make = make }
+    }
 }
 
 /// The card's two faces, cached at build time so the per-frame turner
@@ -19793,9 +19896,13 @@ private final class MapCardTick {
             content.add(tip)
             return tip
         }
+        HyperbolicNameComponent.registerComponent()
+        NodeFlowingComponent.registerComponent()
         subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.applyDim(scene: event.scene)
+                self?.tickFlow(scene: event.scene, dt: Float(event.deltaTime))
+                self?.tickNames(scene: event.scene)
                 self?.resize(scene: event.scene)
                 self?.tick(scene: event.scene)
                 self?.tickBlobs(scene: event.scene, dt: Float(event.deltaTime))
@@ -19833,6 +19940,136 @@ private final class MapCardTick {
             } else if !dimmed, current != nil {
                 body.components.remove(OpacityComponent.self)
             }
+        }
+    }
+
+    // MARK: Hyperbolic's flow and names (10 Dec 2026, Frode: "very slow to
+    // produce and is not smoothly interactive")
+
+    /// A recentring under way: the centre travels the geodesic from the old
+    /// focus to the new, and each dot rides the Möbius map of that moment —
+    /// along the ball's own curves, growing and shrinking as it goes — so
+    /// the space is seen to turn, as in Lamping's browser, rather than every
+    /// dot sliding straight to its new place. Placed here every frame; the
+    /// room's items are written only once it has arrived.
+    struct HyperbolicFlow {
+        struct Dot {
+            let base: SIMD3<Double>
+            let to: SIMD3<Float>
+            let toScale: Float
+            /// Where it stood when the flow began, and the ball's own
+            /// places at the two ends — the differences eased away, so a
+            /// dot clustered, faded or still on its way stays continuous.
+            var start: (place: SIMD3<Float>, scale: Float, m0: SIMD3<Float>, m1: SIMD3<Float>,
+                        s0: Float, s1: Float)?
+        }
+        var dots: [String: Dot]
+        let from: SIMD3<Double>
+        let to: SIMD3<Double>
+        let ballCentre: SIMD3<Float>
+        let right: SIMD3<Float>
+        let forward: SIMD3<Float>
+        let radius: Float
+        let growth: Float
+        let finished: @MainActor () -> Void
+        var elapsed: Float = 0
+        static let duration: Float = 0.9
+
+        /// The centre a fraction `e` of the way along the geodesic.
+        func centre(at e: Double) -> SIMD3<Double> {
+            let d = HyperbolicSpace.seen(to, centre: from)
+            let length = simd_length(d)
+            guard length > 1e-9 else { return from }
+            let travelled = tanh(e * atanh(min(length, 0.9999))) / length
+            return HyperbolicSpace.add(from, d * travelled)
+        }
+
+        /// A point of the unit ball in the room, as `placeHyperbolic` maps it.
+        func world(_ p: SIMD3<Double>) -> SIMD3<Float> {
+            ballCentre + (right * Float(p.x) + SIMD3<Float>(0, Float(p.y), 0) - forward * Float(p.z)) * radius
+        }
+
+        func scale(_ p: SIMD3<Double>) -> Float { HyperbolicSpace.scale(at: p) * growth }
+    }
+
+    var hyperbolicFlow: HyperbolicFlow?
+
+    private func tickFlow(scene: RealityKit.Scene, dt: Float) {
+        guard var flow = hyperbolicFlow else { return }
+        // A long first frame (the pinch's own work) is not half the flow.
+        flow.elapsed += min(dt, 1.0 / 30)
+        let t = min(1, flow.elapsed / HyperbolicFlow.duration)
+        let e = t * t * (3 - 2 * t)
+        let centre = flow.centre(at: Double(e))
+        for card in scene.performQuery(cardQuery) {
+            guard let id = card.components[EPUBNodeIDComponent.self]?.id,
+                  var dot = flow.dots[id] else { continue }
+            let built = max(card.components[BuiltSizeComponent.self]?.scale ?? 1, 0.001)
+            if dot.start == nil {
+                // A glide or resize still playing would fight the flow.
+                card.stopAllAnimations()
+                card.components.set(NodeFlowingComponent())
+                let p0 = HyperbolicSpace.seen(dot.base, centre: flow.from)
+                let p1 = HyperbolicSpace.seen(dot.base, centre: flow.to)
+                dot.start = (card.position, card.scale.x * built, flow.world(p0), flow.world(p1),
+                             flow.scale(p0), flow.scale(p1))
+                flow.dots[id] = dot
+            }
+            guard let start = dot.start else { continue }
+            let p = HyperbolicSpace.seen(dot.base, centre: centre)
+            let place = flow.world(p) + (start.place - start.m0) * (1 - e) + (dot.to - start.m1) * e
+            let scale = flow.scale(p) + (start.scale - start.s0) * (1 - e) + (dot.toScale - start.s1) * e
+            card.position = place
+            card.scale = SIMD3<Float>(repeating: max(scale, 0.01) / built)
+        }
+        if t >= 1 {
+            for card in scene.performQuery(cardQuery) where card.components.has(NodeFlowingComponent.self) {
+                card.components.remove(NodeFlowingComponent.self)
+            }
+            hyperbolicFlow = nil
+            flow.finished()
+        } else {
+            hyperbolicFlow = flow
+        }
+    }
+
+    /// The ids named wherever they stand — round the chosen dot — and how
+    /// near the reader's head any other concept must come to be named.
+    var hyperbolicNamed: Set<String> = []
+    var hyperbolicReach: Float = 0.5
+    private let nameQuery = EntityQuery(where: .has(HyperbolicNameComponent.self))
+    /// Names made in one frame at most: the chosen dot's rings can ask for
+    /// dozens together, and each is a text mesh.
+    private static let namesPerFrame = 6
+
+    /// Each Hyperbolic concept named or a dot, as it stands now — in place,
+    /// never rebuilt; a little further to lose its name than to gain it, so
+    /// one at the edge of reach does not flicker.
+    private func tickNames(scene: RealityKit.Scene) {
+        var head: SIMD3<Float>??
+        var made = 0
+        for dot in scene.performQuery(nameQuery) {
+            guard var name = dot.components[HyperbolicNameComponent.self] else { continue }
+            var want = hyperbolicNamed.contains(name.id)
+            if !want {
+                if head == nil { head = .some(faceTurner?.headPose()?.position) }
+                if let eye = head ?? nil {
+                    let reach = hyperbolicReach + (name.named ? 0.05 : 0)
+                    want = simd_distance(dot.position(relativeTo: nil), eye) < reach
+                }
+            }
+            guard want != name.named else { continue }
+            if want, name.words == nil {
+                guard made < Self.namesPerFrame else { continue }
+                made += 1
+                let words = name.maker.make()
+                dot.addChild(words)
+                name.words = words
+            }
+            name.named = want
+            name.words?.isEnabled = want
+            name.plates.isEnabled = !want
+            dot.components.set(name)
         }
     }
 

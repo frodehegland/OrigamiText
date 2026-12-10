@@ -118,6 +118,13 @@ public struct NodeImmersiveView<
     /// a rebuild no longer makes and throws away.
     var measuresNodesOnly = false
 
+    /// Origami addition (10 Dec 2026, carry back to Author): nodes whose
+    /// measured size depends on nothing but a key — every Hyperbolic dot is
+    /// one of two fixed faces — are measured once per key and that size
+    /// reused, rather than each standing up a hosting controller of its own.
+    /// nil, or a nil key: measured every time, as before.
+    var nodeMeasureKeyBlock: ((Items.Element) -> AnyHashable?)?
+
     /// Origami addition (carry back to Author): which items need an
     /// attachment declared at all. Every item used to get one, most of
     /// them empty; nil keeps that.

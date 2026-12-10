@@ -102,6 +102,14 @@ public extension NodeImmersiveView {
         return copy
     }
 
+    /// Origami addition: a node's size remembered by key (see
+    /// `nodeMeasureKeyBlock`).
+    func measureKey(_ block: @escaping (Items.Element) -> AnyHashable?) -> Self {
+        var copy = self
+        copy.nodeMeasureKeyBlock = block
+        return copy
+    }
+
     /// Origami addition: declare attachments only for the items that need
     /// one (see `needsAttachmentBlock`).
     func needsAttachment(_ block: @escaping (Items.Element) -> Bool) -> Self {
