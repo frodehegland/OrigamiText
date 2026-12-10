@@ -239,6 +239,7 @@ struct SidebarView: View {
                         writingSection
                         hypermediaSection
                         foldersSection
+                        pdfsSection
                         xrSection
                         viewsSection
                     }
@@ -777,6 +778,41 @@ struct SidebarView: View {
             .buttonStyle(.plain)
         } header: {
             Text("Folders")
+        }
+    }
+
+    /// The PDFs read here, newest first (10 Dec 2026): each opens in its
+    /// own reading window, with Reader's highlights and notes. Not places
+    /// of the library — a click opens, it does not select — and the Open
+    /// PDF… row is always there, so the way in is never hidden.
+    @ViewBuilder
+    private var pdfsSection: some View {
+        Section(isExpanded: isExpanded("PDFs")) {
+            ForEach(PDFRecents.shared.entries.prefix(12)) { entry in
+                Button {
+                    PDFOpening.open(PDFReaderTarget(entryID: entry.id))
+                } label: {
+                    Label(entry.title, systemImage: "doc.richtext")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help(entry.path)
+                .contextMenu {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.path)])
+                    }
+                    Button("Remove from List") { PDFRecents.shared.remove(entry.id) }
+                }
+            }
+            Button {
+                PDFOpening.chooseAndOpen()
+            } label: {
+                Label("Open PDF…", systemImage: "plus")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("PDFs")
         }
     }
 

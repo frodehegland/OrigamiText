@@ -92,6 +92,10 @@ struct ReadingCommands: Commands {
     @AppStorage("paragraphNumbers") private var paragraphNumbers = false
     @FocusedValue(\.outlineFold) private var outlineFold
     @FocusedValue(\.readingTypography) private var typography
+    /// A PDF window in front (10 Dec 2026): ⌘F, ⌘= and ⌘− are its Search
+    /// and zoom, as they were in Reader — one item per key in the menu bar.
+    @FocusedValue(\.pdfReaderActions) private var pdfActions
+    @FocusedValue(\.pdfReaderProxy) private var pdfProxy
 
     var body: some Commands {
         CommandGroup(after: .toolbar) {
@@ -112,7 +116,13 @@ struct ReadingCommands: Commands {
             // every book's title, authors and text; in the open book when
             // the list is hidden. The book's own find is a menu item, and
             // ⌘G opens its bar when closed.
-            Button("Find") { model.findCommand() }
+            Button("Find") {
+                if let pdfActions {
+                    pdfActions.toggle(.search)
+                } else {
+                    model.findCommand()
+                }
+            }
                 .keyboardShortcut("f", modifiers: .command)
             Button("Find in Book") { model.readerFindShow += 1 }
                 .disabled(model.openEPUB == nil)
@@ -126,16 +136,24 @@ struct ReadingCommands: Commands {
             // ⌘− means the Overview wherever the book stands — the open
             // book folds to it from any mode; only a reading with no
             // book behind it (drafts) keeps the progressive fold.
-            Button("Fold") {
-                if !model.foldOpenReadingIntoOverview() {
+            Button(pdfProxy != nil ? "Zoom Out" : "Fold") {
+                if let pdfProxy {
+                    pdfProxy.zoomOut()
+                } else if !model.foldOpenReadingIntoOverview() {
                     outlineFold?.fold()
                 }
             }
                 .keyboardShortcut("-", modifiers: .command)
-                .disabled(outlineFold == nil && model.openEPUB == nil)
-            Button("Unfold") { outlineFold?.unfold() }
+                .disabled(pdfProxy == nil && outlineFold == nil && model.openEPUB == nil)
+            Button(pdfProxy != nil ? "Zoom In" : "Unfold") {
+                if let pdfProxy {
+                    pdfProxy.zoomIn()
+                } else {
+                    outlineFold?.unfold()
+                }
+            }
                 .keyboardShortcut("=", modifiers: .command)
-                .disabled(outlineFold == nil || outlineFold?.folded != true)
+                .disabled(pdfProxy == nil && (outlineFold == nil || outlineFold?.folded != true))
             Divider()
             Button("Bigger Text") { typography?.bigger() }
                 .keyboardShortcut("+", modifiers: [.command, .shift])

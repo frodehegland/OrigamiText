@@ -55,11 +55,11 @@ struct SidecarView: View {
                     HStack {
                         Spacer()
                         Button {
-                            openInReader(url)
+                            openForReading(url)
                         } label: {
-                            Label("Open in Reader", systemImage: "book")
+                            Label("Open to Read", systemImage: "book")
                         }
-                        .help("Open this PDF in the Reader app")
+                        .help("Open this PDF in a reading window — highlights, notes, panels")
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                     }
@@ -85,16 +85,11 @@ struct SidecarView: View {
         }
     }
 
-    /// Opens the PDF in the Reader app, falling back to the system default
-    /// PDF application if Reader isn't installed.
-    private func openInReader(_ url: URL) {
-        let workspace = NSWorkspace.shared
-        if let readerApp = workspace.urlForApplication(withBundleIdentifier: "com.liquid.Reader") {
-            workspace.open([url], withApplicationAt: readerApp,
-                           configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            workspace.open(url)
-        }
+    /// Opens the PDF in a reading window of this app's own — it used to
+    /// be handed to the separate Reader app, which this app now is
+    /// (10 Dec 2026).
+    private func openForReading(_ url: URL) {
+        if !PDFOpening.open(url) { NSSound.beep() }
     }
 
     private func verifyHash() async {

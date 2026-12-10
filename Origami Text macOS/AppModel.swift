@@ -728,24 +728,28 @@ final class AppModel {
             selectedAuthor = author
             return
         }
-        // Citations to PDFs resolve against the Reader Library; they don't
-        // need to be in the community folder.
+        // Citations to PDFs resolve against the PDF library folder; they
+        // don't need to be in the community folder.
         if let pdf = readerPDFsByID[target] {
-            openPDFInReader(pdf)
+            openPDF(pdf)
             return
         }
         if readerLibraryURL == nil, !UserDefaults.standard.bool(forKey: Self.readerPromptedKey) {
             UserDefaults.standard.set(true, forKey: Self.readerPromptedKey)
             chooseReaderLibrary()
             if let pdf = readerPDFsByID[target] {
-                openPDFInReader(pdf)
+                openPDF(pdf)
                 return
             }
         }
         NSSound.beep()
     }
 
-    // MARK: - Reader Library (cited PDFs live there, not in the community folder)
+    // MARK: - PDF library folder (cited PDFs live there, not in the community folder)
+    //
+    // Reader's own library folder until the two apps became one (10 Dec
+    // 2026); the keys keep their old names so the folder already chosen
+    // stays chosen.
 
     private static let readerBookmarkKey = "readerLibraryBookmark"
     private static let readerPromptedKey = "readerLibraryPrompted"
@@ -770,7 +774,7 @@ final class AppModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choose your Reader Library folder, so citations to PDFs can resolve there."
+        panel.message = "Choose the folder that holds your PDFs, so citations to them can resolve there."
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if let data = try? url.bookmarkData(
@@ -784,7 +788,7 @@ final class AppModel {
         readerScopedURL = url
         readerLibraryURL = url
         rescanReaderLibrary()
-        showNote("Reader Library: \(readerPDFsByID.count) identified PDFs")
+        showNote("PDF library folder: \(readerPDFsByID.count) identified PDFs")
     }
 
     func rescanReaderLibrary() {
@@ -792,17 +796,58 @@ final class AppModel {
         readerPDFsByID = Self.scanReaderLibrary(at: readerLibraryURL)
     }
 
-    func openPDFInReader(_ url: URL) {
-        let workspace = NSWorkspace.shared
-        if let readerApp = workspace.urlForApplication(withBundleIdentifier: "com.liquid.Reader") {
-            workspace.open([url], withApplicationAt: readerApp,
-                           configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            workspace.open(url)
+    /// Opens a PDF for reading, here, in a window of its own — at a page
+    /// when one is given. It used to be handed to the separate Reader app;
+    /// Reader is this app now (10 Dec 2026).
+    func openPDF(_ url: URL, page: Int? = nil) {
+        guard PDFOpening.open(url, page: page) else {
+            NSSound.beep()
+            showNote("Reader could not reach \u{201C}\(url.lastPathComponent)\u{201D} to open it.")
+            return
         }
     }
 
-    /// Indexes Reader's PDFs by their derived library address. The identity
+    /// Convert to Draft… from a PDF window: the PDF's words imported as a
+    /// draft to edit — what opening a PDF did before PDFs were read here.
+    func convertPDFToDraft(at url: URL) {
+        mainNSWindow?.makeKeyAndOrderFront(nil)
+        importFile(at: url)
+    }
+
+    /// Copy to Cite from a PDF: the app's citation clipboard, as a book's
+    /// Copy to Cite fills it — Author pastes a live citation. The PDF is
+    /// named by its DOI when it prints one, else by the hash of its bytes,
+    /// and that name opens it here again from the recent PDFs.
+    func copyPDFCitation(_ request: PDFCitationRequest) {
+        let work = request.work
+        let quoted = request.quotedText ?? ""
+        var bibtex = work.bibtex
+        if bibtex == nil {
+            var fields = ["title = {\(VisualMeta.bibtexEscaped(work.title))}"]
+            if let author = work.author, !author.isEmpty {
+                fields.append("author = {\(VisualMeta.bibtexEscaped(author))}")
+            }
+            if !work.year.isEmpty { fields.append("year = {\(work.year)}") }
+            if let venue = work.venue, !venue.isEmpty {
+                fields.append("journal = {\(VisualMeta.bibtexEscaped(venue))}")
+            }
+            if let doi = work.doi { fields.append("doi = {\(doi)}") }
+            let key = (work.author?.split(separator: " ").last.map(String.init) ?? "pdf")
+                .lowercased().filter(\.isLetter) + work.year
+            bibtex = "@article{\(key.isEmpty ? "pdf" : key),\n  " + fields.joined(separator: ",\n  ") + "\n}"
+        }
+        let citation = OrigamiCitation(to: work.identity, fragment: nil, rel: "cites",
+                                       quotedText: quoted.isEmpty ? work.title : quoted,
+                                       author: work.author ?? "", year: work.year,
+                                       bibtex: bibtex, documentTitle: work.title,
+                                       documentFilename: work.fileURL.lastPathComponent,
+                                       page: request.page.map(String.init))
+        CitationClipboard.write(citation)
+        showNote(quoted.isEmpty ? "Copied a citation to \u{201C}\(work.title)\u{201D}."
+                                : "Copied the quote with its citation.")
+    }
+
+    /// Indexes the PDF library's PDFs by their derived library address. The identity
     /// key in each filename — "(Frode-Hegland-2026-07-11T09_32_52Z)" —
     /// yields author and creation time, which determine the address.
     private nonisolated static func scanReaderLibrary(at url: URL) -> [String: URL] {
@@ -913,6 +958,12 @@ final class AppModel {
             openEPUB(address: raw, fragment: components.fragment, quote: quote)
             return
         }
+        // A citation copied from a PDF names it by its DOI or its hash; a
+        // PDF read here before opens again (10 Dec 2026).
+        if let entry = PDFRecents.shared.entry(forIdentity: raw) {
+            PDFOpening.open(PDFReaderTarget(entryID: entry.id))
+            return
+        }
         let id = LiquidAddress.canonical(raw)
         guard LiquidAddress.isValid(id) else { return }
         if resolve(target: id, rel: nil) == nil {
@@ -922,13 +973,13 @@ final class AppModel {
     }
 
     func openFile(at url: URL) {
-        // Origami Text is an EPUB reader now: an EPUB opens in the faithful
-        // WebView reader; a LaTeX project (zip or bare .tex) or an ACM
+        // An EPUB opens in the faithful WebView reader, a PDF in a reading
+        // window of its own; a LaTeX project (zip or bare .tex) or an ACM
         // Digital Library XML paper (BITS/JATS) becomes an EPUB first.
         // A plain folder imports as a batch; a JSON file is tried as a
         // reference dataset (§ReferenceDatasets.swift) unless it reads as
         // a CSL-JSON reference list. Every other kind the importer
-        // understands (Word, Markdown, PDF, RTF…) goes through Import;
+        // understands (Word, Markdown, RTF…) goes through Import;
         // anything else is declined.
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
@@ -939,6 +990,12 @@ final class AppModel {
             return
         }
         switch url.pathExtension.lowercased() {
+        case "pdf":
+            // A PDF is read, in a window of its own with Reader's
+            // interactions (10 Dec 2026) — no longer imported as a draft
+            // on open. Convert to Draft… in its window, and File ▸
+            // Import…, still bring its words in to edit.
+            openPDF(url)
         case "epub":
             // Only a book of the community's (or the app's own store)
             // joins the shelf on a double-click; anything else — a Desktop
@@ -978,12 +1035,12 @@ final class AppModel {
                 queueReferenceDatasetImport(url)
             }
         case let ext where Self.importableExtensions.contains(ext):
-            // Word, Markdown, PDF, RTF, Author: the kinds Import reads,
+            // Word, Markdown, RTF, Author: the kinds Import reads,
             // opened from Finder or dropped — imported, not declined.
             importFile(at: url)
         default:
             NSSound.beep()
-            showNote("Reader opens EPUB files and imports LaTeX, ACM XML, Word, Markdown, Typst, AsciiDoc, reStructuredText, PDF, HTML, ODT, BibTeX, RIS, EndNote, CSL-JSON, and gemtext.")
+            showNote("Reader opens EPUB and PDF files and imports LaTeX, ACM XML, Word, Markdown, Typst, AsciiDoc, reStructuredText, PDF, HTML, ODT, BibTeX, RIS, EndNote, CSL-JSON, and gemtext.")
         }
     }
 
@@ -7954,20 +8011,20 @@ final class AppModel {
     }
 
     /// The File ▸ Open… command. Presents an Open panel for any supported
-    /// file: a native Origami Document opens in place, while an EPUB, PDF,
-    /// Word, Markdown, or transcript file imports into a new draft. Routing
-    /// (open vs. import) is decided by `openFile(at:)`.
+    /// file: an EPUB or a PDF opens to read, while a Word, Markdown, or
+    /// transcript file imports into a new draft. Routing (open vs. import)
+    /// is decided by `openFile(at:)`.
     func openDocumentFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.treatsFilePackagesAsDirectories = false
-        // EPUBs open; every other kind the importer reads — LaTeX, ACM
-        // XML, Word, Markdown, PDF, HTML, ODT, BibTeX, CSL-JSON, gemtext
-        // — imports, becoming an EPUB (or a draft) on the way in.
+        // EPUBs and PDFs open; every other kind the importer reads —
+        // LaTeX, ACM XML, Word, Markdown, HTML, ODT, BibTeX, CSL-JSON,
+        // gemtext — imports, becoming an EPUB (or a draft) on the way in.
         panel.allowedContentTypes = Self.openableContentTypes
-        panel.message = "Open an EPUB to read it, or any importable document to import it."
+        panel.message = "Open an EPUB or a PDF to read it, or any importable document to import it."
         panel.prompt = "Open"
         panel.setContentSize(NSSize(width: 450, height: 600))
         NSApp.activate()

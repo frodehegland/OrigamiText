@@ -24,7 +24,7 @@ nonisolated enum PDFImporter {
             case .unreadable:
                 "Could not open the PDF"
             case .noTextLayer:
-                "The PDF has no extractable text — likely a scan. Run OCR on it first, or keep it in Reader and cite it from here."
+                "The PDF has no extractable text — likely a scan. Run OCR on it first, or open it to read: File ▸ Open PDF… keeps your highlights and notes on it, and Copy to Cite cites it from there."
             }
         }
     }

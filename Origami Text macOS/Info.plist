@@ -6,6 +6,18 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>PDF Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>EPUB</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
@@ -70,7 +82,6 @@
 				<string>net.daringfireball.markdown</string>
 				<string>public.rtf</string>
 				<string>com.apple.rtfd</string>
-				<string>com.adobe.pdf</string>
 				<string>org.tug.tex.bibtex</string>
 				<string>org.gnu.gnu-zip-archive</string>
 				<string>org.gnu.gnu-zip-tar-archive</string>

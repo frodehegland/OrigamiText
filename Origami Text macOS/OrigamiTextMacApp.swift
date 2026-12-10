@@ -175,6 +175,11 @@ struct OrigamiTextMacApp: App {
             // the clipboard (or typed) found in everything one has read.
             ReadingSearchCommands(model: model)
             LibraryWindowCommands(model: model)
+            // PDFs, read here since Reader and Origami Text became one app
+            // (10 Dec 2026): File ▸ Open PDF… and Open Recent PDF, and the
+            // View menu's PDF panels and display (PDFReaderCommands.swift).
+            PDFFileCommands()
+            PDFReaderViewCommands()
             // Help leads somewhere: the built-in guide (an Origami EPUB,
             // opened like any book) and the lab's site.
             CommandGroup(replacing: .help) {
@@ -205,6 +210,18 @@ struct OrigamiTextMacApp: App {
                           || (model.parallelCandidates.isEmpty && model.parallelDoc == nil))
             }
         }
+
+        // A PDF, read in a window of its own with Reader's interactions —
+        // the panels, the selection dot, the eight kinds of mark, the
+        // two-page full screen on Escape (ported from Reader, 10 Dec 2026).
+        // Files from the Finder still arrive through the AppDelegate, which
+        // opens them here; this group takes no external events itself.
+        WindowGroup("PDF", id: PDFOpening.windowID, for: PDFReaderTarget.self) { $target in
+            PDFReaderWindow(target: target)
+                .environment(\.pdfReaderHost, pdfReaderHost)
+        }
+        .handlesExternalEvents(matching: [])
+        .defaultSize(width: 820, height: 1000)
 
         // A lifted document annotation: its own window, titled with the
         // article, room to write while the main window reads anything —
@@ -304,6 +321,25 @@ struct OrigamiTextMacApp: App {
                 .environment(model)
         }
 
+    }
+
+    /// The app's machinery, handed to the PDF reading (PDFReaderHost): its
+    /// AI, its citation clipboard, its phrase finder, and its importer.
+    private var pdfReaderHost: PDFReaderHost {
+        let model = model
+        return PDFReaderHost(
+            ask: { instructions, prompt, onPartial in
+                try await OrigamiLLM.shared.respond(instructions: instructions, to: prompt,
+                                                    transformingContent: true,
+                                                    onPartial: onPartial).text
+            },
+            aiName: OrigamiLLM.shared.selectedDisplayName,
+            copyCitation: { request in model.copyPDFCitation(request) },
+            findInLibrary: { phrase in
+                model.findInMyReading(phrase)
+                model.opensReadingSearchWindow()
+            },
+            convertToDraft: { url in model.convertPDFToDraft(at: url) })
     }
 
     /// The standard About panel with Future Text Lab credits beneath the
@@ -589,9 +625,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             // ⌘L / ⌘0 → Library: restore all columns; reopen the window if closed.
+            // In a PDF window ⌘0 is Actual Size, as it was in Reader.
             if modifiers == .command,
                let ch = event.charactersIgnoringModifiers?.lowercased(),
-               ch == "l" || ch == "0" {
+               ch == "l" || (ch == "0" && !PDFWindowRegistry.contains(event.window)) {
                 self?.showLibrary()
                 return nil
             }
@@ -607,6 +644,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   modifiers.intersection([.command, .option, .control]).isEmpty,
                   let window = event.window,
                   window.isKeyWindow,
+                  // A PDF window's Escape is its own: the two-page layout
+                  // (or putting a panel away), which goes full screen itself.
+                  !PDFWindowRegistry.contains(window),
                   window.attachedSheet == nil,
                   window.collectionBehavior.contains(.fullScreenPrimary)
                       || window.styleMask.contains(.fullScreen)

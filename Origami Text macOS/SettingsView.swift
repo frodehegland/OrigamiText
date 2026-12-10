@@ -83,6 +83,9 @@ enum SettingsTab: Hashable {
     case concepts
     case tags
     case portraits
+    /// How a PDF opens and which of its context commands are offered —
+    /// Reader's PDF preferences (10 Dec 2026).
+    case pdf
 }
 
 /// The app's Settings window (Origami Text → Settings…, ⌘,).
@@ -110,6 +113,9 @@ struct SettingsView: View {
             AnnotationSettingsView()
                 .tabItem { Label("Annotations", systemImage: "highlighter") }
                 .tag(SettingsTab.annotation)
+            PDFSettingsView()
+                .tabItem { Label("PDF", systemImage: "doc.richtext") }
+                .tag(SettingsTab.pdf)
             LayoutSettingsView()
                 .tabItem { Label("Layout", systemImage: "sidebar.right") }
                 .tag(SettingsTab.layout)
@@ -142,8 +148,9 @@ struct SettingsView: View {
                 .tag(SettingsTab.openSource)
         }
         // Wide enough for all the tab buttons to stand in one row —
-        // narrower, the toolbar crops the trailing tabs.
-        .frame(width: 1040)
+        // narrower, the toolbar crops the trailing tabs. 1100 since the
+        // PDF tab joined them (10 Dec 2026).
+        .frame(width: 1100)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -1461,15 +1468,15 @@ private struct LibrarySettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                LabeledContent("Reader Library") {
+                LabeledContent("PDF Library Folder") {
                     Text(model.readerLibraryURL?.path ?? "Not set")
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(.secondary)
                 }
-                Button("Choose Reader Library…") { model.chooseReaderLibrary() }
+                Button("Choose PDF Library Folder…") { model.chooseReaderLibrary() }
             } footer: {
-                Text("Citations to PDFs resolve against Reader's library, so a cited PDF does not need to be in the community folder. Clicking such a citation opens the PDF in Reader.")
+                Text("Citations to PDFs resolve against your PDF library folder, so a cited PDF does not need to be in the community folder. Clicking such a citation opens the PDF here, in a reading window of its own.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1479,7 +1486,7 @@ private struct LibrarySettingsView: View {
                 Toggle("Search my documents and EPUBs", isOn: Binding(
                     get: { ReadingSearchSettings.searchesLibrary },
                     set: { ReadingSearchSettings.searchesLibrary = $0 }))
-                Toggle("Search Reader's PDFs", isOn: Binding(
+                Toggle("Search the PDFs in my PDF library folder", isOn: Binding(
                     get: { ReadingSearchSettings.searchesPDFs },
                     set: { ReadingSearchSettings.searchesPDFs = $0 }))
                 .disabled(model.readerLibraryURL == nil)
@@ -1487,8 +1494,8 @@ private struct LibrarySettingsView: View {
                 Text("Where Have I Read This?")
             } footer: {
                 Text(model.readerLibraryURL == nil
-                     ? "Select a phrase in any app and choose Where Have I Read This? from its Services menu (or ⌥⌘F here) to find where you read it. Name a Reader Library above and your PDFs can be searched as well."
-                     : "Select a phrase in any app and choose Where Have I Read This? from its Services menu (or ⌥⌘F here). Your documents and shelf EPUBs are searched from the index; Reader's PDFs are read from the library folder above, which takes a moment longer. A PDF answer opens in Reader at the page it names.")
+                     ? "Select a phrase in any app and choose Where Have I Read This? from its Services menu (or ⌥⌘F here) to find where you read it. Name a PDF library folder above and your PDFs can be searched as well."
+                     : "Select a phrase in any app and choose Where Have I Read This? from its Services menu (or ⌥⌘F here). Your documents and shelf EPUBs are searched from the index; your PDFs are read from the folder above, which takes a moment longer. A PDF answer opens here at the page it names.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

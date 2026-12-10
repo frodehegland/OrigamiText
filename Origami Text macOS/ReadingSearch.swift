@@ -11,8 +11,8 @@
 // Two libraries answer, by the reader's own choosing (Settings ▸
 // Finding): the Origami library this app indexes — Origami documents
 // and every EPUB on the shelf — and, when a folder is named, the PDFs
-// in Reader's library, read with PDFKit. A hit in a PDF opens the file
-// and says its page; a hit in a document opens the reading at the
+// in your PDF library folder, read with PDFKit. A hit in a PDF opens it
+// here at its page; a hit in a document opens the reading at the
 // paragraph.
 #if os(macOS)
 import SwiftUI
@@ -27,7 +27,7 @@ struct ReadingHit: Identifiable, Hashable {
     enum Home: Hashable {
         /// An Origami document or a shelf EPUB — the index knows it.
         case library(docID: String, paragraphID: String)
-        /// A PDF in Reader's library, at a page (1-based, as a reader counts).
+        /// A PDF in the PDF library folder, at a page (1-based, as a reader counts).
         case pdf(url: URL, page: Int)
     }
 
@@ -64,10 +64,10 @@ enum ReadingSearchSettings {
     /// a toggle rather than an assumption, because a reader who only
     /// wants their PDFs searched should be able to say so.
     static let searchesLibraryKey = "findInReading.searchesLibrary"
-    /// Reader's PDFs — the Reader Library the app already knows
+    /// The PDFs in the PDF library folder the app already knows
     /// (Settings ▸ Library), whose security scope AppModel holds open
     /// for citation resolving. This searches the same folder rather
-    /// than asking for a second one: one Reader library, one answer to
+    /// than asking for a second one: one PDF library, one answer to
     /// where it is.
     static let searchesPDFsKey = "findInReading.searchesPDFs"
 
@@ -75,8 +75,8 @@ enum ReadingSearchSettings {
         get { UserDefaults.standard.object(forKey: searchesLibraryKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: searchesLibraryKey) }
     }
-    /// On by default: a reader who has told the app where Reader keeps
-    /// its papers means for them to count as their reading. It is a
+    /// On by default: a reader who has told the app where their PDFs
+    /// are means for them to count as their reading. It is a
     /// toggle all the same — a big PDF library is seconds of work, and
     /// some will want the library alone.
     static var searchesPDFs: Bool {
@@ -144,12 +144,12 @@ final class ReadingSearch {
             isSearching = false
             return
         }
-        // Reader's own library, as Settings ▸ Library names it. Its
+        // The PDF library folder, as Settings ▸ Library names it. Its
         // security scope is already held open by AppModel for citation
         // resolving, so nothing is asked of the reader here.
         guard let folder = model.readerLibraryURL else {
             scopeNote = Self.note(notes, pdfs: nil)
-                + " Reader's library is not set — name it in Settings ▸ Library to search your PDFs too."
+                + " No PDF library folder is set — name one in Settings ▸ Library to search your PDFs too."
             isSearching = false
             return
         }
@@ -216,7 +216,7 @@ final class ReadingSearch {
             isExact: isExact)
     }
 
-    // MARK: Reader's PDFs
+    // MARK: The PDF library folder
 
     nonisolated private static func searchPDFs(needle: String, folder: URL)
         -> (hits: [ReadingHit], filesRead: Int) {
@@ -317,7 +317,7 @@ final class ReadingSearch {
 // MARK: - The panel
 
 /// The answer: every place the phrase was read, the library's first and
-/// Reader's PDFs after. A row opens what it names — the reading at its
+/// the PDFs after. A row opens what it names — the reading at its
 /// paragraph, or the PDF at the page it says.
 struct ReadingSearchView: View {
     @Environment(AppModel.self) private var model
@@ -408,11 +408,11 @@ struct ReadingSearchView: View {
                 return
             }
             model.open(doc, fragment: paragraphID)
-        case .pdf(let url, _):
-            // Reader itself when it is installed, as a cited PDF opens
-            // (AppModel.openPDFInReader). The page is named in the row,
-            // because a file URL cannot carry one across apps.
-            model.openPDFInReader(url)
+        case .pdf(let url, let page):
+            // Read here, at the page the row names (10 Dec 2026) — no
+            // longer handed to a separate Reader app, which a file URL
+            // could not tell the page.
+            model.openPDF(url, page: page)
         }
     }
 }

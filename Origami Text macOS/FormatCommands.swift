@@ -19,15 +19,23 @@ extension FocusedValues {
 struct FormatCommands: Commands {
     @FocusedValue(\.richTextController) private var controller
 
+    private func whileWriting(_ key: KeyEquivalent) -> KeyboardShortcut? {
+        controller == nil ? nil : KeyboardShortcut(key, modifiers: .command)
+    }
+
     var body: some Commands {
         CommandMenu("Format") {
             Menu("Heading") {
+                // ⌘0–⌘2 are worn only while a document is being written:
+                // a PDF window's View ▸ PDF has them too (Actual Size,
+                // Contents, Highlights), and a disabled item holding a key
+                // swallows it before the enabled one is reached (10 Dec 2026).
                 Button("Body") { controller?.setStyle(.body) }
-                    .keyboardShortcut("0", modifiers: .command)
+                    .keyboardShortcut(whileWriting("0"))
                 Button("Heading 1") { controller?.setStyle(.header1) }
-                    .keyboardShortcut("1", modifiers: .command)
+                    .keyboardShortcut(whileWriting("1"))
                 Button("Heading 2") { controller?.setStyle(.header2) }
-                    .keyboardShortcut("2", modifiers: .command)
+                    .keyboardShortcut(whileWriting("2"))
                 Button("Heading 3") { controller?.setStyle(.header3) }
                     .keyboardShortcut("3", modifiers: .command)
             }
