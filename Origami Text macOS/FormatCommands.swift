@@ -60,8 +60,9 @@ struct FormatCommands: Commands {
             Menu("Link") {
                 Button("Citation…") { controller?.editor?.requestCitation = true }
                     .keyboardShortcut("t", modifiers: .command)
+                // ⌘K only while writing: a PDF in front crops with it.
                 Button("Weblink…") { controller?.editor?.requestLink = true }
-                    .keyboardShortcut("k", modifiers: .command)
+                    .keyboardShortcut(whileWriting("k"))
             }
             .disabled(controller == nil)
             Divider()

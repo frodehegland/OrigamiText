@@ -311,15 +311,208 @@ nonisolated struct PDFPageNote: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A drawing laid on a page with the markup tools — Preview's sketch,
+/// shapes, text boxes and signatures (10 Dec 2026, Frode: "build all of
+/// the capabilities currently missing"). Kept in the sidecar like every
+/// other mark, so the PDF itself is never written to; Save Annotated Copy
+/// and Export bake them in as the PDF's own `/Ink`, `/Square`, `/Circle`,
+/// `/Line` and `/FreeText` annotations, which any reader shows.
+nonisolated struct PDFDrawing: Codable, Identifiable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable, CaseIterable {
+        case ink, rectangle, oval, line, arrow, text, signature
+    }
+
+    var id = UUID()
+    var kind: Kind
+    var page: Int
+    /// Page space: the box the drawing stands in.
+    var bounds: CGRect
+    /// Ink and signatures: each stroke's points, in page space. A line or
+    /// an arrow: one stroke of two points, start and end.
+    var strokes: [[CGPoint]] = []
+    var stroke: PDFMarkColor
+    var fill: PDFMarkColor?
+    var lineWidth: Double = 2
+    /// A text box's words.
+    var text: String?
+    var fontSize: Double = 14
+    var createdAt = Date()
+    /// Read out of the PDF's own annotation layer rather than drawn here.
+    var fromDocument = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, page, bounds, strokes, stroke, fill, lineWidth, text, fontSize, createdAt, fromDocument
+    }
+
+    init(id: UUID = UUID(), kind: Kind, page: Int, bounds: CGRect, strokes: [[CGPoint]] = [],
+         stroke: PDFMarkColor, fill: PDFMarkColor? = nil, lineWidth: Double = 2,
+         text: String? = nil, fontSize: Double = 14, createdAt: Date = Date(),
+         fromDocument: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.page = page
+        self.bounds = bounds
+        self.strokes = strokes
+        self.stroke = stroke
+        self.fill = fill
+        self.lineWidth = lineWidth
+        self.text = text
+        self.fontSize = fontSize
+        self.createdAt = createdAt
+        self.fromDocument = fromDocument
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .ink
+        page = try c.decodeIfPresent(Int.self, forKey: .page) ?? 0
+        bounds = try c.decodeIfPresent(CGRect.self, forKey: .bounds) ?? .zero
+        strokes = try c.decodeIfPresent([[CGPoint]].self, forKey: .strokes) ?? []
+        stroke = try c.decodeIfPresent(PDFMarkColor.self, forKey: .stroke)
+            ?? PDFMarkColor(red: 0.85, green: 0.15, blue: 0.15)
+        fill = try c.decodeIfPresent(PDFMarkColor.self, forKey: .fill)
+        lineWidth = try c.decodeIfPresent(Double.self, forKey: .lineWidth) ?? 2
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 14
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        fromDocument = try c.decodeIfPresent(Bool.self, forKey: .fromDocument) ?? false
+    }
+
+    /// The same drawing moved by an offset on its page.
+    func offsetBy(dx: CGFloat, dy: CGFloat) -> PDFDrawing {
+        var moved = self
+        moved.bounds = bounds.offsetBy(dx: dx, dy: dy)
+        moved.strokes = strokes.map { $0.map { CGPoint(x: $0.x + dx, y: $0.y + dy) } }
+        return moved
+    }
+
+    var title: String {
+        switch kind {
+        case .ink:       "Sketch"
+        case .rectangle: "Rectangle"
+        case .oval:      "Oval"
+        case .line:      "Line"
+        case .arrow:     "Arrow"
+        case .text:      "Text"
+        case .signature: "Signature"
+        }
+    }
+}
+
+/// A page kept to come back to — Preview's Bookmarks (⌘D).
+nonisolated struct PDFBookmark: Codable, Identifiable, Hashable, Sendable {
+    var id = UUID()
+    var page: Int
+    var title: String
+    var createdAt = Date()
+
+    private enum CodingKeys: String, CodingKey { case id, page, title, createdAt }
+
+    init(id: UUID = UUID(), page: Int, title: String, createdAt: Date = Date()) {
+        self.id = id
+        self.page = page
+        self.title = title
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        page = try c.decodeIfPresent(Int.self, forKey: .page) ?? 0
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
+/// Where one page of the reading comes from, once the reader has taken
+/// pages out, put blank ones in, brought pages in from another PDF or moved
+/// them about (Preview's page editing, 10 Dec 2026). The PDF itself is
+/// never rewritten: the reading is rebuilt from this list each time it
+/// opens, and Export writes the result as a PDF of its own.
+nonisolated struct PDFPageSource: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable { case original, blank, inserted }
+
+    var kind: Kind
+    /// The page's index in the original PDF, or in the inserted file.
+    var index: Int = 0
+    /// A blank page's size, in points.
+    var size: CGSize?
+    /// The inserted pages' file, by name, in PDF Marks/Inserted Pages.
+    var file: String?
+
+    static func original(_ index: Int) -> PDFPageSource { PDFPageSource(kind: .original, index: index) }
+    static func blank(_ size: CGSize) -> PDFPageSource { PDFPageSource(kind: .blank, size: size) }
+    static func inserted(_ file: String, _ index: Int) -> PDFPageSource {
+        PDFPageSource(kind: .inserted, index: index, file: file)
+    }
+
+    /// Where pages brought in from other PDFs are kept, each file a copy
+    /// taken when it was brought in.
+    static var insertedFolder: URL {
+        PDFHighlightStore.folder.appendingPathComponent("Inserted Pages", isDirectory: true)
+    }
+
+    /// Rebuilds `pdf`'s pages in `order`. The original's pages are taken
+    /// as they are (their own annotations with them); a blank page is made
+    /// at its size; an inserted page is read from its kept copy. A source
+    /// that can no longer be found is left out rather than failing the open.
+    static func apply(_ order: [PDFPageSource], to pdf: PDFDocument) {
+        let originals = (0..<pdf.pageCount).compactMap { pdf.page(at: $0) }
+        var insertedFiles: [String: PDFDocument] = [:]
+        var pages: [PDFPage] = []
+        for source in order {
+            switch source.kind {
+            case .original:
+                if source.index >= 0, source.index < originals.count { pages.append(originals[source.index]) }
+            case .blank:
+                let page = PDFPage()
+                let size = source.size ?? CGSize(width: 612, height: 792)
+                page.setBounds(CGRect(origin: .zero, size: size), for: .mediaBox)
+                pages.append(page)
+            case .inserted:
+                guard let name = source.file else { continue }
+                if insertedFiles[name] == nil {
+                    insertedFiles[name] = PDFDocument(url: insertedFolder.appendingPathComponent(name))
+                }
+                if let page = insertedFiles[name]?.page(at: source.index)?.copy() as? PDFPage {
+                    pages.append(page)
+                }
+            }
+        }
+        guard !pages.isEmpty else { return }
+        while pdf.pageCount > 0 { pdf.removePage(at: pdf.pageCount - 1) }
+        for (index, page) in pages.enumerated() { pdf.insert(page, at: index) }
+    }
+}
+
 /// Everything the reader remembers about one work's markup.
-nonisolated struct PDFMarkup: Codable, Sendable {
+nonisolated struct PDFMarkup: Codable, Sendable, Equatable {
     var highlights: [PDFHighlight] = []
     var notes: [PDFDocumentNote] = []
     var pageNotes: [PDFPageNote] = []
+    /// Sketches, shapes, text boxes and signatures (the markup tools).
+    var drawings: [PDFDrawing] = []
+    var bookmarks: [PDFBookmark] = []
+    /// A page turned the reader's way, by its 0-based index (as a string,
+    /// for plain JSON): the page's whole rotation in degrees. Shown each
+    /// time the PDF opens; the file itself is never turned.
+    var rotations: [String: Int] = [:]
+    /// A page cropped the reader's way: its new crop box, in page space.
+    var crops: [String: CGRect] = [:]
+    /// The reading's pages, once the reader has rearranged them; nil while
+    /// they are the PDF's own, in its own order. Every page index above
+    /// counts pages in this order.
+    var pageOrder: [PDFPageSource]?
 
-    var isEmpty: Bool { highlights.isEmpty && notes.isEmpty && pageNotes.isEmpty }
+    var isEmpty: Bool {
+        highlights.isEmpty && notes.isEmpty && pageNotes.isEmpty && drawings.isEmpty
+            && bookmarks.isEmpty && rotations.isEmpty && crops.isEmpty && pageOrder == nil
+    }
 
-    private enum CodingKeys: String, CodingKey { case highlights, notes, pageNotes }
+    private enum CodingKeys: String, CodingKey {
+        case highlights, notes, pageNotes, drawings, bookmarks, rotations, crops, pageOrder
+    }
 
     init(highlights: [PDFHighlight] = [], notes: [PDFDocumentNote] = [], pageNotes: [PDFPageNote] = []) {
         self.highlights = highlights
@@ -334,6 +527,53 @@ nonisolated struct PDFMarkup: Codable, Sendable {
         highlights = try c.decodeIfPresent([PDFHighlight].self, forKey: .highlights) ?? []
         notes = try c.decodeIfPresent([PDFDocumentNote].self, forKey: .notes) ?? []
         pageNotes = try c.decodeIfPresent([PDFPageNote].self, forKey: .pageNotes) ?? []
+        drawings = try c.decodeIfPresent([PDFDrawing].self, forKey: .drawings) ?? []
+        bookmarks = try c.decodeIfPresent([PDFBookmark].self, forKey: .bookmarks) ?? []
+        rotations = try c.decodeIfPresent([String: Int].self, forKey: .rotations) ?? [:]
+        crops = try c.decodeIfPresent([String: CGRect].self, forKey: .crops) ?? [:]
+        pageOrder = try c.decodeIfPresent([PDFPageSource].self, forKey: .pageOrder)
+    }
+
+    /// The markup after the pages were rearranged: `newIndex` answers where
+    /// an old page now stands, or nil for a page taken out — whose marks go
+    /// with it.
+    func remapped(_ newIndex: (Int) -> Int?) -> PDFMarkup {
+        var result = self
+        result.highlights = highlights.compactMap { highlight in
+            var moved = highlight
+            moved.regions = highlight.regions.compactMap { region in
+                newIndex(region.page).map { PDFHighlight.Region(page: $0, rect: region.rect) }
+            }
+            return moved.regions.isEmpty ? nil : moved
+        }
+        result.pageNotes = pageNotes.compactMap { note in
+            guard let page = newIndex(note.page) else { return nil }
+            var moved = note
+            moved.page = page
+            return moved
+        }
+        result.drawings = drawings.compactMap { drawing in
+            guard let page = newIndex(drawing.page) else { return nil }
+            var moved = drawing
+            moved.page = page
+            return moved
+        }
+        result.bookmarks = bookmarks.compactMap { bookmark in
+            guard let page = newIndex(bookmark.page) else { return nil }
+            var moved = bookmark
+            moved.page = page
+            return moved
+        }
+        func remapKeys<Value>(_ dictionary: [String: Value]) -> [String: Value] {
+            var out: [String: Value] = [:]
+            for (key, value) in dictionary {
+                if let old = Int(key), let page = newIndex(old) { out[String(page)] = value }
+            }
+            return out
+        }
+        result.rotations = remapKeys(rotations)
+        result.crops = remapKeys(crops)
+        return result
     }
 }
 

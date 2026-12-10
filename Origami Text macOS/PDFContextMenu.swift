@@ -137,6 +137,10 @@ final class PDFReaderSettings {
     private static let pdfDisplaysAsBookKey = "pdfDisplaysAsBook"
     private static let savedQuestionsKey = "askAISavedQuestions"
     private static let annotationAuthorKey = "annotationAuthorName"
+    private static let markupToolbarKey = "pdfShowMarkupToolbar"
+    private static let railExtrasKey = "pdfRailShowsExtras"
+    private static let reopenWhereLeftKey = "pdfReopenWhereLeft"
+    private static let lastPagesKey = "pdfLastPages"
 
     /// The commands the reader has turned off. Everything not in this set
     /// is on, so a fresh install shows the full menu.
@@ -181,6 +185,36 @@ final class PDFReaderSettings {
         didSet { UserDefaults.standard.set(annotationAuthorName, forKey: Self.annotationAuthorKey) }
     }
 
+    /// Preview's Markup toolbar over the top of the page (⇧⌘A). Off until
+    /// the reader asks for it, so a PDF still opens as the bare page.
+    var pdfShowMarkupToolbar: Bool {
+        didSet { UserDefaults.standard.set(pdfShowMarkupToolbar, forKey: Self.markupToolbarKey) }
+    }
+    /// Whether the panel rail offers Thumbnails and Bookmarks beside the
+    /// four it always has. Off by default; View ▸ PDF opens them either way.
+    var pdfRailShowsExtras: Bool {
+        didSet { UserDefaults.standard.set(pdfRailShowsExtras, forKey: Self.railExtrasKey) }
+    }
+    /// A PDF opens at the page it was last read at, as in Preview.
+    var pdfReopenWhereLeft: Bool {
+        didSet { UserDefaults.standard.set(pdfReopenWhereLeft, forKey: Self.reopenWhereLeftKey) }
+    }
+
+    /// The page a PDF (by its content hash) was last read at, 0-based.
+    func lastPage(for contentHash: String) -> Int? {
+        (UserDefaults.standard.dictionary(forKey: Self.lastPagesKey) as? [String: Int])?[contentHash]
+    }
+
+    func setLastPage(_ page: Int, for contentHash: String) {
+        guard !contentHash.isEmpty else { return }
+        var pages = UserDefaults.standard.dictionary(forKey: Self.lastPagesKey) as? [String: Int] ?? [:]
+        guard pages[contentHash] != page else { return }
+        pages[contentHash] = page
+        // Kept modest: the most recent few hundred are plenty.
+        if pages.count > 500, let any = pages.keys.first(where: { $0 != contentHash }) { pages[any] = nil }
+        UserDefaults.standard.set(pages, forKey: Self.lastPagesKey)
+    }
+
     private static var defaultAnnotationAuthor: String {
         if let author = UserDefaults.standard.string(forKey: "authorName")?
             .trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
@@ -202,6 +236,9 @@ final class PDFReaderSettings {
             .flatMap { PDFDisplayMode(rawValue: $0) } ?? .singlePageContinuous
         pdfZoomToFit = defaults.object(forKey: Self.pdfZoomToFitKey) as? Bool ?? true
         pdfDisplaysAsBook = defaults.object(forKey: Self.pdfDisplaysAsBookKey) as? Bool ?? false
+        pdfShowMarkupToolbar = defaults.object(forKey: Self.markupToolbarKey) as? Bool ?? false
+        pdfRailShowsExtras = defaults.object(forKey: Self.railExtrasKey) as? Bool ?? false
+        pdfReopenWhereLeft = defaults.object(forKey: Self.reopenWhereLeftKey) as? Bool ?? true
         let storedAuthor = defaults.string(forKey: Self.annotationAuthorKey)
         annotationAuthorName = (storedAuthor?.isEmpty == false) ? storedAuthor! : Self.defaultAnnotationAuthor
     }
@@ -336,6 +373,7 @@ struct PDFSettingsView: View {
                 }
                 Toggle("Zoom to fit the window", isOn: $settings.pdfZoomToFit)
                 Toggle("Display as a book (cover alone, then facing pages)", isOn: $settings.pdfDisplaysAsBook)
+                Toggle("Open at the page last read", isOn: $settings.pdfReopenWhereLeft)
             } header: {
                 Text("Opening a PDF")
             } footer: {
@@ -343,6 +381,18 @@ struct PDFSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            #if os(macOS)
+            Section {
+                Toggle("Show the Markup toolbar", isOn: $settings.pdfShowMarkupToolbar)
+                Toggle("Thumbnails and Bookmarks on the panel rail", isOn: $settings.pdfRailShowsExtras)
+            } header: {
+                Text("Extra Furniture")
+            } footer: {
+                Text("Both off unless you want them, so a PDF opens as the bare page. The Markup toolbar (⇧⌘A) has Preview's sketch, shapes, text boxes, notes, signatures, rectangular selection, rotate, crop and magnifier; every one of those is also in View ▸ PDF ▸ Markup. Thumbnails (⌥⌘2) and Bookmarks (⌥⌘5) open from View ▸ PDF either way.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            #endif
             Section {
                 TextField("Name on marks and notes", text: $settings.annotationAuthorName)
             } header: {

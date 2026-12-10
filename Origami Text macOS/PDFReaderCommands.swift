@@ -23,6 +23,12 @@ final class PDFReaderActions {
     @ObservationIgnored var focusMode: () -> Void = {}
     /// Converts the PDF into a draft — nil where the host cannot.
     @ObservationIgnored var convertToDraft: (() -> Void)?
+    /// Preview's slideshow: one page at a time, full screen.
+    @ObservationIgnored var slideshow: () -> Void = {}
+    #if os(macOS)
+    /// Everything else Preview does (PDFPreviewController.swift).
+    @ObservationIgnored var preview: PDFPreviewController?
+    #endif
 
     /// Shows a panel, or puts it away if it is already showing.
     func toggle(_ candidate: PDFReaderPanel) {
@@ -63,6 +69,15 @@ struct PDFReaderViewCommands: Commands {
                     panelButton(.info)
                         .keyboardShortcut(whileReading(PDFReaderPanel.info.shortcut, [.command, .option]))
 
+                    // Preview's further sidebars, opened from here whether
+                    // or not Settings ▸ PDF puts them on the rail.
+                    panelButton(.thumbnails)
+                        .keyboardShortcut(whileReading(PDFReaderPanel.thumbnails.shortcut, [.command, .option]))
+                    panelButton(.bookmarks)
+                        .keyboardShortcut(whileReading(PDFReaderPanel.bookmarks.shortcut, [.command, .option]))
+                    Button("Contact Sheet") { preview?.contactSheet.toggle() }
+                        .keyboardShortcut(whileReading("6", [.command, .option]))
+
                     // Escape puts a panel away too; Reader's ⌘. is left to
                     // the sheets and dialogs that cancel with it.
                     Button("Hide Panel") { actions?.showPanel(nil) }
@@ -70,10 +85,97 @@ struct PDFReaderViewCommands: Commands {
 
                     Divider()
 
+                    Button(PDFReaderSettings.shared.pdfShowMarkupToolbar ? "Hide Markup Toolbar" : "Show Markup Toolbar") {
+                        PDFReaderSettings.shared.pdfShowMarkupToolbar.toggle()
+                    }
+                    .keyboardShortcut(whileReading("a", [.command, .shift]))
+
                     // ⇧Space on the page, as the context menu says.
                     Button("Focus Mode") { actions?.focusMode() }
+                    Button("Slideshow") { actions?.slideshow() }
                 }
                 .disabled(actions == nil)
+
+                Menu("Go") {
+                    Button("Go to Page…") { preview?.showingGoToPage = true }
+                        .keyboardShortcut(whileReading("g", [.command, .option]))
+                    Divider()
+                    Button("Next Page") { proxy?.nextPage() }
+                    Button("Previous Page") { proxy?.previousPage() }
+                    Button("First Page") { proxy?.firstPage() }
+                    Button("Last Page") { proxy?.lastPage() }
+                    Divider()
+                    // ⌘[ and ⌘] are the Go menu's Back and Forward, which
+                    // hand themselves to the front PDF.
+                    Button("Back") { proxy?.goBack() }
+                    Button("Forward") { proxy?.goForward() }
+                }
+                .disabled(proxy == nil)
+
+                Menu("Pages") {
+                    Button("Rotate Left") { preview?.rotateCurrent(by: -90) }
+                        .keyboardShortcut(whileReading("r", [.command, .shift]))
+                    Button("Rotate Right") { preview?.rotateCurrent(by: 90) }
+                        .keyboardShortcut(whileReading("r", .command))
+                    Button("Rotate All Pages Left") { preview?.rotateAll(by: -90) }
+                    Button("Rotate All Pages Right") { preview?.rotateAll(by: 90) }
+                    Divider()
+                    Button("Crop to Selection") { preview?.cropToSelection() }
+                        .keyboardShortcut(whileReading("k", .command))
+                    Button("Remove Crop") { preview.map { $0.uncrop(page: $0.currentPage) } }
+                    Divider()
+                    Button("Insert Blank Page") { preview.map { $0.insertBlankPage(at: $0.currentPage + 1) } }
+                    Button("Insert Pages from File…") { preview.map { $0.chooseAndInsertPages(at: $0.currentPage + 1) } }
+                    Button("Delete Page") { preview.map { $0.deletePage(at: $0.currentPage) } }
+                    Divider()
+                    Button("Restore Original Pages") { preview?.restoreOriginalPages() }
+                }
+                .disabled(preview == nil)
+
+                Menu("Markup") {
+                    ForEach(PDFMarkupTool.allCases) { tool in
+                        Button {
+                            preview?.tools.tool = tool
+                        } label: {
+                            if preview?.tools.tool == tool {
+                                Label(tool.title, systemImage: "checkmark")
+                            } else {
+                                Text(tool.title)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Highlight Selected Text") { preview?.markSelection(PDFHighlightType.highlight.rawValue) }
+                        .keyboardShortcut(whileReading("h", [.command, .control]))
+                    Button("Underline Selected Text") { preview?.markSelection(PDFHighlight.underlineTypeID) }
+                        .keyboardShortcut(whileReading("u", [.command, .control]))
+                    Button("Strike Through Selected Text") { preview?.markSelection(PDFHighlight.strikethroughTypeID) }
+                        .keyboardShortcut(whileReading("s", [.command, .control]))
+                    Divider()
+                    Button("Add Text Box") { preview?.addTextBoxOnCurrentPage() }
+                    Button("Add Note") { preview?.addNote() }
+                    Menu("Signature") {
+                        ForEach(PDFSignatureStore.shared.signatures) { signature in
+                            Button(signature.name) { preview?.placeSignature(signature) }
+                        }
+                        if !PDFSignatureStore.shared.signatures.isEmpty { Divider() }
+                        Button("Manage Signatures…") { preview?.showingSignatures = true }
+                    }
+                    Button("Delete Selected Drawing") { preview?.tools.deleteSelectedDrawing() }
+                        .disabled(preview?.tools.selectedDrawingID == nil)
+                    Divider()
+                    Button(preview?.tools.magnifier == true ? "Hide Magnifier" : "Show Magnifier") {
+                        preview?.tools.magnifier.toggle()
+                    }
+                }
+                .disabled(preview == nil)
+
+                Menu("Bookmarks") {
+                    Button("Add Bookmark") { preview?.addBookmark() }
+                        .keyboardShortcut(whileReading("d", .command))
+                    Button("Show Bookmarks") { actions?.showPanel(.bookmarks) }
+                }
+                .disabled(preview == nil)
 
                 Divider()
 
@@ -108,6 +210,14 @@ struct PDFReaderViewCommands: Commands {
 
                 Divider()
 
+                Button(preview?.isSpeaking == true ? "Stop Speaking" : "Start Speaking") {
+                    guard let preview else { return }
+                    if preview.isSpeaking { preview.stopSpeaking() } else { preview.startSpeaking() }
+                }
+                .disabled(preview == nil)
+
+                Divider()
+
                 Button("Save Annotated Copy…") { actions?.exportAnnotated() }
                     .disabled(actions == nil)
                 // The importer that once took every PDF opened, kept as a
@@ -118,6 +228,8 @@ struct PDFReaderViewCommands: Commands {
             Divider()
         }
     }
+
+    private var preview: PDFPreviewController? { actions?.preview }
 
     /// A shortcut that exists only while a PDF window is in front.
     private func whileReading(_ key: KeyEquivalent, _ modifiers: EventModifiers) -> KeyboardShortcut? {
@@ -145,6 +257,9 @@ struct PDFReaderViewCommands: Commands {
 /// the sidebar and the citations all open through it.
 struct PDFFileCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.pdfReaderActions) private var actions
+
+    private var preview: PDFPreviewController? { actions?.preview }
 
     var body: some Commands {
         // Handed over as the menu bar is built (and again if it is rebuilt);
@@ -165,6 +280,30 @@ struct PDFFileCommands: Commands {
                 Button("Clear Menu") { PDFRecents.shared.clear() }
                     .disabled(recents.isEmpty)
             }
+        }
+        // Preview's File menu, for the PDF in front.
+        CommandGroup(after: .importExport) {
+            Divider()
+            Button("Export PDF…") { preview?.export() }
+                .disabled(preview == nil)
+            Button("Share PDF…") { preview?.share() }
+                .disabled(preview == nil)
+            Button("Show PDF in Finder") { preview?.showInFinder() }
+                .disabled(preview == nil)
+        }
+        // Print prints the PDF in front; anywhere else it goes to the
+        // window's own print, as the standard item did.
+        CommandGroup(replacing: .printItem) {
+            Button("Page Setup…") { NSApp.runPageLayout(nil) }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Print…") {
+                if let preview {
+                    preview.printDocument()
+                } else {
+                    NSApp.sendAction(#selector(NSView.printView(_:)), to: nil, from: nil)
+                }
+            }
+            .keyboardShortcut("p", modifiers: .command)
         }
     }
 

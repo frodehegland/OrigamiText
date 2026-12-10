@@ -189,13 +189,19 @@ struct OrigamiTextMacApp: App {
                 }
             }
             CommandMenu("Go") {
-                Button("Back") { model.goBack() }
+                // A PDF window in front goes back through its own links
+                // and jumps, as in Preview.
+                Button("Back") {
+                    if let pdf = PDFKeyReader.shared.proxy { pdf.goBack() } else { model.goBack() }
+                }
                     .keyboardShortcut("[", modifiers: .command)
                     // An open book may have a followed link to go back to.
-                    .disabled(!model.canGoBack && model.openEPUB == nil)
-                Button("Forward") { model.goForward() }
+                    .disabled(!model.canGoBack && model.openEPUB == nil && PDFKeyReader.shared.proxy == nil)
+                Button("Forward") {
+                    if let pdf = PDFKeyReader.shared.proxy { pdf.goForward() } else { model.goForward() }
+                }
                     .keyboardShortcut("]", modifiers: .command)
-                    .disabled(!model.canGoForward)
+                    .disabled(!model.canGoForward && PDFKeyReader.shared.proxy == nil)
                 Divider()
                 Menu("Read in Parallel") {
                     if model.parallelDoc != nil {
@@ -639,21 +645,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Guard allows either entering (.fullScreenPrimary set) OR
             // exiting (.fullScreen in styleMask) — so if collectionBehavior
             // ever gets corrupted again, ESC can still exit full screen.
+            // A PDF window's Escape is its reading's own — full screen with
+            // the two-page layout — wherever the keyboard focus is in the
+            // window, a panel's field included (10 Dec 2026, Frode: "ESC
+            // needs to go in and out of full screen when viewing a PDF or
+            // EPUB").
+            if event.keyCode == 53,
+               modifiers.intersection([.command, .option, .control]).isEmpty,
+               let window = event.window, window.isKeyWindow, window.attachedSheet == nil,
+               PDFWindowRegistry.contains(window),
+               let reading = PDFKeyReader.shared.proxy, reading.view?.window === window,
+               let escape = reading.onEscape {
+                escape()
+                return nil
+            }
             guard event.keyCode == 53,   // Escape
                   self?.model?.isReaderMapShown != true,   // the Map answers its own Esc
                   modifiers.intersection([.command, .option, .control]).isEmpty,
                   let window = event.window,
                   window.isKeyWindow,
-                  // A PDF window's Escape is its own: the two-page layout
-                  // (or putting a panel away), which goes full screen itself.
                   !PDFWindowRegistry.contains(window),
                   window.attachedSheet == nil,
                   window.collectionBehavior.contains(.fullScreenPrimary)
                       || window.styleMask.contains(.fullScreen)
             else { return event }
             // A journal in focus in the sidebar: Esc steps back out to
-            // every place first; full screen is the next Esc.
+            // every place first; full screen is the next Esc. Not while a
+            // book is open: then Esc is full screen, in and out.
             if !window.styleMask.contains(.fullScreen),
+               self?.model?.openEPUB == nil,
                self?.model?.leaveVenueFocus() == true {
                 return nil
             }

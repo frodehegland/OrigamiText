@@ -148,6 +148,20 @@ struct PDFReaderDocumentView: View {
     /// The sticky-note composer, and the text typed into it.
     @State private var addingStickyNote = false
     @State private var stickyNoteDraft = ""
+    /// Where the Markup toolbar's Note tool was clicked, when it was.
+    @State private var stickyNotePlace: (page: Int, point: CGPoint)?
+    /// The page to open on once the document is read: the one asked for,
+    /// else the one last read.
+    @State private var landingPage: Int?
+    /// Bumped to read the file again from scratch (the page changes all
+    /// put back).
+    @State private var reloadToken = 0
+    /// Preview's slideshow: one page at a time, full screen, on black.
+    @State private var slideshow = false
+    #if os(macOS)
+    /// Everything Preview does that the reading did not (PDFPreviewController.swift).
+    @State private var preview = PDFPreviewController()
+    #endif
 
     private var title: String { work?.title ?? url.deletingPathExtension().lastPathComponent }
 
@@ -163,7 +177,8 @@ struct PDFReaderDocumentView: View {
                         onExportAnnotated: prepareAnnotatedCopy,
                         highlightFilter: $highlightFilter,
                         annotationsStamp: annotationsStamp,
-                        onWriteAnnotation: { beginAnnotation(passage: nil) }) {
+                        onWriteAnnotation: { beginAnnotation(passage: nil) },
+                        document: document) {
             if let openFailure, document == nil {
                 // A missing file, a damaged one, or a password declined —
                 // said plainly rather than left as a page with nothing on
@@ -175,14 +190,34 @@ struct PDFReaderDocumentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 pdfReaderView()
+                    #if os(macOS)
+                    .overlay(alignment: .top) {
+                        if settings.pdfShowMarkupToolbar && !twoUp {
+                            PDFMarkupToolbar(tools: preview.tools, preview: preview,
+                                             onTextMark: markSelection)
+                                .padding(.top, 10)
+                        }
+                    }
+                    .overlay {
+                        if preview.contactSheet && !twoUp {
+                            PDFContactSheet(proxy: proxy)
+                        }
+                    }
+                    #endif
             }
         }
         // Publish the proxy so the View menu can drive it, and the reader's
         // own actions so the panels' menu items can too.
         .focusedSceneValue(\.pdfReaderProxy, proxy)
         .focusedSceneValue(\.pdfReaderActions, actions)
-        .task(id: url) { await open(url) }
+        .task(id: "\(url.path)#\(reloadToken)") { await open(url) }
         .onChange(of: panel) { actions.panel = panel }
+        // Where the reading stood, so the PDF opens there next time.
+        .onChange(of: proxy.currentPageIndex) {
+            if let hash = work?.contentHash, document != nil {
+                settings.setLastPage(proxy.currentPageIndex, for: hash)
+            }
+        }
         .ignoresSafeArea(edges: .bottom)
         #if !os(iOS)
         // On iOS this would add a second long-press to the page, and PDFKit's
@@ -221,6 +256,25 @@ struct PDFReaderDocumentView: View {
         }
         // A mark or a note that did not reach the disk is the one failure
         // that must never be quiet.
+        #if os(macOS)
+        .environment(preview)
+        .sheet(isPresented: $preview.showingGoToPage) { PDFGoToPageSheet(proxy: proxy) }
+        .sheet(isPresented: $preview.showingSignatures) {
+            PDFSignaturesView { preview.placeSignature($0) }
+        }
+        .sheet(item: $preview.editingText) { drawing in
+            let exists = markup.drawings.contains { $0.id == drawing.id }
+            PDFTextBoxEditor(drawing: drawing,
+                             onSave: { preview.saveTextBox($0) },
+                             onDelete: exists ? { preview.deleteDrawing(drawing.id) } : nil)
+        }
+        .alert("PDF", isPresented: Binding(get: { preview.trouble != nil },
+                                           set: { if !$0 { preview.trouble = nil } })) {
+            Button("OK") { preview.trouble = nil }
+        } message: {
+            Text(preview.trouble ?? "")
+        }
+        #endif
         .alert("Could Not Save", isPresented: Binding(get: { saveTrouble != nil },
                                                       set: { if !$0 { saveTrouble = nil } })) {
             Button("OK") { saveTrouble = nil }
@@ -239,7 +293,8 @@ struct PDFReaderDocumentView: View {
         // "Add Sticky Note": a real PDF `/Text` annotation pinned to the
         // current page — so a small composer of its own.
         .sheet(isPresented: $addingStickyNote) {
-            PDFStickyNoteComposer(text: $stickyNoteDraft) {
+            PDFStickyNoteComposer(text: $stickyNoteDraft,
+                                  placed: stickyNotePlace != nil) {
                 addStickyNote(stickyNoteDraft)
             }
         }
@@ -262,7 +317,7 @@ struct PDFReaderDocumentView: View {
         // the screen for the two-page layout; hide the window toolbar while
         // immersed, restore it on Escape.
         .background(PDFWindowPageSizer(pageSize: pageSize))
-        .background(PDFWindowFullScreen(active: twoUp))
+        .background(PDFWindowFullScreen(active: twoUp, onChange: fullScreenChanged))
         .toolbar(twoUp ? .hidden : .automatic, for: .windowToolbar)
         .navigationTitle(title)
         #else
@@ -272,13 +327,10 @@ struct PDFReaderDocumentView: View {
         .onAppear { wireActions() }
     }
 
-    /// Escape closes a panel first, so it is always the "put this away" key
-    /// rather than sometimes being the "go full screen" key.
+    /// Escape is always full screen, in and out (10 Dec 2026, Frode: "ESC
+    /// needs to go in and out of full screen"): a panel left open is hidden
+    /// in full screen and back beside the page after.
     private func toggleTwoUp() {
-        if panel != nil {
-            panel = nil
-            return
-        }
         // No animation: the swap takes the window full screen and hides its
         // toolbar, and an animated mode swap is the macOS 27 layout crash's
         // shape (10 Dec 2026).
@@ -289,8 +341,46 @@ struct PDFReaderDocumentView: View {
             proxy.setDisplayMode(.twoUp)
             proxy.automaticallyResize()
         } else {
+            endSlideshow()
             proxy.setDisplayMode(settings.pdfDisplayMode)
         }
+    }
+
+    #if os(macOS)
+    /// The window went in or out of full screen by some other way than
+    /// Escape: the reading follows it.
+    private func fullScreenChanged(_ isFullScreen: Bool) {
+        guard isFullScreen != twoUp else { return }
+        twoUp = isFullScreen
+        if twoUp {
+            proxy.setDisplayMode(.twoUp)
+            proxy.automaticallyResize()
+        } else {
+            endSlideshow()
+            proxy.setDisplayMode(settings.pdfDisplayMode)
+        }
+    }
+    #endif
+
+    /// Preview's slideshow: the window full screen, one page at a time
+    /// fitted to it on black, the arrows turning a page. Escape ends it.
+    private func startSlideshow() {
+        panel = nil
+        slideshow = true
+        twoUp = true
+        proxy.setDisplayMode(.singlePage)
+        proxy.automaticallyResize()
+        #if os(macOS)
+        proxy.view?.backgroundColor = .black
+        #endif
+    }
+
+    private func endSlideshow() {
+        guard slideshow else { return }
+        slideshow = false
+        #if os(macOS)
+        proxy.view?.backgroundColor = .windowBackgroundColor
+        #endif
     }
 
     /// A plain click opens into the full-screen two-page book layout
@@ -313,17 +403,35 @@ struct PDFReaderDocumentView: View {
                       // (10 Dec 2026).
                       pageNotes: markup.pageNotes,
                       proxy: proxy,
-                      initialPage: initialPage,
+                      initialPage: landingPage ?? initialPage,
                       displayMode: settings.pdfDisplayMode,
                       initialDisplaysAsBook: settings.pdfDisplaysAsBook,
                       initialZoomToFit: settings.pdfZoomToFit,
                       onEscape: toggleTwoUp,
-                      // In the two-page layout, arrows turn a whole spread.
-                      onArrow: twoUp ? { forward in proxy.turnPages(forward ? 2 : -2) } : nil,
+                      // In the two-page layout, arrows turn a whole spread;
+                      // in a slideshow, a page.
+                      onArrow: twoUp ? { forward in proxy.turnPages((forward ? 2 : -2) / (slideshow ? 2 : 1)) } : nil,
                       onClick: enterTwoUpByClick,
                       onFocusMode: enterFocusMode,
                       selectionCommands: settings.visibleCommands(PDFContextCatalog.textSelected),
-                      onCommand: perform)
+                      onCommand: perform,
+                      markupTools: markupTools,
+                      onDocumentLoaded: documentLoaded)
+    }
+
+    #if os(macOS)
+    private var markupTools: PDFMarkupTools? { preview.tools }
+    #else
+    private var markupTools: PDFMarkupTools? { nil }
+    #endif
+
+    /// The document is in the view with its marks painted: the reader's
+    /// turns, crops and drawings go on too.
+    private func documentLoaded() {
+        #if os(macOS)
+        // After this update has run: laying them on changes observed state.
+        DispatchQueue.main.async { preview.documentLoaded(markup) }
+        #endif
     }
 
     // MARK: - Opening
@@ -341,7 +449,7 @@ struct PDFReaderDocumentView: View {
             // annotations — harvesting it now would silently record "this
             // PDF has nothing in it" rather than "this PDF needs a password".
             if pdf.isLocked { return .locked(pdf, hash: hash, saved: saved) }
-            return .opened(Self.harvest(pdf, url: url, hash: hash), saved: saved)
+            return .opened(Self.harvest(pdf, url: url, hash: hash, order: saved.pageOrder), saved: saved)
         }.value
 
         switch outcome {
@@ -361,15 +469,28 @@ struct PDFReaderDocumentView: View {
     /// Reads what the file itself carries once it is known to be unlocked:
     /// its contents, its Visual-Meta, what it says of itself, and any
     /// annotations already in it.
-    nonisolated private static func harvest(_ pdf: PDFDocument, url: URL, hash: String) -> LoadedDocument {
+    nonisolated private static func harvest(_ pdf: PDFDocument, url: URL, hash: String,
+                                            order: [PDFPageSource]?) -> LoadedDocument {
+        // What the PDF says of itself is read from its own pages, in its
+        // own order — before the reader's page changes are laid on.
         let harvest = PDFVisualMeta.harvest(in: pdf)
+        let work = describe(pdf, url: url, hash: hash, visualMeta: harvest)
+        if let order { PDFPageSource.apply(order, to: pdf) }
         let toc = PDFContents.contents(of: pdf, visualMeta: harvest)
-        let fromFile = PDFAnnotationBridge.imported(from: pdf)
+        #if os(macOS)
+        // The file's own sketches, shapes and text boxes, taken in so the
+        // markup tools can move and delete them (before the marks, which
+        // would otherwise read a text box as a note).
+        let drawings = PDFDrawingIO.takeDrawings(from: pdf)
+        #endif
+        var fromFile = PDFAnnotationBridge.imported(from: pdf)
         // Having read them, take them off the open copy: from here the
         // model paints every mark, so nothing is drawn twice and deleting
         // an imported mark actually clears it from the page.
         if !fromFile.isEmpty { PDFMarkWriter.removeMarks(from: pdf) }
-        let work = describe(pdf, url: url, hash: hash, visualMeta: harvest)
+        #if os(macOS)
+        fromFile.drawings = drawings
+        #endif
         return LoadedDocument(pdf: pdf, work: work, contents: toc, visualMeta: harvest, fromFile: fromFile)
     }
 
@@ -419,9 +540,20 @@ struct PDFReaderDocumentView: View {
         // it, and only marks new to Reader are taken from the file.
         let merged = PDFAnnotationBridge.merging(saved, with: loaded.fromFile)
         markup = merged
+        #if os(macOS)
+        preview.documentLoaded(merged)
+        #endif
         if merged.highlights.count != saved.highlights.count
-            || merged.notes.count != saved.notes.count {
+            || merged.notes.count != saved.notes.count
+            || merged.drawings.count != saved.drawings.count {
             persist()
+        }
+
+        // Where to open: the page asked for, else the page last read.
+        if initialPage == nil, settings.pdfReopenWhereLeft,
+           let last = settings.lastPage(for: loaded.work.contentHash), last > 0,
+           last < loaded.pdf.pageCount {
+            landingPage = last + 1
         }
 
         // Assigned last, so the representable paints the merged set in one go.
@@ -451,8 +583,9 @@ struct PDFReaderDocumentView: View {
         let saved = markup
         let url = url
         Task {
+            let order = saved.pageOrder
             let loaded = await Task.detached(priority: .userInitiated) {
-                Self.harvest(pdf, url: url, hash: hash)
+                Self.harvest(pdf, url: url, hash: hash, order: order)
             }.value
             apply(loaded, saved: saved)
         }
@@ -483,6 +616,44 @@ struct PDFReaderDocumentView: View {
         actions.exportAnnotated = prepareAnnotatedCopy
         actions.focusMode = enterFocusMode
         actions.convertToDraft = host.convertToDraft.map { convert in { convert(url) } }
+        actions.slideshow = startSlideshow
+        proxy.onEscape = toggleTwoUp
+        #if os(macOS)
+        actions.preview = preview
+        preview.proxy = proxy
+        preview.fileURL = url
+        preview.markup = { markup }
+        preview.replaceMarkup = { changed in
+            markup = changed
+            persist()
+        }
+        preview.exportMarkup = { markupForExport() }
+        preview.work = { work }
+        preview.sectionTitle = { page in
+            contents.entries.flatMap(\.flattened).last { ($0.pageIndex ?? Int.max) <= page }?.title
+        }
+        preview.structureChanged = {
+            guard let document else { return }
+            contents = PDFContents.contents(of: document, visualMeta: visualMeta)
+        }
+        preview.markSelection = markSelection
+        preview.placeNote = { page, point in
+            stickyNotePlace = (page, point)
+            stickyNoteDraft = ""
+            addingStickyNote = true
+        }
+        preview.addNote = {
+            stickyNotePlace = nil
+            stickyNoteDraft = ""
+            addingStickyNote = true
+        }
+        preview.annotationAuthor = { settings.annotationAuthorName }
+        preview.reloadDocument = {
+            document = nil
+            landingPage = proxy.currentPageIndex + 1
+            reloadToken += 1
+        }
+        #endif
     }
 
     // MARK: - Marks
@@ -495,6 +666,25 @@ struct PDFReaderDocumentView: View {
 
     private func addStrikethrough() {
         guard let mark = proxy.makeStrikethrough() else { return }
+        markup.highlights.append(mark)
+        persist()
+    }
+
+    /// The Markup toolbar's and menu's highlight, underline and strike —
+    /// a kind of mark (a type id) laid on the selected words.
+    private func markSelection(_ typeID: String) {
+        let mark: PDFHighlight?
+        switch typeID {
+        case PDFHighlight.strikethroughTypeID: mark = proxy.makeStrikethrough()
+        case PDFHighlight.underlineTypeID:     mark = proxy.makeUnderline()
+        default: mark = proxy.makeHighlight(type: PDFHighlightType(rawValue: typeID) ?? .highlight)
+        }
+        guard let mark else {
+            #if os(macOS)
+            NSSound.beep()
+            #endif
+            return
+        }
         markup.highlights.append(mark)
         persist()
     }
@@ -513,15 +703,25 @@ struct PDFReaderDocumentView: View {
 
     private func addStickyNote(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let point = proxy.defaultStickyPoint(onPage: proxy.currentPageIndex)
+        // The Note tool's click, else the current page's top-right corner.
+        let place = stickyNotePlace
+        stickyNotePlace = nil
+        let page = place?.page ?? proxy.currentPageIndex
+        guard !trimmed.isEmpty,
+              let point = place.map({ CGPoint(x: $0.point.x - 12, y: $0.point.y - 12) })
+                ?? proxy.defaultStickyPoint(onPage: page)
         else { return }
-        let note = PDFPageNote(page: proxy.currentPageIndex, point: point, text: trimmed)
+        let note = PDFPageNote(page: page, point: point, text: trimmed)
         markup.pageNotes.append(note)
         proxy.drawSticky(note)
         persist()
     }
 
     private func persist() {
+        #if os(macOS)
+        // Every change saved is one step of Edit ▸ Undo.
+        preview.commit(markup)
+        #endif
         guard let hash = work?.contentHash, !hash.isEmpty else { return }
         guard PDFHighlightStore.save(markup, for: hash) else {
             saveTrouble = "Reader could not write this mark into \u{201C}\(PDFHighlightStore.folder.path)\u{201D}."
@@ -559,9 +759,10 @@ struct PDFReaderDocumentView: View {
     /// Builds a copy of the PDF with the marks written into its annotation
     /// layer, then offers it to the save panel. The PDF itself is left
     /// untouched.
-    private func prepareAnnotatedCopy() {
-        // The whole-document notes ride along, so a copy opened in Preview or
-        // Adobe carries them as the file's own /Text notes.
+    /// The markup as it goes into a PDF copy. The whole-document notes ride
+    /// along, so a copy opened in Preview or Adobe carries them as the
+    /// file's own /Text notes.
+    private func markupForExport() -> PDFMarkup {
         var forExport = markup
         if let hash = work?.contentHash, !hash.isEmpty {
             for annotation in PDFDocumentNotes.load(contentHash: hash) {
@@ -572,16 +773,30 @@ struct PDFReaderDocumentView: View {
                 forExport.notes.append(PDFDocumentNote(text: text, createdAt: annotation.created))
             }
         }
+        return forExport
+    }
+
+    private func prepareAnnotatedCopy() {
+        let forExport = markupForExport()
         guard !forExport.isEmpty else {
             exportError = "This PDF has no highlights or notes to save into a copy yet."
             return
         }
 
-        let author = settings.annotationAuthorName
         let destination = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("annotated-\(UUID().uuidString).pdf")
         do {
-            try PDFAnnotationBridge.export(forExport, of: url, to: destination, author: author)
+            #if os(macOS)
+            // The reading as it stands — its pages as rearranged, turned
+            // and cropped, its filled-in forms, its drawings — rather than
+            // the file as it lies on disk.
+            guard try preview.exportedDocument(includeMarks: true).write(to: destination) else {
+                throw PDFAnnotationExportError.cannotWriteDestination
+            }
+            #else
+            try PDFAnnotationBridge.export(forExport, of: url, to: destination,
+                                           author: settings.annotationAuthorName)
+            #endif
             let data = try Data(contentsOf: destination)
             try? FileManager.default.removeItem(at: destination)
             exportFilename = "\(url.deletingPathExtension().lastPathComponent) (annotated)"
@@ -672,7 +887,7 @@ struct PDFReaderDocumentView: View {
     private var readerMenuButton: some View {
         Menu {
             Section("Panels") {
-                ForEach(PDFReaderPanel.allCases) { candidate in
+                ForEach(PDFReaderPanel.basic) { candidate in
                     Button {
                         panel = (panel == candidate) ? nil : candidate
                     } label: {
@@ -874,6 +1089,8 @@ private struct PDFPasswordPrompt: View {
 /// the current page's own fixed corner, not a choice the composer offers.
 private struct PDFStickyNoteComposer: View {
     @Binding var text: String
+    /// Whether the note goes where the Note tool was clicked.
+    var placed = false
     let onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
@@ -882,7 +1099,7 @@ private struct PDFStickyNoteComposer: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Sticky Note")
                 .font(.headline)
-            Text("Pinned to the top-right of the current page.")
+            Text(placed ? "Pinned where you clicked." : "Pinned to the top-right of the current page.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextEditor(text: $text)

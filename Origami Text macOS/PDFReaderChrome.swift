@@ -17,8 +17,17 @@ import PDFKit
 
 enum PDFReaderPanel: String, CaseIterable, Identifiable, Hashable {
     case contents, search, highlights, info
+    /// Preview's Thumbnails and Bookmarks sidebars (Mac, 10 Dec 2026):
+    /// opened from View ▸ PDF, and on the rail only when Settings ▸ PDF
+    /// says so.
+    case thumbnails, bookmarks
 
     var id: String { rawValue }
+
+    /// The panels every platform has, always on the rail.
+    static let basic: [PDFReaderPanel] = [.contents, .search, .highlights, .info]
+    /// The Mac's further panels.
+    static let extra: [PDFReaderPanel] = [.thumbnails, .bookmarks]
 
     var title: String {
         switch self {
@@ -26,6 +35,8 @@ enum PDFReaderPanel: String, CaseIterable, Identifiable, Hashable {
         case .search:     "Search"
         case .highlights: "Highlights"
         case .info:       "Info"
+        case .thumbnails: "Thumbnails"
+        case .bookmarks:  "Bookmarks"
         }
     }
 
@@ -35,6 +46,8 @@ enum PDFReaderPanel: String, CaseIterable, Identifiable, Hashable {
         case .search:     "magnifyingglass"
         case .highlights: "highlighter"
         case .info:       "info.circle"
+        case .thumbnails: "square.grid.3x1.below.line.grid.1x2"
+        case .bookmarks:  "bookmark"
         }
     }
 
@@ -45,6 +58,8 @@ enum PDFReaderPanel: String, CaseIterable, Identifiable, Hashable {
         case .search:     "f"
         case .highlights: "2"
         case .info:       "i"
+        case .thumbnails: "2"
+        case .bookmarks:  "5"
         }
     }
 }
@@ -75,57 +90,84 @@ struct PDFReaderChrome<Content: View>: View {
     /// Opens the Annotate Document dialog — the same one the page's
     /// ctrl-click menu opens.
     var onWriteAnnotation: () -> Void = {}
+    /// The open PDF, for the Info panel's facts about the file.
+    var document: PDFDocument? = nil
     @ViewBuilder var page: () -> Content
 
     /// True while the pointer is resting against the left edge, which reveals
     /// the panel rail without a keystroke.
     @State private var edgeHovered = false
 
-    private var railVisible: Bool { !immersive && (edgeHovered || panel != nil) }
+    /// The rail and its panel stand beside the page — the window widens to
+    /// make room, the page keeps its size — rather than over it (10 Dec
+    /// 2026, Frode: "panel needs to slide out to the side of the PDF, not
+    /// overlaid").
+    private var sideShowing: Bool { !immersive && panel != nil }
+
+    /// The rail's width and a panel's: what the window grows by.
+    private static var railWidth: CGFloat { 44 }
+    private static var panelWidth: CGFloat { 320 }
+
+    /// The rail's panels: the four it always had, and on the Mac the
+    /// Thumbnails and Bookmarks too when Settings ▸ PDF puts them there
+    /// (or while one of them is showing).
+    private var railPanels: [PDFReaderPanel] {
+        #if os(macOS)
+        if PDFReaderSettings.shared.pdfRailShowsExtras || panel.map(PDFReaderPanel.extra.contains) == true {
+            return PDFReaderPanel.basic + PDFReaderPanel.extra
+        }
+        #endif
+        return PDFReaderPanel.basic
+    }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            page()
-
-            if !immersive {
-                // A narrow strip along the left edge that reveals the rail.
-                Color.clear
-                    .frame(width: 24)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onHover { edgeHovered = $0 }
-                    .accessibilityHidden(true)
-            }
-
-            if railVisible {
+        HStack(spacing: 0) {
+            if sideShowing, let panel {
                 HStack(alignment: .top, spacing: 0) {
                     rail
-                    if let panel {
-                        panelBody(panel)
-                            .frame(width: 320)
+                    panelBody(panel)
+                        .frame(width: Self.panelWidth)
+                        .frame(maxHeight: .infinity)
+                        .background(.regularMaterial)
+                        .overlay(alignment: .trailing) { Divider() }
+                }
+                .frame(maxHeight: .infinity)
+            }
+
+            ZStack(alignment: .topLeading) {
+                page()
+
+                // With no panel open, the rail alone comes over the page's
+                // left edge while the pointer rests there — a column of
+                // buttons, gone again when the pointer leaves.
+                if !immersive && panel == nil {
+                    Color.clear
+                        .frame(width: 24)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onHover { edgeHovered = $0 }
+                        .accessibilityHidden(true)
+
+                    if edgeHovered {
+                        rail
                             .frame(maxHeight: .infinity)
-                            .background(.regularMaterial)
-                            .overlay(alignment: .trailing) {
-                                Divider()
-                            }
-                            // A fade, never a slide: a move transition over a
-                            // material is the macOS 27 layout crash's shape.
+                            .onHover { edgeHovered = $0 }
                             .transition(.opacity)
                     }
                 }
-                .onHover { edgeHovered = $0 }
-                .transition(.opacity)
             }
         }
-        .animation(.snappy(duration: 0.22), value: panel)
-        .animation(.snappy(duration: 0.22), value: railVisible)
+        .animation(.snappy(duration: 0.22), value: edgeHovered)
+        #if os(macOS)
+        .background(PDFWindowSideGrower(width: sideShowing ? Self.railWidth + Self.panelWidth : 0))
+        #endif
     }
 
     /// The column of panel buttons — the only permanent furniture, and only
     /// while the pointer is near it.
     private var rail: some View {
         VStack(spacing: 4) {
-            ForEach(PDFReaderPanel.allCases) { candidate in
+            ForEach(railPanels) { candidate in
                 Button {
                     panel = (panel == candidate) ? nil : candidate
                 } label: {
@@ -142,7 +184,8 @@ struct PDFReaderChrome<Content: View>: View {
             }
         }
         .padding(.vertical, 8)
-        .padding(.horizontal, 4)
+        .frame(width: Self.railWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(.regularMaterial)
         .overlay(alignment: .trailing) { Divider() }
     }
@@ -163,10 +206,64 @@ struct PDFReaderChrome<Content: View>: View {
             PDFInfoPanel(work: work, visualMeta: visualMeta, markup: $markup,
                       onChange: onMarkupChange,
                       annotationsStamp: annotationsStamp,
-                      onWriteAnnotation: onWriteAnnotation)
+                      onWriteAnnotation: onWriteAnnotation,
+                      document: document)
+        case .thumbnails:
+            #if os(macOS)
+            PDFThumbnailsPanel(proxy: proxy)
+            #else
+            EmptyView()
+            #endif
+        case .bookmarks:
+            #if os(macOS)
+            PDFBookmarksPanel(proxy: proxy, bookmarks: markup.bookmarks)
+            #else
+            EmptyView()
+            #endif
         }
     }
 }
+
+#if os(macOS)
+/// Widens the window to the left by the side column's width when a panel
+/// opens, and narrows it again when the panel closes — so the panel slides
+/// out beside the page and the page itself never moves or shrinks. In full
+/// screen there is no window to widen; the page makes room instead.
+struct PDFWindowSideGrower: NSViewRepresentable {
+    var width: CGFloat
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let width = width
+        let coordinator = context.coordinator
+        DispatchQueue.main.async {
+            guard let window = nsView.window, coordinator.applied != width,
+                  !window.styleMask.contains(.fullScreen) else { return }
+            let delta = width - coordinator.applied
+            coordinator.applied = width
+            var frame = window.frame
+            frame.origin.x -= delta
+            frame.size.width += delta
+            // Kept on the screen: against its left edge the window grows
+            // rightward instead.
+            if let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
+                frame.size.width = min(frame.size.width, screen.width)
+                if frame.minX < screen.minX { frame.origin.x = screen.minX }
+                if frame.maxX > screen.maxX { frame.origin.x = screen.maxX - frame.width }
+            }
+            // The page-shaped window keeps its new shape as it is resized.
+            if window.contentAspectRatio != .zero {
+                window.contentAspectRatio = window.contentRect(forFrameRect: frame).size
+            }
+            window.setFrame(frame, display: true, animate: true)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator { var applied: CGFloat = 0 }
+}
+#endif
 
 // MARK: - Contents
 
@@ -300,17 +397,22 @@ struct PDFSearchPanel: View {
             }
         }
         .onAppear { focused = true }
+        // Preview washes every match on the page; they go when the panel does.
+        .onDisappear { proxy.highlightAll("") }
         // Searching as the user types, but only once they have stopped, so a
         // long document is not re-scanned on every keystroke.
         .task(id: term) {
             guard term.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else {
                 hits = []
+                proxy.highlightAll("")
                 return
             }
             searching = true
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             hits = proxy.matches(for: term)
+            proxy.highlightAll(term)
+            proxy.lastSearchTerm = term
             searching = false
         }
     }
@@ -618,6 +720,8 @@ struct PDFInfoPanel: View {
     var onChange: () -> Void
     var annotationsStamp: Int = 0
     var onWriteAnnotation: () -> Void = {}
+    /// The open PDF — Preview's Inspector facts about the file.
+    var document: PDFDocument? = nil
 
     /// Bumped when this panel deletes a note, so the list reloads.
     @State private var localStamp = 0
@@ -637,6 +741,7 @@ struct PDFInfoPanel: View {
                         }
                     }
                     if let visualMeta { visualMetaSection(visualMeta) }
+                    if let document { documentSection(document) }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -737,6 +842,56 @@ struct PDFInfoPanel: View {
                 }
             }
         }
+    }
+
+    /// What Preview's Inspector says of the file: its pages and their size,
+    /// the PDF's version, who made it and when, whether it is locked, and
+    /// its own keywords.
+    @ViewBuilder private func documentSection(_ pdf: PDFDocument) -> some View {
+        let attributes = pdf.documentAttributes ?? [:]
+        let text = { (key: PDFDocumentAttribute) -> String? in
+            let value = (attributes[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value?.isEmpty == false ? value : nil
+        }
+        let date = { (key: PDFDocumentAttribute) -> String? in
+            (attributes[key] as? Date)?.formatted(date: .abbreviated, time: .shortened)
+        }
+        section("Document") {
+            VStack(alignment: .leading, spacing: 3) {
+                labelled("Pages", "\(pdf.pageCount)")
+                if let page = pdf.page(at: 0) {
+                    let box = page.bounds(for: .cropBox)
+                    labelled("Page size", Self.pageSize(box.size))
+                }
+                labelled("PDF version", "\(pdf.majorVersion).\(pdf.minorVersion)")
+                if let size = (try? work.fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                    labelled("File size", size.formatted(.byteCount(style: .file)))
+                }
+                if let subject = text(.subjectAttribute) { labelled("Subject", subject) }
+                if let keywords = attributes[PDFDocumentAttribute.keywordsAttribute] {
+                    let words = (keywords as? [String])?.joined(separator: ", ") ?? "\(keywords)"
+                    if !words.isEmpty { labelled("Keywords", words) }
+                }
+                if let creator = text(.creatorAttribute) { labelled("Made with", creator) }
+                if let producer = text(.producerAttribute) { labelled("Producer", producer) }
+                if let created = date(.creationDateAttribute) { labelled("Created", created) }
+                if let modified = date(.modificationDateAttribute) { labelled("Modified", modified) }
+                labelled("Encrypted", pdf.isEncrypted ? "Yes" : "No")
+                if pdf.isEncrypted {
+                    labelled("Copying", pdf.allowsCopying ? "Allowed" : "Not allowed")
+                    labelled("Printing", pdf.allowsPrinting ? "Allowed" : "Not allowed")
+                }
+                labelled("Location", work.fileURL.deletingLastPathComponent().path)
+            }
+            .textSelection(.enabled)
+        }
+    }
+
+    /// A page's size in centimetres and inches, as Preview shows it.
+    private static func pageSize(_ size: CGSize) -> String {
+        let cm = { (points: CGFloat) in String(format: "%.1f", Double(points) / 72 * 2.54) }
+        let inches = { (points: CGFloat) in String(format: "%.1f", Double(points) / 72) }
+        return "\(cm(size.width)) × \(cm(size.height)) cm (\(inches(size.width)) × \(inches(size.height)) in)"
     }
 
     @ViewBuilder private func labelled(_ name: String, _ value: String) -> some View {

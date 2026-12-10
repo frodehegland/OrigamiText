@@ -46,6 +46,10 @@ final class ReaderPDFView: PDFView {
         didSet { updateSelectionDot() }
     }
     var onCommand: ((PDFContextCommand) -> Void)?
+    /// The markup tools (PDFMarkupTools.swift): while a drawing tool is
+    /// chosen the mouse draws rather than selects, and a drawing already
+    /// on the page can be picked up, moved and deleted.
+    weak var markupTools: PDFMarkupTools?
 
     /// The chrome ball shown just after a finished selection, as in Author
     /// and Origami Text; clicking it opens the selection's commands.
@@ -77,7 +81,19 @@ final class ReaderPDFView: PDFView {
 
     override func menu(for event: NSEvent) -> NSMenu? { nil }
 
+    /// ⌘C with an area drawn by Rectangular Selection copies it as a
+    /// picture; otherwise the selected words, as ever.
+    override func copy(_ sender: Any?) {
+        if markupTools?.copyAreaSelection() == true { return }
+        super.copy(sender)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        if markupTools?.mouseDown(event, in: self) == true {
+            pendingClick?.cancel()
+            pendingClick = nil
+            return
+        }
         isTrackingMouse = true
         selectionDot.isHidden = true
         // A second press inside the double-click interval makes the first
@@ -89,7 +105,21 @@ final class ReaderPDFView: PDFView {
         super.mouseDown(with: event)
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        if markupTools?.mouseDragged(event, in: self) == true { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        markupTools?.mouseMoved(event, in: self)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        if markupTools?.mouseUp(event, in: self) == true {
+            isTrackingMouse = false
+            return
+        }
         super.mouseUp(with: event)
         isTrackingMouse = false
         updateSelectionDot()
@@ -134,6 +164,10 @@ final class ReaderPDFView: PDFView {
         selectionDot.isHidden = true
         selectionDot.onClick = { [weak self] in self?.showSelectionMenu() }
         addSubview(selectionDot)
+        // Mouse moves reach the markup tools' magnifier and cursors.
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
         let center = NotificationCenter.default
         for name in [Notification.Name.PDFViewSelectionChanged, .PDFViewScaleChanged,
                      .PDFViewDisplayModeChanged, .PDFViewDocumentChanged] {
@@ -213,6 +247,18 @@ final class ReaderPDFView: PDFView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // The markup tools first: Delete takes away the drawing picked up,
+        // ` is the magnifier.
+        if markupTools?.keyDown(event, in: self) == true { return }
+        // Home and End: the first and last page, as in Preview.
+        if event.keyCode == 115, let first = document?.page(at: 0) {   // Home
+            go(to: first)
+            return
+        }
+        if event.keyCode == 119, let doc = document, let last = doc.page(at: doc.pageCount - 1) {   // End
+            go(to: last)
+            return
+        }
         switch event.keyCode {
         case 53:   // Escape
             onEscape?()
@@ -309,16 +355,61 @@ struct PDFWindowPageSizer: NSViewRepresentable {
 
 /// Toggles the hosting window in and out of native full screen to match a
 /// bound flag — used to show the PDF two-up, filling the screen, on Escape.
+/// Full screen entered or left some other way (the green button, ⌃⌘F) is
+/// reported back, so the flag follows the window rather than pushing it
+/// back where it was.
 struct PDFWindowFullScreen: NSViewRepresentable {
     var active: Bool
+    var onChange: (Bool) -> Void = { _ in }
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onChange = onChange
+        let active = active
         DispatchQueue.main.async {
             guard let window = nsView.window else { return }
+            coordinator.watch(window)
+            guard !coordinator.inTransition else { return }
             let isFullScreen = window.styleMask.contains(.fullScreen)
-            if active != isFullScreen { window.toggleFullScreen(nil) }
+            if active != isFullScreen {
+                coordinator.inTransition = true
+                window.toggleFullScreen(nil)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onChange: (Bool) -> Void = { _ in }
+        var inTransition = false
+        private weak var watched: NSWindow?
+
+        func watch(_ window: NSWindow) {
+            guard watched !== window else { return }
+            let center = NotificationCenter.default
+            if let watched {
+                center.removeObserver(self, name: nil, object: watched)
+            }
+            watched = window
+            center.addObserver(self, selector: #selector(transitionBegan),
+                               name: NSWindow.willEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(transitionBegan),
+                               name: NSWindow.willExitFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(transitionEnded),
+                               name: NSWindow.didEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(transitionEnded),
+                               name: NSWindow.didExitFullScreenNotification, object: window)
+        }
+
+        @objc private func transitionBegan() { inTransition = true }
+
+        @objc private func transitionEnded() {
+            inTransition = false
+            onChange(watched?.styleMask.contains(.fullScreen) ?? false)
         }
     }
 }
@@ -345,6 +436,12 @@ final class ReaderPDFView: PDFView {
 }
 #else
 final class ReaderPDFView: PDFView {}
+#endif
+
+#if !os(macOS)
+/// The Mac's markup tools (PDFMarkupTools.swift) — nothing elsewhere, so
+/// the reading can name them on every platform.
+final class PDFMarkupTools {}
 #endif
 
 // `quadrilateralPoints` is `[NSValue]`, and Foundation spells boxing a point
@@ -390,6 +487,22 @@ final class PDFReaderProxy {
     /// `PDFPageNote` paints one `/Text` plus its paired `/Popup`, not a
     /// `/PDFHighlight` per page.
     @ObservationIgnored private var stickyDrawn: [UUID: (page: PDFPage, note: PDFAnnotation, popup: PDFAnnotation)] = [:]
+    /// The same, for the markup tools' drawings (painted on the Mac by
+    /// PDFMarkupTools.swift).
+    @ObservationIgnored var drawingDrawn: [UUID: (page: PDFPage, annotation: PDFAnnotation)] = [:]
+    /// Each page's own rotation and crop box as the file has them, keyed by
+    /// the page itself (it keeps its key when pages are moved), so a turn
+    /// or a crop taken back restores exactly what was there.
+    @ObservationIgnored var baseGeometry: [ObjectIdentifier: (rotation: Int, crop: CGRect)] = [:]
+    /// What Escape does in this reading — handed to the app's key monitor,
+    /// which catches Escape wherever the focus is in the PDF's window.
+    @ObservationIgnored var onEscape: (() -> Void)?
+    /// Bumped whenever pages are turned, cropped, added, taken out or moved,
+    /// so thumbnails redraw.
+    var structureStamp = 0
+    /// The Search panel's last term — what Find Next and Find Previous
+    /// (⌘G, ⇧⌘G) look for when nothing is selected.
+    @ObservationIgnored var lastSearchTerm = ""
 
     var pageCount: Int { view?.document?.pageCount ?? 0 }
 
@@ -410,6 +523,11 @@ final class PDFReaderProxy {
     /// Turns the current selection into a strikethrough.
     func makeStrikethrough() -> PDFHighlight? {
         makeMark(typeID: PDFHighlight.strikethroughTypeID)
+    }
+
+    /// Turns the current selection into an underline — Preview's ⌃⌘U.
+    func makeUnderline() -> PDFHighlight? {
+        makeMark(typeID: PDFHighlight.underlineTypeID)
     }
 
     private func makeMark(typeID: String, note: String? = nil, color: PDFMarkColor? = nil) -> PDFHighlight? {
@@ -523,6 +641,21 @@ final class PDFReaderProxy {
     func drawSticky(_ note: PDFPageNote) {
         guard let doc = view?.document else { return }
         drawSticky(note, in: doc)
+    }
+
+    /// Takes every mark and page note this reading painted back off the
+    /// pages — the first half of repainting the whole markup after an undo
+    /// or a rearrangement of pages.
+    func eraseAllMarks() {
+        for painted in drawn.values.joined() {
+            painted.page.removeAnnotation(painted.annotation)
+        }
+        drawn.removeAll()
+        for painted in stickyDrawn.values {
+            painted.page.removeAnnotation(painted.note)
+            painted.page.removeAnnotation(painted.popup)
+        }
+        stickyDrawn.removeAll()
     }
 
     /// Takes a page note's annotations back off the page.
@@ -691,6 +824,67 @@ final class PDFReaderProxy {
         }
     }
 
+    /// Finds the previous occurrence of `text` before the current selection
+    /// — Find Previous (⇧⌘G).
+    func findPrevious(_ text: String) {
+        guard let view, let doc = view.document, !text.isEmpty else { return }
+        if let found = doc.findString(text, fromSelection: view.currentSelection,
+                                      withOptions: [.caseInsensitive, .backwards]) {
+            view.setCurrentSelection(found, animate: true)
+            view.go(to: found)
+        }
+    }
+
+    /// Every match of the Search panel's term washed on the page at once,
+    /// as Preview shows them; an empty term clears them.
+    func highlightAll(_ text: String) {
+        guard let view, let doc = view.document else { return }
+        let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.count >= 2 else {
+            view.highlightedSelections = nil
+            return
+        }
+        let found = doc.findString(term, withOptions: [.caseInsensitive])
+        for selection in found {
+            #if os(macOS)
+            selection.color = NSColor.findHighlightColor.withAlphaComponent(0.5)
+            #else
+            selection.color = UIColor.systemYellow.withAlphaComponent(0.5)
+            #endif
+        }
+        view.highlightedSelections = found.isEmpty ? nil : Array(found.prefix(500))
+    }
+
+    // MARK: - Moving about (Go menu)
+
+    func goBack() { view?.goBack(nil) }
+    func goForward() { view?.goForward(nil) }
+    var canGoBack: Bool { view?.canGoBack ?? false }
+    var canGoForward: Bool { view?.canGoForward ?? false }
+    func firstPage() { go(toPage: 0) }
+    func lastPage() { go(toPage: max(0, pageCount - 1)) }
+
+    /// The page's printed label ("iv", "12") where the PDF gives one, else
+    /// its number.
+    func label(ofPage index: Int) -> String {
+        guard let page = view?.document?.page(at: index) else { return "\(index + 1)" }
+        let label = page.label?.trimmingCharacters(in: .whitespaces) ?? ""
+        return label.isEmpty ? "\(index + 1)" : label
+    }
+
+    /// The page a typed number or printed label names: a label first
+    /// ("xii", "A-3"), then a plain page number counted from 1.
+    func pageIndex(named text: String) -> Int? {
+        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty, let doc = view?.document else { return nil }
+        for index in 0..<doc.pageCount
+        where doc.page(at: index)?.label?.caseInsensitiveCompare(wanted) == .orderedSame {
+            return index
+        }
+        if let number = Int(wanted), number >= 1, number <= doc.pageCount { return number - 1 }
+        return nil
+    }
+
     /// Reads the page the view is showing back into `currentPageIndex`.
     func syncCurrentPage() {
         guard let view, let doc = view.document, let page = view.currentPage else { return }
@@ -733,11 +927,18 @@ struct PDFReaderView: NSViewRepresentable {
     /// commands land.
     var selectionCommands: [PDFContextCommand] = []
     var onCommand: ((PDFContextCommand) -> Void)?
+    /// The markup tools the mouse answers to (PDFMarkupTools.swift).
+    var markupTools: PDFMarkupTools?
+    /// Told once a new document is in the view and its marks painted.
+    var onDocumentLoaded: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(proxy: proxy) }
 
     func makeNSView(context: Context) -> PDFView {
         let view = ReaderPDFView()
+        view.markupTools = markupTools
+        markupTools?.view = view
+        if let proxy { PDFKeyReader.shared.register(proxy) }
         view.onEscape = onEscape
         view.onArrow = onArrow
         view.onClick = onClick
@@ -757,6 +958,8 @@ struct PDFReaderView: NSViewRepresentable {
         (view as? ReaderPDFView)?.onClick = onClick
         (view as? ReaderPDFView)?.onFocusMode = onFocusMode
         (view as? ReaderPDFView)?.onCommand = onCommand
+        (view as? ReaderPDFView)?.markupTools = markupTools
+        markupTools?.view = view as? ReaderPDFView
         if let view = view as? ReaderPDFView, view.selectionCommands != selectionCommands {
             view.selectionCommands = selectionCommands
         }
@@ -793,6 +996,10 @@ struct PDFReaderView: UIViewRepresentable {
     /// carries no selection menu of its own.
     var selectionCommands: [PDFContextCommand] = []
     var onCommand: ((PDFContextCommand) -> Void)?
+    /// The Mac's markup tools; never set here.
+    var markupTools: PDFMarkupTools?
+    /// Told once a new document is in the view and its marks painted.
+    var onDocumentLoaded: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(proxy: proxy) }
 
@@ -855,6 +1062,7 @@ extension PDFReaderView {
                 proxy?.currentPageIndex = document?.index(for: landing) ?? 0
             }
         }
+        onDocumentLoaded?()
     }
 
     /// Watches the live `PDFView` for selection changes so the proxy can drive

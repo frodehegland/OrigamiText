@@ -94,6 +94,14 @@ nonisolated enum PDFAnnotationBridge {
         // `fromFile` never carries page notes — `imported(from:)` has no
         // case for a user-placed sticky, so `result.pageNotes` is simply
         // `existing.pageNotes`, carried over with the rest of `result`.
+
+        // Drawings read out of the file (the Mac's markup tools take a
+        // PDF's own sketches, shapes and text boxes in) join the same way:
+        // only those Reader does not already hold.
+        let knownDrawings = Set(existing.drawings.map(identity))
+        for drawing in fromFile.drawings where !knownDrawings.contains(identity(drawing)) {
+            result.drawings.append(drawing)
+        }
         return result
     }
 
@@ -105,6 +113,11 @@ nonisolated enum PDFAnnotationBridge {
             .map { "\($0.page):\(Int($0.rect.minX)),\(Int($0.rect.minY)),\(Int($0.rect.width))" }
             .joined(separator: "|")
         return "\(highlight.typeID)#\(squashed(highlight.text))#\(places)"
+    }
+
+    private static func identity(_ drawing: PDFDrawing) -> String {
+        let box = drawing.bounds
+        return "\(drawing.kind.rawValue)#\(drawing.page):\(Int(box.minX)),\(Int(box.minY)),\(Int(box.width)),\(Int(box.height))#\(squashed(drawing.text ?? ""))"
     }
 
     private static func squashed(_ text: String) -> String {

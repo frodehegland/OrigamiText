@@ -126,12 +126,26 @@ struct ReadingCommands: Commands {
                 .keyboardShortcut("f", modifiers: .command)
             Button("Find in Book") { model.readerFindShow += 1 }
                 .disabled(model.openEPUB == nil)
-            Button("Find Next") { model.readerFindNext += 1 }
+            // A PDF in front finds the selected words again, else the
+            // Search panel's last term.
+            Button("Find Next") {
+                if let pdfProxy {
+                    pdfProxy.find(pdfProxy.selectedText ?? pdfProxy.lastSearchTerm)
+                } else {
+                    model.readerFindNext += 1
+                }
+            }
                 .keyboardShortcut("g", modifiers: .command)
-                .disabled(model.openEPUB == nil)
-            Button("Find Previous") { model.readerFindPrevious += 1 }
+                .disabled(model.openEPUB == nil && pdfProxy == nil)
+            Button("Find Previous") {
+                if let pdfProxy {
+                    pdfProxy.findPrevious(pdfProxy.selectedText ?? pdfProxy.lastSearchTerm)
+                } else {
+                    model.readerFindPrevious += 1
+                }
+            }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(model.openEPUB == nil)
+                .disabled(model.openEPUB == nil && pdfProxy == nil)
             Divider()
             // ⌘− means the Overview wherever the book stands — the open
             // book folds to it from any mode; only a reading with no
@@ -972,11 +986,9 @@ struct OrigamiReadingView: View {
                         self.leaveFocus(atHeading: self.focusHeadingID)
                         return nil
                     }
-                    // A journal in focus in the sidebar steps back out
-                    // first, as everywhere; full screen is the next Esc.
-                    if !window.styleMask.contains(.fullScreen), self.model.leaveVenueFocus() {
-                        return nil
-                    }
+                    // Otherwise Esc is full screen, in and out — never a
+                    // step back in the sidebar while a document is being
+                    // read (10 Dec 2026, Frode).
                     window.toggleFullScreen(nil)
                     return nil
                 }
