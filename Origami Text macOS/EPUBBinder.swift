@@ -1049,7 +1049,10 @@ nonisolated enum EPUBBinderWriter {
                 "authors": piece.authors.map { ["name": $0] },
                 "href": piece.documents[0] + (piece.headingID.map { "#\($0)" } ?? ""),
                 "source": source,
-                "resources": ["references": piece.referenceKeys, "images": piece.images, "notes": [], "concepts": [], "models": []]
+                // No "models" (profile §10.0, 11 Dec 2026): a work's model
+                // files are in its package <collection>, their facts on the
+                // figure and in origami.json's `models`.
+                "resources": ["references": piece.referenceKeys, "images": piece.images, "notes": [], "concepts": []]
             ]
             if let section = piece.headingID { work["section"] = section }
             if let note = piece.note, !note.isEmpty { work["note"] = note }
