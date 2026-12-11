@@ -1206,6 +1206,40 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
         /// A knowledge chandelier the author hung in this view (Author,
         /// 26 Nov 2026): the view record's `diagram.chandelier`.
         var chandelier: Chandelier? = nil
+        /// The series' other volumes the author stood round this book
+        /// (Author, 11 Dec 2026): the view record's `diagram.volumes`.
+        var volumes: Volumes? = nil
+
+        /// Each volume of the series, as the author stood it: metres from
+        /// the reading's middle — x right, y up, z toward the reader — and
+        /// a turn about the upright (its front along (sin yaw, 0, cos yaw)),
+        /// with what the volume holds, so it reads without the volume here.
+        struct Volumes: Hashable, Sendable {
+            struct Volume: Hashable, Sendable {
+                let id: String
+                var documentID: String?
+                var title: String
+                var series: String?
+                var number: Int?
+                var year: String?
+                var authors: [String]
+                var articles: [String]
+                var themes: [String]
+                var themesByAI: Bool
+                var citationCount: Int
+                /// "Author, Title, Year".
+                var citations: [String]
+                var x: Double
+                var y: Double
+                var z: Double
+                var yaw: Double
+                /// "book", "card" or "block".
+                var shape: String
+                /// "#RRGGBB".
+                var color: String
+            }
+            var volumes: [Volume]
+        }
 
         /// Sections and concepts hung from the ceiling on lines, in
         /// metres from the crown — the point on the ceiling over the

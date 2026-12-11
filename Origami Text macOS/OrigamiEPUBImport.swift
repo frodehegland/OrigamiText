@@ -318,7 +318,8 @@ nonisolated enum OrigamiEPUBImporter {
                                     name: view["name"] as? String ?? "View \(position + 1)",
                                     positions: positions,
                                     sourceID: view["id"] as? String,
-                                    chandelier: chandelier)
+                                    chandelier: chandelier,
+                                    volumes: volumesSpace((view["diagram"] as? [String: Any])?["volumes"] as? [String: Any]))
         }
         let mapConnections: [LiquidDoc.MapConnection] = dictionaries(map?["connections"]).compactMap {
             guard let from = $0["from"] as? String, let to = $0["to"] as? String else { return nil }
@@ -2492,6 +2493,40 @@ nonisolated enum OrigamiEPUBImporter {
             }
         }
         return body
+    }
+
+    /// A view's `diagram.volumes` (Author's Volumes Space, 11 Dec 2026):
+    /// the series' other volumes stood round the book, each with what it
+    /// holds. Nil unless the record is one ("origami-volumes").
+    static func volumesSpace(_ record: [String: Any]?) -> LiquidDoc.Layout.Volumes? {
+        guard let record, record["format"] as? String == "origami-volumes" else { return nil }
+        func strings(_ value: Any?) -> [String] { (value as? [Any] ?? []).compactMap { $0 as? String } }
+        func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+        let volumes = dictionaries(record["volumes"]).compactMap { volume -> LiquidDoc.Layout.Volumes.Volume? in
+            guard let id = volume["id"] as? String else { return nil }
+            let place = volume["place"] as? [String: Any] ?? [:]
+            let look = volume["look"] as? [String: Any] ?? [:]
+            let citations = dictionaries(volume["citations"]).compactMap { cited -> String? in
+                guard let title = cited["title"] as? String else { return nil }
+                return [cited["author"] as? String, title, cited["year"] as? String].compactMap { $0 }.joined(separator: ", ")
+            }
+            return .init(id: id,
+                         documentID: volume["documentID"] as? String,
+                         title: volume["title"] as? String ?? String(id.dropFirst(id.hasPrefix("file:") ? 5 : 0)),
+                         series: volume["series"] as? String,
+                         number: (volume["volume"] as? NSNumber)?.intValue,
+                         year: volume["year"] as? String,
+                         authors: strings(volume["authors"]),
+                         articles: strings(volume["articles"]),
+                         themes: strings(volume["themes"]),
+                         themesByAI: (volume["themesBy"] as? String)?.contains("ai") == true,
+                         citationCount: (volume["citationCount"] as? NSNumber)?.intValue ?? citations.count,
+                         citations: citations,
+                         x: number(place["x"]), y: number(place["y"]), z: number(place["z"]), yaw: number(place["yaw"]),
+                         shape: look["shape"] as? String ?? "book",
+                         color: look["color"] as? String ?? "#3A3A3C")
+        }
+        return volumes.isEmpty ? nil : .init(volumes: volumes)
     }
 
     private static func dictionaries(_ value: Any?) -> [[String: Any]] {

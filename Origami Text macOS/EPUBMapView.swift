@@ -284,6 +284,8 @@ struct EPUBMapView: View {
     @State private var conceptLadder = ConceptLadder()
     /// An author's knowledge chandelier, hung from the room's ceiling.
     @State private var chandelier = ReadingChandelier()
+    /// The series' other volumes, stood round the reading (11 Dec 2026).
+    @State private var volumes = ReadingVolumes()
     /// The Chandelier Sculpture's concepts, under each hanging paper.
     @State private var roomChandelier = RoomChandelierConcepts()
     @State private var faceTurner = CardFaceTurner()
@@ -3600,6 +3602,9 @@ struct EPUBMapView: View {
             .onChange(of: model.chandelierRequest) {
                 chandelier.handle(model.chandelierRequest, model: model)
             }
+            .onChange(of: model.volumesRequest) {
+                volumes.handle(model.volumesRequest, model: model)
+            }
             .onReceive(NotificationCenter.default.publisher(for: ReadingChandelierRelayout.name)) { _ in
                 chandelier.relayout()
                 roomChandelier.relayout()
@@ -5061,6 +5066,8 @@ struct EPUBMapView: View {
             chandelier.ceilingHeight = { [roomSurfaces] in roomSurfaces.ceilingHeight() }
             chandelier.headPose = { [faceTurner] in faceTurner.headPose() }
             chandelier.install(in: content)
+            volumes.headPose = { [faceTurner] in faceTurner.headPose() }
+            volumes.install(in: content)
             roomChandelier.install(in: content)
             cardTick.faceShift = { [spaceJelly, roomBounce] node in
                 spaceJelly.faceShift(node) ?? roomBounce.faceShift(node)

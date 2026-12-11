@@ -4262,6 +4262,25 @@ final class VisionModel {
         let index = document(docID)?.layouts.firstIndex { $0.chandelier != nil }
         chandelierRequest = .init(docID: docID, layoutIndex: index)
     }
+
+    /// The series' other volumes asked for from a reading's foot bar (11
+    /// Dec 2026, Author's Volumes Space): the room stands them, or puts
+    /// them away.
+    var volumesRequest: ReadingVolumes.Request?
+    /// The reading whose volumes stand in the room now.
+    var volumesDocID: String? {
+        guard let request = volumesRequest, request.layoutIndex != nil else { return nil }
+        return request.docID
+    }
+
+    func toggleVolumes(_ docID: String) {
+        if volumesDocID == docID {
+            volumesRequest = .init(docID: docID, layoutIndex: nil)
+            return
+        }
+        let index = document(docID)?.layouts.firstIndex { $0.volumes != nil }
+        volumesRequest = .init(docID: docID, layoutIndex: index)
+    }
     #endif
 
     /// Opens a book the way the room opens one: its Map up, and the
@@ -9600,6 +9619,15 @@ struct VisionReaderView: View {
                         model.toggleChandelier(docID)
                     }
                     .help("The author's knowledge chandelier — the paper's sections and concepts hung from the ceiling")
+                }
+                // The series' other volumes (11 Dec 2026): only for a book
+                // that carries them.
+                if doc.layouts.contains(where: { $0.volumes != nil }) {
+                    separator
+                    modeWord("Volumes", chosen: model.volumesDocID == docID) {
+                        model.toggleVolumes(docID)
+                    }
+                    .help("The series' other volumes, standing where the author put them round this book")
                 }
                 // (Focus stands under the page now, 19 Nov 2026, Frode:
                 // ReaderFocusButton.)

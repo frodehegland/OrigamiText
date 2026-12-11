@@ -499,11 +499,14 @@ struct ReaderMapView: View {
 
     private var layoutMenu: some View {
         Menu("Layout") {
-            if doc.layouts.count > 1 {
+            // A view that only stands the series' volumes in space
+            // (Author's Volumes Space, 11 Dec 2026) has nothing for the Map.
+            let mapLayouts = Array(doc.layouts.enumerated()).filter { !($0.element.volumes != nil && $0.element.positions.isEmpty) }
+            if mapLayouts.count > 1 {
                 // The author's saved views (2 Nov 2026 — were under Views):
                 // each as the author arranged it, the one shown ticked;
                 // choosing it again puts back the author's arrangement.
-                ForEach(Array(doc.layouts.enumerated()), id: \.offset) { index, layout in
+                ForEach(mapLayouts, id: \.offset) { index, layout in
                     Toggle(layout.name, isOn: Binding(
                         get: { viewIndex == index },
                         set: { _ in
