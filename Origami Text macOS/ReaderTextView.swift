@@ -155,6 +155,7 @@ struct ReaderTextView: NSViewRepresentable {
         let full = NSRange(location: 0, length: (plain as NSString).length)
 
         let headingSize: CGFloat = switch paragraph.effectiveHeading {
+        case 0: 34   // a Part (11 Dec 2026)
         case 1: 28
         case 2: 23
         case 3: 19
@@ -165,6 +166,7 @@ struct ReaderTextView: NSViewRepresentable {
                                       bold: isHeading, italic: false)
         let style = NSMutableParagraphStyle()
         style.lineSpacing = (isHeading ? 3 : 6) * sizeScale
+        if paragraph.isPart { style.alignment = .center }
         result.addAttributes([.font: baseFont,
                               .foregroundColor: NSColor.labelColor,
                               .paragraphStyle: style], range: full)

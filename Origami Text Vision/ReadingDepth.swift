@@ -58,7 +58,7 @@ nonisolated struct DepthParagraph: Sendable {
     let note: String?
 }
 
-/// From one heading (level 1–3) to the next, as the addresses count them.
+/// From one heading (a Part, or level 1–3) to the next, as the addresses count them.
 nonisolated struct DepthSection: Sendable, Identifiable {
     let id: Int
     let title: String
@@ -369,7 +369,9 @@ extension DepthText {
 
             // Addresses as the exporter counts them (OrigamiEPUB.addressedBody).
             let address: String
-            if let level, (1...3).contains(level) {
+            // A Part (level 0, 11 Dec 2026) opens a section too, as the
+            // exporters count it.
+            if let level, (0...3).contains(level) {
                 closeSection()
                 sectionNumber += 1
                 ordinal = 1

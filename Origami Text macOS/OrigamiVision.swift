@@ -7911,10 +7911,12 @@ struct VisionReaderView: View {
                         model.readerJump[docID] = heading.id
                         modeRaw = Mode.horizontal.rawValue
                     } label: {
+                        // A Part centred above its chapters (11 Dec 2026).
                         Text(heading.text)
                             .font(font(for: heading))
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(heading.isPart ? .center : .leading)
+                            .frame(maxWidth: .infinity, alignment: heading.isPart ? .center : .leading)
+                            .padding(.top, heading.isPart ? 10 : 0)
                             .padding(.leading, CGFloat(max((heading.effectiveHeading ?? 1) - 1, 0)) * 22)
                             .contentShape(Rectangle())
                     }
@@ -9057,7 +9059,9 @@ struct VisionReaderView: View {
                             }
                         }
                     },
-                    clearToken: selectionClearToken)
+                    clearToken: selectionClearToken,
+                    // A Part's title centred (11 Dec 2026).
+                    alignment: paragraph.isPart ? .center : .natural)
                 // NO presented menu can appear on a RealityKit
                 // attachment (no window to present into) — the text
                 // view's own long-press recognizer summons the
@@ -9716,6 +9720,8 @@ struct VisionReaderView: View {
                         withAnimation { proxy?.scrollTo(heading.id, anchor: .top) }
                     } label: {
                         Text(heading.text)
+                            .fontWeight(heading.isPart ? .bold : nil)
+                            .frame(maxWidth: heading.isPart ? .infinity : nil, alignment: .center)
                             .padding(.leading, CGFloat(max((heading.effectiveHeading ?? 1) - 1, 0)) * 14)
                     }
                 }
@@ -9807,10 +9813,11 @@ struct VisionReaderView: View {
                             contentsOpen = false
                         } label: {
                             Text(heading.text)
+                                .fontWeight(heading.isPart ? .bold : nil)
                                 .lineLimit(1)
                                 .padding(.leading, CGFloat(max((heading.effectiveHeading ?? 1) - 1, 0)) * 14)
                                 .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: heading.isPart ? .center : .leading)
                                 .contentShape(Rectangle())
                         }
                         .hoverEffect(.highlight)
@@ -9956,6 +9963,7 @@ struct VisionReaderView: View {
 
     private func paragraphBaseSize(_ paragraph: LiquidDoc.Paragraph) -> CGFloat {
         switch paragraph.effectiveHeading {
+        case 0: 34   // a Part (11 Dec 2026)
         case 1: 28
         case 2: 23
         case 3: 19
@@ -11549,6 +11557,8 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
     var onSelection: ((text: String, prefix: String?, suffix: String?, point: CGPoint)?) -> Void = { _ in }
     /// Raised by the reading to clear any selection here (29 Nov 2026).
     var clearToken = 0
+    /// Centred for a Part's title (11 Dec 2026), natural otherwise.
+    var alignment: NSTextAlignment = .natural
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -11757,6 +11767,7 @@ private struct VisionSelectableParagraph: UIViewRepresentable {
             }
             let ink = run.foregroundColor.map(UIColor.init) ?? .label
             let paragraphStyle = NSMutableParagraphStyle()
+            paragraphStyle.alignment = alignment
             paragraphStyle.lineSpacing = 3
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,

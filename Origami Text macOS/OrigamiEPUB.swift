@@ -278,8 +278,14 @@ nonisolated enum OrigamiEPUBExporter {
                 let id: String
                 /// …and its canonical address (§6.1).
                 let href: String
+                /// The heading's rank — h1 is 1 (profile §9.3).
                 let level: Int
                 let text: String
+                /// "part" or "chapter" in a text with Parts (11 Dec 2026, as
+                /// Author's AuthorKit writes them); absent otherwise.
+                var kind: String? = nil
+                /// The Part a heading stands in: that Part's `id`.
+                var part: String? = nil
             }
             let headings: [Heading]
         }
@@ -584,7 +590,8 @@ nonisolated enum OrigamiEPUBExporter {
                 level = level ?? markdown.level
                 text = markdown.text
             }
-            if let level, (1...3).contains(level) {
+            // 0 is a Part (11 Dec 2026), above a chapter.
+            if let level, (0...3).contains(level) {
                 sectionNumber += 1
                 elementOrdinal = 1
                 elements.append(AddressedElement(
@@ -766,11 +773,24 @@ nonisolated enum OrigamiEPUBExporter {
             body[index].htmlID = ids.claim(publishedID(for: stableID(for: element), prefix: prefix))
         }
 
-        let headings = body.filter { $0.headingLevel != nil }.map { element in
-            VisualMetaDocument.Structure.Heading(
+        // Levels are ranks (h1 = 1), as the page shows them; with Parts
+        // (11 Dec 2026) each says what it is and which Part holds it.
+        let hasParts = body.contains { $0.headingLevel == 0 }
+        var currentPart: String?
+        let headings = body.filter { $0.headingLevel != nil }.map { element -> VisualMetaDocument.Structure.Heading in
+            let level = element.headingLevel ?? 1
+            var heading = VisualMetaDocument.Structure.Heading(
                 address: element.address, id: element.htmlID,
                 href: "\(contentPath)#\(element.htmlID)",
-                level: element.headingLevel ?? 1, text: element.text)
+                level: level + 1, text: element.text)
+            if level == 0 {
+                heading.kind = "part"
+                currentPart = element.htmlID
+            } else if hasParts {
+                if level == 1 { heading.kind = "chapter" }
+                heading.part = currentPart
+            }
+            return heading
         }
         // A heading-concept's positional address, by its stable id.
         var addressByStableID: [String: String] = [:]
@@ -1587,7 +1607,8 @@ nonisolated enum OrigamiEPUBExporter {
                     }
                     lines.append("</section>")
                 }
-                lines.append("<section>")
+                // A Part (11 Dec 2026): EPUB's part, its title the h1.
+                lines.append(element.headingLevel == 0 ? "<section epub:type=\"part\" role=\"doc-part\">" : "<section>")
                 sectionOpen = true
             }
             let html = self.element(for: element, citations: citations,

@@ -781,6 +781,20 @@ nonisolated enum OrigamiReading {
         // Headings waiting for a body to ride atop.
         var pending: [OrigamiSection] = []
         for (position, section) in sections.enumerated() {
+            // A Part (11 Dec 2026): a page of its own, as EPUB's part divider
+            // is — even with no words under its title — and nothing waiting
+            // rides onto it; what waits goes with the page before.
+            if section.heading?.isPart == true {
+                if !pending.isEmpty {
+                    if columns.isEmpty { columns.append(pending) } else { columns[columns.count - 1] += pending }
+                    pending = []
+                }
+                let pieces = section.hasBody
+                    ? broken(section, wordsPerColumn: wordsPerColumn, figureWeight: figureWeight)
+                    : [section]
+                for piece in pieces { columns.append([piece]) }
+                continue
+            }
             guard section.hasBody, !leadsIn(section, to: sections, after: position) else {
                 pending.append(section)
                 continue

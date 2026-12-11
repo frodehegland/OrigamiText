@@ -393,9 +393,6 @@ nonisolated enum OrigamiEPUBImporter {
             pattern: "<meta[^>]*property=\"dcterms:conformsTo\"[^>]*>\\s*([^<]+)")
             .map { OrigamiEPUBExporter.namesProfile($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? false
             && !newerProfile
-        // Parts (Author, 11 Dec 2026): the record's headings say so.
-        let hasParts = ((visualMeta?["structure"] as? [String: Any])?["headings"] as? [[String: Any]])?
-            .contains { $0["kind"] as? String == "part" } ?? false
         let readable: [(href: String, xhtml: String)] = spineContentHrefs(in: opf)
             .compactMap { href in
                 guard let data = source.entry(joinedPath(opfDirectory, href))
@@ -430,8 +427,7 @@ nonisolated enum OrigamiEPUBImporter {
                     skippingRecordSections: hasRecords,
                     preferringID: declaresProfile,
                     ordinalOffset: offset,
-                    capture: capture,
-                    ranksFromH1: hasParts)
+                    capture: capture)
             } catch {
                 if !unreadable.contains(href) { unreadable.append(href) }
                 return nil
@@ -2591,8 +2587,7 @@ nonisolated enum OrigamiEPUBImporter {
                                        skippingRecordSections: Bool = false,
                                        preferringID: Bool = false,
                                        ordinalOffset: Int = 0,
-                                       capture: CitationCapture? = nil,
-                                       ranksFromH1: Bool = false)
+                                       capture: CitationCapture? = nil)
         throws -> (paragraphs: [LiquidDoc.Paragraph], assets: [LiquidDoc.Asset],
                    footnotes: [(id: String, text: String)], bodyBearing: Int) {
         // Strip <script> elements before XML parsing: their JSON/JS content
@@ -2655,6 +2650,12 @@ nonisolated enum OrigamiEPUBImporter {
         // bare ids and path-qualified addresses.
         var bodyBearing = 0
         var colophonDepth = 0
+        /// Inside an EPUB part (epub:type="part" / role="doc-part") whose
+        /// title has not come yet: its first heading is the Part — level 0,
+        /// above the chapters' level 1 (11 Dec 2026). The chapters keep the
+        /// levels they always had, so nothing that reads level 1 as an
+        /// article changes.
+        var awaitingPartTitle = false
 
         var currentBoxID: String?
         var boxOrdinal = 0
@@ -2683,10 +2684,7 @@ nonisolated enum OrigamiEPUBImporter {
         // A flow with its own <h1> (a plain book's chapter title) ranks
         // h1, h2, h3 as levels 1, 2, 3; without one, <h2> is the top rank —
         // the profile's shape, whose <h1> title stands in the header.
-        // A publication with parts (Author, 11 Dec 2026) ranks from h1 in
-        // every document: a part's divider holds its h1 and its chapters
-        // their h2s, and ranked per document both read as level 1.
-        let flowHasH1 = ranksFromH1 || main.firstDescendant(named: "h1") != nil
+        let flowHasH1 = main.firstDescendant(named: "h1") != nil
         let headingLevels = flowHasH1
             ? ["h1": 1, "h2": 2, "h3": 3, "h4": 3, "h5": 3, "h6": 3]
             : ["h1": 1, "h2": 1, "h3": 2, "h4": 3, "h5": 3, "h6": 3]
@@ -2717,7 +2715,10 @@ nonisolated enum OrigamiEPUBImporter {
                 }
                 let colophon = isColophonSection(element)
                 if colophon { colophonDepth += 1 }
+                let opensPart = sectionKinds(of: element).contains("part")
+                if opensPart { awaitingPartTitle = true }
                 for child in element.elements { visit(child, stretchID: stretchID) }
+                if opensPart { awaitingPartTitle = false }
                 if colophon { colophonDepth -= 1 }
             case "aside":
                 // The export's stretchtext detail: the toggled anchor in
@@ -3096,8 +3097,10 @@ nonisolated enum OrigamiEPUBImporter {
                 let text = inlineText(of: element, addressByCitationID: addressByCitationID, capture: capture)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { return }
+                let level = awaitingPartTitle ? 0 : headingLevels[element.name]
+                awaitingPartTitle = false
                 appendParagraph(LiquidDoc.Paragraph(
-                    id: stableID(), heading: headingLevels[element.name], text: text),
+                    id: stableID(), heading: level, text: text),
                     anchors: element)
             case "li":
                 // A list item returns as the paragraph it was written as,

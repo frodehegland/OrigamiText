@@ -1361,10 +1361,16 @@ struct OrigamiReadingView: View {
                         showContents = false
                         jump(to: section)
                     } label: {
+                        // A Part (11 Dec 2026): centred and bold above its
+                        // chapters, which keep their places.
+                        let isPart = section.heading?.isPart == true
                         Text(section.title)
+                            .fontWeight(isPart ? .bold : nil)
                             .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(isPart ? .center : .leading)
+                            .frame(maxWidth: .infinity, alignment: isPart ? .center : .leading)
                             .padding(.vertical, 4)
+                            .padding(.top, isPart ? 8 : 0)
                             .padding(.leading, CGFloat(max(section.level - 1, 0)) * 14)
                             .contentShape(Rectangle())
                     }
@@ -2762,6 +2768,9 @@ struct OrigamiReadingView: View {
                             Text(inkedLinks(in: rendered(heading.text),
                                             ink: themeHeading ?? .primary))
                                 .font(headingFont(level: section.level))
+                                // A Part centred (11 Dec 2026).
+                                .multilineTextAlignment(heading.isPart ? .center : .leading)
+                                .frame(maxWidth: .infinity, alignment: heading.isPart ? .center : .leading)
                                 .foregroundStyle(themeHeading.map(AnyShapeStyle.init)
                                                  ?? AnyShapeStyle(.primary))
                                 .greyedOut(selectionMode != nil) { selectionMode = nil }
@@ -3098,8 +3107,9 @@ struct OrigamiReadingView: View {
         }
         // Stops at the top two levels present — each article's title and
         // its sections (Frode, 22 Nov 2026).
+        // Parts (level 0) are stops too, above the two levels.
         let headings = (doc.body ?? []).filter { $0.effectiveHeading != nil }
-        let levels = Set(headings.compactMap(\.effectiveHeading)).sorted()
+        let levels = Set(headings.compactMap(\.effectiveHeading).filter { $0 > 0 }).sorted()
         guard !levels.isEmpty else { return }
         let deepest = levels[min(1, levels.count - 1)]
         let tops = headings
@@ -3131,7 +3141,8 @@ struct OrigamiReadingView: View {
     /// level 1 in nearly every book, the shallowest level present in
     /// one whose producer started at h2.
     private func articleStart(forward: Bool, in pages: [[OrigamiSection]], from index: Int) -> Int? {
-        let levels = pages.flatMap { $0 }.compactMap { $0.heading?.effectiveHeading }
+        // Parts (level 0) are not articles: their chapters are.
+        let levels = pages.flatMap { $0 }.compactMap { $0.heading?.effectiveHeading }.filter { $0 > 0 }
         guard let top = levels.min() else { return nil }
         func opensArticle(_ page: Int) -> Bool {
             pages[page].contains { $0.heading?.effectiveHeading == top }
@@ -3805,6 +3816,8 @@ struct OrigamiReadingView: View {
                 emphasis: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.prepared(for: doc) : nil,
                 // Read here, so the page redraws as each batch of marks lands.
                 emphasisStamp: focusOptionsApply && focusEmphasis ? FocusEmphasis.shared.stamp : 0,
+                // A Part's title centred, to stand out (11 Dec 2026).
+                alignment: paragraph.isPart ? .center : .natural,
                 entriesFor: { clicked, windowPoint in
                     menuEntries(for: paragraph, highlights: annotations,
                                 clickedSentence: clicked,
@@ -4223,7 +4236,8 @@ struct OrigamiReadingView: View {
     private func headingPointSize(level: Int) -> CGFloat {
         let top = NSFont.preferredFont(forTextStyle: .title1).pointSize
         let body = NSFont.preferredFont(forTextStyle: .body).pointSize
-        let stepped = top * pow(0.88, CGFloat(max(level, 1) - 1))
+        // A Part (level 0) a quarter above level 1.
+        let stepped = level == 0 ? top * 1.25 : top * pow(0.88, CGFloat(max(level, 1) - 1))
         return max(max(stepped, body + 1) + fontDelta - 1, 8)
     }
 
@@ -7338,6 +7352,8 @@ private struct SelectableParagraph: NSViewRepresentable {
     /// key words; nil when off.
     var emphasis: FocusEmphasis? = nil
     var emphasisStamp: Int = 0
+    /// Centred for a Part's title (11 Dec 2026), natural otherwise.
+    var alignment: NSTextAlignment = .natural
     /// The paragraph's verbs, built at right-click time with the
     /// sentence under the click (nil when it cannot be told) and the
     /// click's window point — so annotating without a selection takes
@@ -7448,6 +7464,7 @@ private struct SelectableParagraph: NSViewRepresentable {
             }
             let paragraphStyle = NSMutableParagraphStyle()
             paragraphStyle.lineSpacing = lineSpacing
+            paragraphStyle.alignment = alignment
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: ink,

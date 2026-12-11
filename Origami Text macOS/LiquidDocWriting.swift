@@ -419,6 +419,11 @@ extension LiquidDoc.Paragraph {
         heading ?? LiquidDoc.markdownHeading(in: text)?.level
     }
 
+    /// A Part (11 Dec 2026): EPUB's part, the level above a chapter —
+    /// heading level 0. Chapters stay level 1, so "level 1 is an article"
+    /// holds as it always did.
+    nonisolated var isPart: Bool { heading == 0 }
+
     /// The text to display: a markdown heading prefix is stripped because
     /// the level is conveyed by `effectiveHeading` instead, and a speaker
     /// prefix is stripped because the name is conveyed by `speaker`.
@@ -1436,7 +1441,7 @@ nonisolated enum ACMLaTeX {
         // number anywhere, since an appended colophon may be an h1 below
         // a paper whose sections are h2s.
         let levelOffset = ((doc.body ?? [])
-            .first { $0.heading != nil && !isFrontMatter($0, in: doc) }?
+            .first { $0.heading != nil && !$0.isPart && !isFrontMatter($0, in: doc) }?
             .heading ?? 1) - 1
         var acksOpen = false
         func closeAcks() {
@@ -1494,7 +1499,8 @@ nonisolated enum ACMLaTeX {
                 // The paper's highest heading level is its section level,
                 // whatever number it wears: Author's EPUBs start sections
                 // at h2 (h1 is the title), converted papers at level 1.
-                let command = ["section", "section", "subsection", "subsubsection"][
+                // A Part (11 Dec 2026) is \part.
+                let command = paragraph.isPart ? "part" : ["section", "section", "subsection", "subsubsection"][
                     min(max(level - levelOffset, 1), 3)]
                 out.append("")
                 out.append("\\\(command){\(inline(title, in: doc))}")

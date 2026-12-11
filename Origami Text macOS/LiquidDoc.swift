@@ -1415,7 +1415,8 @@ extension LiquidDoc {
                 guard let paragraphID = rawParagraph.id, let text = rawParagraph.text else {
                     throw LiquidDocError.malformedParagraph(index)
                 }
-                let heading = rawParagraph.heading.map { min(max($0, 1), 3) }
+                // 0 is a Part (11 Dec 2026), the level above a chapter.
+                let heading = rawParagraph.heading.map { min(max($0, 0), 3) }
                 let speaker = rawParagraph.speaker?.trimmingCharacters(in: .whitespaces)
                 let tableID = rawParagraph.tableID.flatMap { $0.isEmpty ? nil : $0 }
                 return Paragraph(id: paragraphID, heading: heading, text: text,

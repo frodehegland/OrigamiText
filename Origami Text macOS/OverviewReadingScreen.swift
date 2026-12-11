@@ -167,10 +167,12 @@ struct OverviewReadingScreen: View {
         VStack(alignment: .leading, spacing: 6) {
             if let heading = section.heading {
                 Button { open(heading.id) } label: {
+                    // A Part centred across the Overview (11 Dec 2026).
                     Text(OverviewInline.plain(heading.text))
                         .font(headingFont(section.level))
                         .opacity(lighterHeadings ? 0.5 : 1)
-                        .multilineTextAlignment(.leading)
+                        .multilineTextAlignment(heading.isPart ? .center : .leading)
+                        .frame(maxWidth: heading.isPart ? .infinity : nil, alignment: .center)
                 }
                 .buttonStyle(.plain)
                 .help("Go to this section")
@@ -213,6 +215,7 @@ struct OverviewReadingScreen: View {
 
     private func headingFont(_ level: Int) -> Font {
         switch level {
+        case 0: return .title2.weight(.bold)
         case 1: return .title3.weight(.semibold)
         case 2: return .headline
         default: return .subheadline.weight(.semibold)

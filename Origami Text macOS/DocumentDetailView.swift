@@ -1414,6 +1414,7 @@ struct ParagraphView: View {
 
     private var topPadding: CGFloat {
         switch paragraph.effectiveHeading {
+        case 0: 28   // a Part (11 Dec 2026)
         case 1: 20
         case 2: 14
         case 3: 10
