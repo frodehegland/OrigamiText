@@ -48,16 +48,17 @@ nonisolated enum PDFImporter {
            let start = text.range(of: VisualMeta.startMarker, options: .backwards,
                                   range: text.startIndex..<end.lowerBound) {
             let block = String(text[start.upperBound..<end.lowerBound])
+            // Read as the PDF reading reads it (PDFVisualMeta.selfCitation):
+            // Author's pilcrow-separated fields and a record without an
+            // author kept, as the old Reader kept them (11 Dec 2026).
             if let citationStart = block.range(of: "@{visual-meta-bibtex-self-citation-start}"),
                let citationEnd = block.range(of: "@{visual-meta-bibtex-self-citation-end}"),
                citationStart.upperBound <= citationEnd.lowerBound,
-               let entry = BibTeXParser.parse(
-                   String(block[citationStart.upperBound..<citationEnd.lowerBound])
-                       .trimmingCharacters(in: .whitespacesAndNewlines)
-               ).first {
-                title = entry.title
-                author = entry.fields["author"]
-                date = liquidDate(from: entry)
+               let record = PDFVisualMeta.selfCitation(
+                   in: String(block[citationStart.upperBound..<citationEnd.lowerBound])) {
+                title = record.title.isEmpty ? nil : record.title
+                author = record.displayAuthors.isEmpty ? nil : record.displayAuthors
+                date = liquidDate(from: record.fields)
             }
             content = String(text[..<start.lowerBound])
         }
@@ -82,14 +83,17 @@ nonisolated enum PDFImporter {
     }
 
     /// Citation dates use BibTeX day/month/year (§ conventions).
-    private static func liquidDate(from entry: BibTeXEntry) -> LiquidDate? {
-        guard let yearString = entry.year, let year = Int(yearString), year > 0 else { return nil }
+    private static func liquidDate(from fields: [String: String]) -> LiquidDate? {
+        guard let yearString = fields["year"]?.trimmingCharacters(in: .whitespaces),
+              let year = Int(yearString), year > 0 else { return nil }
         let monthNames = ["jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
                           "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12]
-        let month = entry.fields["month"].flatMap { monthNames[String($0.lowercased().prefix(3))] }
-        let day = month == nil ? nil : entry.fields["day"].flatMap { Int($0) }
+        let monthText = fields["month"]?.trimmingCharacters(in: .whitespaces).lowercased()
+        let month = monthText.flatMap { Int($0).flatMap { (1...12).contains($0) ? $0 : nil }
+            ?? monthNames[String($0.prefix(3))] }
+        let day = month == nil ? nil : fields["day"].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         return LiquidDate(displayYear: year,
-                          isBCE: entry.fields["era"] == "1",
+                          isBCE: fields["era"] == "1",
                           month: month,
                           day: day)
     }

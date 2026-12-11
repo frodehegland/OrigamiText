@@ -5183,9 +5183,42 @@ final class VisionModel {
                 guard generation == self.epubIndexGeneration else { return }
                 self.forgetBoundVolumes()
                 self.index.setEPUBDocuments(built)
+                self.transcribeNoteRecordings(built)
             }
         }
     }
+
+    /// Recordings in the notes of books exported before Author wrote
+    /// their words in (10 Dec 2026): transcribed on this device, quietly,
+    /// after the shelf is built; a book that gains words is built again,
+    /// so every Find and search reads what its notes say
+    /// (NoteTranscripts).
+    @ObservationIgnored private var noteTranscription: Task<Void, Never>?
+    private func transcribeNoteRecordings(_ docs: [LiquidDoc]) {
+        guard noteTranscription == nil else { return }
+        noteTranscription = Task.detached(priority: .background) { [weak self] in
+            var changed: [String] = []
+            for doc in docs {
+                let folder = doc.fileURL
+                let paths = NoteTranscripts.pending(in: doc, folder: folder)
+                guard !paths.isEmpty else { continue }
+                if await NoteTranscripts.transcribe(paths, in: folder) {
+                    changed.append(folder.lastPathComponent)
+                }
+            }
+            let books = changed
+            await MainActor.run {
+                guard let self else { return }
+                self.noteTranscription = nil
+                guard !books.isEmpty else { return }
+                self.forgetBuiltBooks(books)
+                self.rebuildEPUBIndex()
+            }
+        }
+    }
+
+    /// Nothing more to forget on the headset: the index is the copy.
+    private func forgetBuiltBooks(_ books: [String]) {}
 
     /// The import result joined with the record's metadata — kept in
     /// step with AppModel.structuredDoc on the Mac.

@@ -141,6 +141,9 @@ final class PDFReaderSettings {
     private static let railExtrasKey = "pdfRailShowsExtras"
     private static let reopenWhereLeftKey = "pdfReopenWhereLeft"
     private static let lastPagesKey = "pdfLastPages"
+    private static let lookUpMetadataKey = "pdfLookUpMetadataOnline"
+    private static let metadataIntoPDFKey = "pdfMetadataIntoPDF"
+    private static let metadataAskedKey = "pdfMetadataAsked"
 
     /// The commands the reader has turned off. Everything not in this set
     /// is on, so a fresh install shows the full menu.
@@ -200,6 +203,41 @@ final class PDFReaderSettings {
         didSet { UserDefaults.standard.set(pdfReopenWhereLeft, forKey: Self.reopenWhereLeftKey) }
     }
 
+    /// When a PDF opens with no Visual-Meta, look online for its metadata
+    /// and ask whether to add it (11 Dec 2026). On unless turned off.
+    var pdfLookUpMetadataOnline: Bool {
+        didSet { UserDefaults.standard.set(pdfLookUpMetadataOnline, forKey: Self.lookUpMetadataKey) }
+    }
+    /// Where metadata found online is kept: appended to the PDF as a
+    /// Visual-Meta page (true), or in the `.reader.json` beside it (false,
+    /// the default — the PDF left untouched).
+    var pdfMetadataIntoPDF: Bool {
+        didSet { UserDefaults.standard.set(pdfMetadataIntoPDF, forKey: Self.metadataIntoPDFKey) }
+    }
+
+    /// What became of the online check for a PDF, by its content hash:
+    /// "added", "declined" (don't ask again), or "none:<date>" (nothing was
+    /// found — asked again after a month).
+    func metadataAnswer(for contentHash: String) -> String? {
+        (UserDefaults.standard.dictionary(forKey: Self.metadataAskedKey) as? [String: String])?[contentHash]
+    }
+
+    func setMetadataAnswer(_ answer: String?, for contentHash: String) {
+        var answers = UserDefaults.standard.dictionary(forKey: Self.metadataAskedKey) as? [String: String] ?? [:]
+        answers[contentHash] = answer
+        UserDefaults.standard.set(answers, forKey: Self.metadataAskedKey)
+    }
+
+    /// Whether the automatic check should ask about this PDF now.
+    func shouldCheckMetadata(for contentHash: String) -> Bool {
+        guard pdfLookUpMetadataOnline, !contentHash.isEmpty else { return false }
+        guard let answer = metadataAnswer(for: contentHash) else { return true }
+        if answer.hasPrefix("none:"), let date = ISO8601DateFormatter().date(from: String(answer.dropFirst(5))) {
+            return Date.now.timeIntervalSince(date) > 30 * 24 * 3600
+        }
+        return false
+    }
+
     /// The page a PDF (by its content hash) was last read at, 0-based.
     func lastPage(for contentHash: String) -> Int? {
         (UserDefaults.standard.dictionary(forKey: Self.lastPagesKey) as? [String: Int])?[contentHash]
@@ -239,6 +277,8 @@ final class PDFReaderSettings {
         pdfShowMarkupToolbar = defaults.object(forKey: Self.markupToolbarKey) as? Bool ?? false
         pdfRailShowsExtras = defaults.object(forKey: Self.railExtrasKey) as? Bool ?? false
         pdfReopenWhereLeft = defaults.object(forKey: Self.reopenWhereLeftKey) as? Bool ?? true
+        pdfLookUpMetadataOnline = defaults.object(forKey: Self.lookUpMetadataKey) as? Bool ?? true
+        pdfMetadataIntoPDF = defaults.object(forKey: Self.metadataIntoPDFKey) as? Bool ?? false
         let storedAuthor = defaults.string(forKey: Self.annotationAuthorKey)
         annotationAuthorName = (storedAuthor?.isEmpty == false) ? storedAuthor! : Self.defaultAnnotationAuthor
     }
@@ -382,6 +422,19 @@ struct PDFSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             #if os(macOS)
+            Section {
+                Toggle("Look online for the metadata of a PDF with no Visual-Meta", isOn: $settings.pdfLookUpMetadataOnline)
+                Picker("Keep what is found", selection: $settings.pdfMetadataIntoPDF) {
+                    Text("In a JSON file beside the PDF").tag(false)
+                    Text("In the PDF, as a Visual-Meta appendix page").tag(true)
+                }
+            } header: {
+                Text("Metadata from Online")
+            } footer: {
+                Text("When a PDF opens without Visual-Meta, Reader asks Crossref, arXiv and OpenAlex about it — by its DOI, its arXiv number, or its title — and, when it finds the work, asks you whether to add it. Nothing is added unasked. A JSON file (“name.reader.json”, as the old Reader library kept) leaves the PDF untouched; an appendix page rewrites the PDF, keeping a copy of it as it was. View ▸ PDF ▸ Look Up Metadata Online… asks for any PDF, whenever you like.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section {
                 Toggle("Show the Markup toolbar", isOn: $settings.pdfShowMarkupToolbar)
                 Toggle("Thumbnails and Bookmarks on the panel rail", isOn: $settings.pdfRailShowsExtras)

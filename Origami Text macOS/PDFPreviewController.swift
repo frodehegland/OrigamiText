@@ -638,6 +638,84 @@ final class PDFPreviewController {
         }
     }
 
+    // MARK: Metadata from online (PDFMetadataLookup.swift, 11 Dec 2026)
+
+    /// What was found for a PDF with no Visual-Meta, waiting for the
+    /// reader's yes or no.
+    var metadataOffer: PDFFoundMetadata?
+    var lookingUpMetadata = false
+
+    /// Looks the PDF up online. Automatically — on opening a PDF with no
+    /// Visual-Meta — only when Settings ▸ PDF allows and this PDF has not
+    /// been answered already; asked for from the menu, always, and a
+    /// miss is said.
+    func checkMetadata(in pdf: PDFDocument, automatic: Bool) {
+        let settings = PDFReaderSettings.shared
+        guard let hash = work()?.contentHash, !hash.isEmpty, !lookingUpMetadata else { return }
+        if automatic, !settings.shouldCheckMetadata(for: hash) { return }
+        lookingUpMetadata = true
+        let box = PDFDocumentBox(pdf: pdf)
+        Task {
+            let identity = await Task.detached(priority: .utility) {
+                PDFMetadataLookup.identity(of: box.pdf)
+            }.value
+            let found = await PDFMetadataLookup.lookUp(identity)
+            lookingUpMetadata = false
+            if let found {
+                metadataOffer = found
+            } else {
+                settings.setMetadataAnswer("none:" + ISO8601DateFormatter().string(from: .now), for: hash)
+                if !automatic {
+                    trouble = "Reader found nothing online it could trust for this PDF — no DOI or arXiv number in it, and no work whose title matched closely enough."
+                }
+            }
+        }
+    }
+
+    /// View ▸ PDF ▸ Look Up Metadata Online…
+    func checkMetadataNow() {
+        guard let pdf = document else { return }
+        checkMetadata(in: pdf, automatic: false)
+    }
+
+    /// The reader said yes: the record kept where they chose, and the
+    /// reading opened again so it reads it.
+    func addMetadata(_ found: PDFFoundMetadata, intoPDF: Bool) {
+        let settings = PDFReaderSettings.shared
+        guard let url = fileURL, let hash = work()?.contentHash, !hash.isEmpty else { return }
+        if intoPDF {
+            tools.clearTransient()
+            do {
+                try PDFVisualMetaAppender.append(found, toPDFAt: url, contentHash: hash)
+            } catch {
+                trouble = error.localizedDescription
+                return
+            }
+            settings.setMetadataAnswer("added", for: hash)
+            if let newHash = PDFIdentity.contentHash(ofFileAt: url) {
+                PDFVisualMetaAppender.carryMarks(from: hash, to: newHash)
+                settings.setMetadataAnswer("added", for: newHash)
+            }
+            undoManager?.removeAllActions(withTarget: self)
+            reloadDocument()
+        } else {
+            guard let place = PDFReaderSidecar.save(found, forPDFAt: url, contentHash: hash) else {
+                trouble = "Reader could not write the metadata beside the PDF or in its own store."
+                return
+            }
+            settings.setMetadataAnswer("added", for: hash)
+            if place != PDFReaderSidecar.besideURL(forPDFAt: url) {
+                trouble = "The folder holding this PDF could not be written, so the metadata is kept in Reader's own store instead (it is read from there all the same). To keep it beside the PDF, choose the PDF library folder again in Settings ▸ Library."
+            }
+            reloadDocument()
+        }
+    }
+
+    func declineMetadata(forever: Bool) {
+        guard let hash = work()?.contentHash, !hash.isEmpty else { return }
+        if forever { PDFReaderSettings.shared.setMetadataAnswer("declined", for: hash) }
+    }
+
     // MARK: Reading aloud
 
     /// Edit ▸ Speech: the selection, or else the page being read.
@@ -665,6 +743,12 @@ final class PDFPreviewController {
             Task { @MainActor in self.finished() }
         }
     }
+}
+
+/// A PDF document handed to a background read — PDFKit reads are safe off
+/// the main thread, as the reading's own harvest relies on.
+struct PDFDocumentBox: @unchecked Sendable {
+    let pdf: PDFDocument
 }
 
 enum PDFExportError: LocalizedError {

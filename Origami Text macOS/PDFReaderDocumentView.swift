@@ -259,6 +259,11 @@ struct PDFReaderDocumentView: View {
         #if os(macOS)
         .environment(preview)
         .sheet(isPresented: $preview.showingGoToPage) { PDFGoToPageSheet(proxy: proxy) }
+        .sheet(item: $preview.metadataOffer) { found in
+            PDFMetadataOfferView(found: found,
+                                 onAdd: { preview.addMetadata(found, intoPDF: $0) },
+                                 onDecline: { preview.declineMetadata(forever: $0) })
+        }
         .sheet(isPresented: $preview.showingSignatures) {
             PDFSignaturesView { preview.placeSignature($0) }
         }
@@ -473,7 +478,12 @@ struct PDFReaderDocumentView: View {
                                             order: [PDFPageSource]?) -> LoadedDocument {
         // What the PDF says of itself is read from its own pages, in its
         // own order — before the reader's page changes are laid on.
-        let harvest = PDFVisualMeta.harvest(in: pdf)
+        var harvest = PDFVisualMeta.harvest(in: pdf)
+        #if os(macOS)
+        // No appendix of its own: the metadata the reader added from
+        // online, kept beside it (PDFMetadataLookup.swift), if any.
+        if harvest == nil { harvest = PDFReaderSidecar.harvest(forPDFAt: url, contentHash: hash) }
+        #endif
         let work = describe(pdf, url: url, hash: hash, visualMeta: harvest)
         if let order { PDFPageSource.apply(order, to: pdf) }
         let toc = PDFContents.contents(of: pdf, visualMeta: harvest)
@@ -514,14 +524,21 @@ struct PDFReaderDocumentView: View {
             ?? url.deletingPathExtension().lastPathComponent
         let author = visualMeta.flatMap { $0.record.displayAuthors.isEmpty ? nil : $0.record.displayAuthors }
             ?? attribute(.authorAttribute)
-        var date = field("year").map { year in field("month").map { "\($0) \(year)" } ?? year }
+        // "dec 2023" and "12 2023" both read "December 2023", as the
+        // old Reader's card showed a real date rather than BibTeX's.
+        var date = field("year").map { year in
+            field("month").map { "\(PDFVisualMeta.monthName($0)) \(year)" } ?? year
+        }
         if date == nil, let created = attributes[PDFDocumentAttribute.creationDateAttribute] as? Date {
             date = created.formatted(.dateTime.year())
         }
         let venue = field("journal") ?? field("booktitle") ?? field("publisher")
+        // The DOI as written: TeX cleaning would turn its -- or ~ into
+        // something else.
+        let doi = visualMeta?.record.fields["doi"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         return PDFWork(title: title, author: author, date: date, venue: venue,
                        abstract: visualMeta?.abstract,
-                       doi: PDFIdentity.doi(in: pdf, visualMetaDOI: field("doi")),
+                       doi: PDFIdentity.doi(in: pdf, visualMetaDOI: doi?.isEmpty == false ? doi : nil),
                        contentHash: hash, fileURL: url,
                        bibtex: visualMeta?.record.raw)
     }
@@ -548,6 +565,11 @@ struct PDFReaderDocumentView: View {
             || merged.drawings.count != saved.drawings.count {
             persist()
         }
+
+        #if os(macOS)
+        // No Visual-Meta, nor any added: perhaps the world knows it.
+        if loaded.visualMeta == nil { preview.checkMetadata(in: loaded.pdf, automatic: true) }
+        #endif
 
         // Where to open: the page asked for, else the page last read.
         if initialPage == nil, settings.pdfReopenWhereLeft,

@@ -96,6 +96,8 @@
 	</array>
 	<key>CFBundleIconName</key>
 	<string>Ori-logo-2</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Reader turns the recordings in Author’s notes into words on this Mac, so searching finds what they say.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -273,6 +273,8 @@ struct EPUBLibraryListView: View {
         let query = model.searchText.trimmingCharacters(in: .whitespaces)
         let split = model.searchSplitEPUBs(unsearchedRecords)
         let records = split.named + split.inText.map(\.record)
+        // Papers lists every PDF too, among the EPUBs (11 Dec 2026).
+        let pdfs = papersPDFs(query: query)
         // Selection IS the open book: the row highlights natively, and
         // selecting a row opens it in the reader. While Find holds words,
         // any result opens already searching for them — at the first
@@ -282,7 +284,7 @@ struct EPUBLibraryListView: View {
         let selection = Binding<Set<String>>(
             get: { base.wrappedValue },
             set: { ids in
-                if ids.count == 1, let id = ids.first, !query.isEmpty {
+                if ids.count == 1, let id = ids.first, !query.isEmpty, !id.hasPrefix("pdf:") {
                     if id == model.openEPUBRecordID {
                         model.requestReaderFind(query)
                     } else {
@@ -294,13 +296,25 @@ struct EPUBLibraryListView: View {
         return ScrollViewReader { proxy in
           List(selection: selection) {
             if query.isEmpty || split.inText.isEmpty {
-                ForEach(split.named) { record in bookRow(record, match: nil) }
+                if pdfs.isEmpty {
+                    ForEach(split.named) { record in bookRow(record, match: nil) }
+                } else {
+                    ForEach(mergedPapers(split.named, pdfs)) { paper in
+                        switch paper {
+                        case .epub(let record): bookRow(record, match: nil)
+                        case .pdf(let item): PDFLibraryRow(item: item, bold: !PDFLibrary.shared.isOpened(item))
+                        }
+                    }
+                }
             } else {
                 // Title, author and venue first; the books that carry the
                 // words only in their text below, each saying where.
-                if !split.named.isEmpty {
+                if !split.named.isEmpty || !pdfs.isEmpty {
                     Section("Title, Author or Venue") {
                         ForEach(split.named) { record in bookRow(record, match: nil) }
+                        ForEach(pdfs) { item in
+                            PDFLibraryRow(item: item, bold: !PDFLibrary.shared.isOpened(item))
+                        }
                     }
                 }
                 Section("In the Text") {
@@ -313,7 +327,7 @@ struct EPUBLibraryListView: View {
         // The list starts right under the toolbar, no dead air.
         .contentMargins(.top, 0, for: .scrollContent)
         .overlay {
-            if records.isEmpty {
+            if records.isEmpty && pdfs.isEmpty {
                 ContentUnavailableView {
                     Label(emptyTitle, systemImage: "books.vertical")
                 } description: {
@@ -331,6 +345,55 @@ struct EPUBLibraryListView: View {
             model.libraryRevealID = nil
         }
         }
+    }
+
+    /// One paper in Papers: an EPUB or a PDF.
+    enum Paper: Identifiable {
+        case epub(EPUBRecord)
+        case pdf(PDFLibrary.Item)
+        var id: String {
+            switch self {
+            case .epub(let record): record.id
+            case .pdf(let item): item.id
+            }
+        }
+    }
+
+    /// The PDFs Papers lists: all of them not set aside, Find's words in
+    /// their title, authors or venue, and only those not yet opened while
+    /// Papers is narrowed to unread.
+    private func papersPDFs(query: String) -> [PDFLibrary.Item] {
+        guard case .timeline = mode else { return [] }
+        let library = PDFLibrary.shared
+        return library.shown.filter {
+            PDFLibrary.matches($0, query: query) && (!timelineUnreadOnly || !library.isOpened($0))
+        }
+    }
+
+    /// EPUBs and PDFs as one list, in the order Papers' tabs ask for, the
+    /// pinned and To Read first.
+    private func mergedPapers(_ records: [EPUBRecord], _ pdfs: [PDFLibrary.Item]) -> [Paper] {
+        func surname(_ name: String) -> String {
+            (name.split(separator: " ").last.map(String.init) ?? name)
+                .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        }
+        typealias Keyed = (paper: Paper, title: String, surname: String, date: Date, pinned: Bool)
+        var all: [Keyed] = records.map {
+            (.epub($0), $0.title, surname($0.authorList.first ?? $0.author), publicationDate($0),
+             model.isToRead($0) || model.isTopOfPile($0))
+        }
+        all += pdfs.map {
+            (.pdf($0), $0.title, $0.surname, $0.date ?? $0.added, PDFLibrary.shared.isPinned($0))
+        }
+        let sorted: [Keyed]
+        switch papersSortKey {
+        case "title": sorted = all.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case "author": sorted = all.sorted { $0.surname == $1.surname
+            ? $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending : $0.surname < $1.surname }
+        default: sorted = all.sorted { $0.date < $1.date }
+        }
+        let ordered = papersSortAscending ? sorted : sorted.reversed()
+        return (ordered.filter(\.pinned) + ordered.filter { !$0.pinned }).map(\.paper)
     }
 
     /// The passage with Find's words marked.
@@ -547,6 +610,12 @@ func epubListSelection(_ model: AppModel) -> Binding<Set<String>> {
             // ⌘-click gathers more without opening, so a set of papers
             // can be acted on together (Export with DOI Names…).
             model.epubListSelectionIDs = ids
+            // A PDF among the papers (Papers lists them too): its own
+            // reading window.
+            if ids.count == 1, let id = ids.first, id.hasPrefix("pdf:") {
+                PDFLibrary.shared.open(id: id)
+                return
+            }
             if ids.count == 1, let id = ids.first {
                 if id != model.openEPUBRecordID {
                     model.openEPUBRecord(withID: id)

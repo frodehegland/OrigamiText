@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import Speech
 import Foundation
 import NaturalLanguage
 import SwiftUI
@@ -3037,24 +3038,136 @@ nonisolated enum AbstractLinks {
 /// words — `[▶ Recording](origami-media:<path in the book>)` — and the
 /// note's views show as a Play button, here and on the headset.
 extension OrigamiReading {
-    private static let recordingWord = "\u{25B6} Recording"
+    private nonisolated static let recordingWord = "\u{25B6} Recording"
 
-    static func recordingLink(_ path: String) -> String {
+    nonisolated static func recordingLink(_ path: String) -> String {
         "[\(recordingWord)](origami-media:\(path))"
     }
 
     /// The book path of a note's recording, if it has one.
-    static func recordingPath(in text: String) -> String? {
+    nonisolated static func recordingPath(in text: String) -> String? {
         guard let start = text.range(of: "[\(recordingWord)](origami-media:") else { return nil }
         guard let end = text[start.upperBound...].firstIndex(of: ")") else { return nil }
         return String(text[start.upperBound..<end])
     }
 
     /// The note's words without the recording's link.
-    static func withoutRecording(_ text: String) -> String {
+    nonisolated static func withoutRecording(_ text: String) -> String {
         guard let path = recordingPath(in: text) else { return text }
         return text.replacingOccurrences(of: recordingLink(path), with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// What the recordings in a book's notes say (10 Dec 2026, Frode: Author's
+/// yellow notes, "which may have both audio and text", findable by search
+/// on the Mac and the headset). A book exported by Author since then
+/// carries each recording's words in the note itself; for one exported
+/// before, the device reading it transcribes the recordings on the device
+/// and keeps the words in the unpacked book, `origami-note-transcripts.json`
+/// — the import then adds them to the note's words, so every Find and
+/// search that reads notes reads them too.
+nonisolated enum NoteTranscripts {
+    static let fileName = "origami-note-transcripts.json"
+    /// How a note shows what its recording says — as Author writes it.
+    static let label = "Recording:"
+
+    /// The words known for each recording, by its path in the book.
+    static func load(in folder: URL) -> [String: String] {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(fileName)),
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return map
+    }
+
+    private static func save(_ map: [String: String], in folder: URL) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(map) else { return }
+        try? data.write(to: folder.appendingPathComponent(fileName), options: .atomic)
+    }
+
+    /// Whether a note already says what its recording says — Author's
+    /// own transcript travelling in it.
+    private static func carriesTranscript(_ text: String) -> Bool {
+        text.contains(label)
+    }
+
+    /// The notes with each transcribed recording's words before its Play
+    /// link.
+    static func applied(to body: [LiquidDoc.Paragraph], in folder: URL) -> [LiquidDoc.Paragraph] {
+        let known = load(in: folder)
+        guard !known.isEmpty else { return body }
+        return body.map { paragraph in
+            guard let path = OrigamiReading.recordingPath(in: paragraph.text),
+                  !carriesTranscript(paragraph.text),
+                  let words = known[path]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !words.isEmpty else { return paragraph }
+            var changed = paragraph
+            let written = OrigamiReading.withoutRecording(paragraph.text)
+            changed.text = [written, "\(label) \(words)", OrigamiReading.recordingLink(path)]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            return changed
+        }
+    }
+
+    /// The recordings in a built book's notes still waiting for their words.
+    static func pending(in doc: LiquidDoc, folder: URL) -> [String] {
+        let known = load(in: folder)
+        return (doc.body ?? []).compactMap { paragraph in
+            guard let path = OrigamiReading.recordingPath(in: paragraph.text),
+                  known[path] == nil, !carriesTranscript(paragraph.text) else { return nil }
+            return path
+        }
+    }
+
+    /// Transcribes the waiting recordings, keeping the words beside the
+    /// book; true when any were added, so the book is built again. A
+    /// recording that could not be transcribed now is tried another time;
+    /// one in which nothing could be heard is remembered as such.
+    static func transcribe(_ paths: [String], in folder: URL) async -> Bool {
+        var known = load(in: folder)
+        var added = false
+        for path in paths where known[path] == nil {
+            let file = folder.appendingPathComponent(path.removingPercentEncoding ?? path)
+            guard FileManager.default.fileExists(atPath: file.path),
+                  let words = await words(inRecordingAt: file) else { continue }
+            known[path] = words
+            save(known, in: folder)
+            added = true
+        }
+        return added
+    }
+
+    /// The words of one recording, on this device; nil when it cannot say
+    /// now. Speech recognition the reader has turned off is respected.
+    static func words(inRecordingAt url: URL) async -> String? {
+        let status = SFSpeechRecognizer.authorizationStatus()
+        guard status != .denied, status != .restricted, SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else { return nil }
+        let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+        do {
+            if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                try await install.downloadAndInstall()
+            }
+            let file = try AVAudioFile(forReading: url)
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let collecting = Task { () -> String in
+                var words = ""
+                for try await result in transcriber.results where result.isFinal {
+                    let piece = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !piece.isEmpty { words += (words.isEmpty ? "" : " ") + piece }
+                }
+                return words
+            }
+            if let end = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: end)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+            return try await collecting.value
+        } catch {
+            return nil
+        }
     }
 }
 

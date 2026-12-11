@@ -533,6 +533,22 @@ struct ContentView: View {
             EPUBLibraryListView(mode: .folder(folder))
         } else if case .hypermediaSpace(let domain)? = model.sidebarSelection {
             HypermediaSpaceListView(domain: domain)
+        } else if model.sidebarSelection == .pdfsInbox {
+            PDFLibraryListView(mode: .inbox)
+        } else if model.sidebarSelection == .pdfsPinned {
+            PDFLibraryListView(mode: .pinned)
+        } else if model.sidebarSelection == .pdfsAll {
+            PDFLibraryListView(mode: .all)
+        } else if model.sidebarSelection == .pdfsSetAside {
+            PDFLibraryListView(mode: .setAside)
+        } else if model.sidebarSelection == .pdfsAuthors {
+            PDFAuthorsListView()
+        } else if case .pdfAuthor(let name)? = model.sidebarSelection {
+            PDFLibraryListView(mode: .author(name))
+        } else if model.sidebarSelection == .pdfsVenues {
+            PDFVenuesListView()
+        } else if case .pdfVenue(let name)? = model.sidebarSelection {
+            PDFLibraryListView(mode: .venue(name))
         } else if model.sidebarSelection == .authors {
             AuthorsListView()
         } else if case .epubAuthor(let name)? = model.sidebarSelection {

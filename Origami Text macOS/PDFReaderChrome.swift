@@ -822,6 +822,9 @@ struct PDFInfoPanel: View {
     @ViewBuilder private func visualMetaSection(_ harvest: PDFVisualMeta.Harvest) -> some View {
         section("Visual-Meta") {
             VStack(alignment: .leading, spacing: 3) {
+                if let origin = harvest.origin {
+                    labelled("Source", origin)
+                }
                 if let generator = harvest.generator {
                     labelled("Written by", generator)
                 }
@@ -840,6 +843,44 @@ struct PDFInfoPanel: View {
                 if glossary > 0 {
                     labelled("Glossary entries", "\(glossary)")
                 }
+                if !harvest.annotations.isEmpty {
+                    labelled("Notes", "\(harvest.annotations.count)")
+                }
+            }
+        }
+        // The self-citation's own fields — what the old Reader's library
+        // card carried (publisher, DOI, ISBN, edition…): everything the
+        // record says beyond the title and author shown above.
+        let shown: Set<String> = ["title", "author", "abstract", "json"]
+        let fields = harvest.record.fields
+            .filter { !shown.contains($0.key) }
+            .sorted { $0.key < $1.key }
+        if !fields.isEmpty {
+            section("Self-Citation") {
+                VStack(alignment: .leading, spacing: 3) {
+                    labelled("Type", harvest.record.entryType)
+                    ForEach(fields, id: \.key) { field in
+                        labelled(field.key, BibTeXParser.displayText(field.value))
+                    }
+                }
+                .textSelection(.enabled)
+            }
+        }
+        // Notes the appendix carries (Author's endnotes among them),
+        // each with its place when it names one.
+        if !harvest.annotations.isEmpty {
+            section("Notes in the Visual-Meta") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(harvest.annotations.enumerated()), id: \.offset) { _, note in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(BibTeXParser.displayText(note.text)).font(.caption)
+                            if let locator = note.locator {
+                                Text(locator).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .textSelection(.enabled)
             }
         }
     }

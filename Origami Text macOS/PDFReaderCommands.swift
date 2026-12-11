@@ -218,6 +218,11 @@ struct PDFReaderViewCommands: Commands {
 
                 Divider()
 
+                Button(preview?.lookingUpMetadata == true ? "Looking Up Metadata…" : "Look Up Metadata Online…") {
+                    preview?.checkMetadataNow()
+                }
+                .disabled(preview == nil || preview?.lookingUpMetadata == true)
+
                 Button("Save Annotated Copy…") { actions?.exportAnnotated() }
                     .disabled(actions == nil)
                 // The importer that once took every PDF opened, kept as a

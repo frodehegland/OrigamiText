@@ -92,8 +92,15 @@ final class PDFRecents {
         return entry.id
     }
 
+    /// Read-write where the file allows it (11 Dec 2026): metadata found
+    /// online can be appended to the PDF when the reader asks for that.
+    /// Read-only otherwise.
     private static func bookmark(for url: URL) -> Data? {
         #if os(macOS)
+        if let data = try? url.bookmarkData(options: [.withSecurityScope],
+                                            includingResourceValuesForKeys: nil, relativeTo: nil) {
+            return data
+        }
         if let data = try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                                             includingResourceValuesForKeys: nil, relativeTo: nil) {
             return data
@@ -134,6 +141,15 @@ final class PDFRecents {
         entries[index].contentHash = work.contentHash
         entries[index].doi = work.doi
         persist()
+        #if os(macOS)
+        // The library's PDFs: this one opened, and — new to it, or its
+        // metadata just added — read again.
+        let library = PDFLibrary.shared
+        library.noteOpened(contentHash: work.contentHash)
+        if !library.items.contains(where: { $0.contentHash == work.contentHash && $0.title == work.title }) {
+            library.refresh()
+        }
+        #endif
     }
 
     /// The entry a document identity names — a DOI or a content hash, in

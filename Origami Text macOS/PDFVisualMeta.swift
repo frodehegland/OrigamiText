@@ -24,6 +24,10 @@ nonisolated enum PDFVisualMeta {
 
     static let startMarker = "@{visual-meta-start}"
     static let endMarker = "@{visual-meta-end}"
+    /// The pre-1.0 spellings, still found in older PDFs (and read on the
+    /// EPUB side): accepted too.
+    static let legacyStartMarker = "@visual-meta-start"
+    static let legacyEndMarker = "@visual-meta-end"
 
     /// Everything a PDF's Visual-Meta gives the library.
     struct Harvest: Sendable {
@@ -35,6 +39,9 @@ nonisolated enum PDFVisualMeta {
         /// read sections the library scan has no use for — the headings that
         /// become a table of contents, the glossary, the generator.
         let block: String
+        /// Where the record came from when it is not the PDF's own appendix
+        /// — metadata the reader added from online, kept beside the PDF.
+        var origin: String? = nil
 
         struct Annotation: Sendable {
             let text: String
@@ -59,7 +66,7 @@ nonisolated enum PDFVisualMeta {
         var referenceRecords: [BibTeXRecord] {
             guard let section = PDFVisualMetaRecords.section("references", in: block)
             else { return [] }
-            return BibTeXRecord.records(in: section)
+            return PDFVisualMeta.bibTeXRecords(in: section)
         }
 
         /// What wrote the appendix, e.g. "Author 9.0 (1214)", and the
@@ -109,18 +116,22 @@ nonisolated enum PDFVisualMeta {
             pagesRead += 1
             pageIndex -= 1
             if !sawEnd {
-                if text.contains(endMarker) {
+                if text.contains(endMarker) || text.contains(legacyEndMarker) {
                     sawEnd = true
                 } else if pagesRead >= 4 {
                     return nil
                 }
             }
-            if sawEnd, text.contains(startMarker) { break }
+            if sawEnd, text.contains(startMarker) || text.contains(legacyStartMarker) { break }
         }
-        guard let end = text.range(of: endMarker, options: .backwards),
-              let start = text.range(of: startMarker, options: .backwards,
-                                     range: text.startIndex..<end.lowerBound)
-        else { return nil }
+        // The last end tag, in either spelling, and the nearest start tag
+        // before it.
+        let ends = [endMarker, legacyEndMarker].compactMap { text.range(of: $0, options: .backwards) }
+        guard let end = ends.max(by: { $0.lowerBound < $1.lowerBound }) else { return nil }
+        let starts = [startMarker, legacyStartMarker].compactMap {
+            text.range(of: $0, options: .backwards, range: text.startIndex..<end.lowerBound)
+        }
+        guard let start = starts.max(by: { $0.lowerBound < $1.lowerBound }) else { return nil }
         // PDF text extraction can inject object-replacement characters.
         let block = String(text[start.upperBound..<end.lowerBound])
             .replacingOccurrences(of: "\u{FFFC}", with: "")
@@ -129,7 +140,12 @@ nonisolated enum PDFVisualMeta {
                                             range: citationStart.upperBound..<block.endIndex)
         else { return nil }
         let citation = String(block[citationStart.upperBound..<citationEnd.lowerBound])
-        guard let record = BibTeXRecord.records(in: citation).first else { return nil }
+        // Read tolerantly, as the old Reader read it (11 Dec 2026, Frode:
+        // "make sure that Reader can read the visual-meta that the old
+        // Reader could"): the strict BibTeX parser drops a record with no
+        // title or author, and Author's pilcrows spoil every field name
+        // after the first — FoT 1, 3 and 6 lost their Visual-Meta entirely.
+        guard let record = selfCitation(in: citation) else { return nil }
         var fallbackTitle: String?
         if record.title.isEmpty {
             fallbackTitle = looseTitle(in: citation)
@@ -173,7 +189,7 @@ nonisolated enum PDFVisualMeta {
             guard name.contains("note") || name.contains("annotation")
                     || name.contains("highlight") || name.contains("comment")
             else { continue }
-            let entries = BibTeXRecord.records(in: section.content)
+            let entries = bibTeXRecords(in: section.content)
             if entries.isEmpty {
                 let text = section.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
@@ -192,6 +208,61 @@ nonisolated enum PDFVisualMeta {
             }
         }
         return found
+    }
+
+    /// The self-citation as a record. Its entry type and key come from its
+    /// opening (`@book{key,`); its fields from the record itself, and then
+    /// — for what PDF extraction scrambled out of it (FoT 6: a field's tail
+    /// lands just after the key and closes the braces early) — from the
+    /// whole citation, field by field, the record's own value first.
+    static func selfCitation(in citation: String) -> BibTeXRecord? {
+        let text = PDFVisualMetaRecords.normalized(citation)
+        guard let at = text.firstIndex(of: "@"),
+              let open = text[at...].firstIndex(of: "{") else { return nil }
+        let written = text[text.index(after: at)..<open]
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard written.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+        else { return nil }
+        // The old Reader, appending Visual-Meta to a PDF, sometimes wrote
+        // the record with no type at all — `@{key, …}`: read as misc.
+        let type = written.isEmpty ? "misc" : written
+        let afterOpen = text[text.index(after: open)...]
+        let keyEnd = afterOpen.firstIndex(where: { $0 == "," || $0 == "\n" }) ?? afterOpen.endIndex
+        let keyCandidate = afterOpen[..<keyEnd].trimmingCharacters(in: .whitespaces)
+        let key = keyCandidate.contains("=") || keyCandidate.contains("}") ? "" : keyCandidate
+
+        var fields = PDFVisualMetaRecords.records(in: text).first?.fields ?? [:]
+        for (name, value) in PDFVisualMetaRecords.fields(in: String(afterOpen)) where fields[name] == nil {
+            fields[name] = value
+        }
+        fields = fields.filter { !$0.key.isEmpty && !$0.value.isEmpty }
+        guard !fields.isEmpty || !key.isEmpty else { return nil }
+        return BibTeXRecord(raw: citation.trimmingCharacters(in: .whitespacesAndNewlines),
+                            entryType: type, key: key, fields: fields)
+    }
+
+    /// Every BibTeX-shaped record in a section of the appendix — references,
+    /// endnotes, notes — read tolerantly: keyless records, pilcrow-separated
+    /// fields and records without a title or author all kept, as the old
+    /// Reader kept them. BibTeX's @comment, @string and @preamble are not
+    /// records.
+    static func bibTeXRecords(in text: String) -> [BibTeXRecord] {
+        PDFVisualMetaRecords.records(in: text).compactMap { record in
+            guard !["comment", "string", "preamble"].contains(record.type), !record.fields.isEmpty
+            else { return nil }
+            return BibTeXRecord(raw: record.raw, entryType: record.type,
+                                key: record.key ?? "", fields: record.fields)
+        }
+    }
+
+    /// A BibTeX month — "dec", "December", "12" — as its full name; any
+    /// other text as it is.
+    static func monthName(_ month: String) -> String {
+        let names = Calendar(identifier: .gregorian).standaloneMonthSymbols
+        let trimmed = month.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let number = Int(trimmed), (1...12).contains(number) { return names[number - 1] }
+        let prefix = trimmed.lowercased().prefix(3)
+        return names.first { $0.lowercased().hasPrefix(prefix) && prefix.count == 3 } ?? trimmed
     }
 
     /// Every delimited section of the appendix, by name.
@@ -248,11 +319,14 @@ nonisolated struct PDFVisualMetaRecord: Sendable, Hashable {
     let key: String?
     /// Field names lowercased, values with their outer braces removed.
     let fields: [String: String]
+    /// The record as written, `@` to closing brace (pilcrows as newlines).
+    let raw: String
 
-    init(type: String, key: String?, fields: [String: String]) {
+    init(type: String, key: String?, fields: [String: String], raw: String = "") {
         self.type = type
         self.key = key
         self.fields = fields
+        self.raw = raw
     }
 }
 
@@ -281,7 +355,9 @@ nonisolated enum PDFVisualMetaRecords {
                 .lowercased()
             let inner = String(text[text.index(after: open)..<close])
             if !type.isEmpty, let record = record(type: type, inner: inner) {
-                records.append(record)
+                records.append(PDFVisualMetaRecord(type: record.type, key: record.key,
+                                                   fields: record.fields,
+                                                   raw: String(text[at...close])))
             }
             index = text.index(after: close)
         }
@@ -309,9 +385,16 @@ nonisolated enum PDFVisualMetaRecords {
 
     // MARK: - Internals
 
+    /// The `name = {value}` fields anywhere in a stretch of text, read as a
+    /// record's innards are — for a self-citation whose braces PDF
+    /// extraction broke.
+    static func fields(in text: String) -> [String: String] {
+        record(type: "fields", inner: normalized(text))?.fields ?? [:]
+    }
+
     /// Pilcrows become newlines and PDF extraction's object-replacement
     /// characters go away, so the rest of the parser sees ordinary text.
-    private static func normalized(_ text: String) -> String {
+    static func normalized(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{00B6}", with: "\n")
             .replacingOccurrences(of: "\u{FFFC}", with: "")
     }

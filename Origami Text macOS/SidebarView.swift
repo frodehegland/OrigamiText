@@ -173,6 +173,8 @@ struct SidebarView: View {
             true
         case .epubPublicationAuthor, .epubPublicationTopic:
             true
+        case .pdfsInbox, .pdfsPinned, .pdfsAuthors, .pdfAuthor, .pdfsVenues, .pdfVenue, .pdfsAll, .pdfsSetAside:
+            true
         case .epubFolder(let name):
             model.epubFolders.contains(name)
         case .hypermediaSpace(let domain):
@@ -787,23 +789,27 @@ struct SidebarView: View {
     /// PDF… row is always there, so the way in is never hidden.
     @ViewBuilder
     private var pdfsSection: some View {
+        // The PDFs as a place of the library, as the EPUBs are (11 Dec
+        // 2026): the PDF library folder's and the ones opened, by Inbox,
+        // Pinned, Authors, Journals — as far as their metadata allows —
+        // and all of them (PDFLibrary.swift). Recent PDFs stay in File ▸
+        // Open Recent PDF.
         Section(isExpanded: isExpanded("PDFs")) {
-            ForEach(PDFRecents.shared.entries.prefix(12)) { entry in
-                Button {
-                    PDFOpening.open(PDFReaderTarget(entryID: entry.id))
-                } label: {
-                    Label(entry.title, systemImage: "doc.richtext")
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .help(entry.path)
+            Label("Inbox", systemImage: "tray")
+                .fontWeight(PDFLibrary.shared.inbox.contains { !PDFLibrary.shared.isOpened($0) } ? .bold : .regular)
+                .tag(SidebarItem.pdfsInbox)
+            Label("Pinned", systemImage: "pin")
+                .tag(SidebarItem.pdfsPinned)
+            Label("Authors", systemImage: "person")
+                .tag(SidebarItem.pdfsAuthors)
+            Label(venueLabel, systemImage: "newspaper")
+                .tag(SidebarItem.pdfsVenues)
+            Label("All PDFs", systemImage: "doc.richtext")
+                .tag(SidebarItem.pdfsAll)
                 .contextMenu {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.path)])
-                    }
-                    Button("Remove from List") { PDFRecents.shared.remove(entry.id) }
+                    Button("Read the PDFs Again") { PDFLibrary.shared.refresh() }
+                    Button("Set Aside") { model.sidebarSelection = .pdfsSetAside }
                 }
-            }
             Button {
                 PDFOpening.chooseAndOpen()
             } label: {

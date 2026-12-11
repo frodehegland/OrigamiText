@@ -91,7 +91,7 @@ nonisolated enum OrigamiEPUBImporter {
         /// Bare DOI (e.g. "10.1145/3290605.3300526"), when the package
         /// declares one — used to match the book against acquisition wishes.
         var doi: String? = nil
-        let body: [LiquidDoc.Paragraph]
+        var body: [LiquidDoc.Paragraph]
         var links: [LiquidDoc.Link] = []
         var concepts: [LiquidDoc.Concept] = []
         var layouts: [LiquidDoc.Layout] = []
@@ -149,12 +149,16 @@ nonisolated enum OrigamiEPUBImporter {
                 names.append(file.path.replacingOccurrences(of: folder.path + "/", with: ""))
             }
         }
-        return try importDocument(from: PackageSource(
+        var result = try importDocument(from: PackageSource(
             entry: { name in try? Data(contentsOf: folder.appendingPathComponent(name)) },
             entryWithSuffix: { suffix in
                 names.first { $0.hasSuffix(suffix) }
                     .flatMap { try? Data(contentsOf: folder.appendingPathComponent($0)) }
             }))
+        // What the notes' recordings say, where this device has
+        // transcribed them (NoteTranscripts, 10 Dec 2026).
+        result.body = NoteTranscripts.applied(to: result.body, in: folder)
+        return result
     }
 
     private static func importDocument(from source: PackageSource) throws -> ImportResult {
@@ -632,6 +636,22 @@ nonisolated enum OrigamiEPUBImporter {
         for footnote in capturedFootnotes where notedIDs.insert(footnote.id).inserted {
             notes.append(LiquidDoc.Paragraph(id: footnote.id, heading: nil,
                                              text: footnote.text))
+        }
+        // Author's notes are endnote asides, read from the record, whose
+        // text holds only the player's fallback words: the recording is
+        // found in the aside itself (10 Dec 2026), so the note plays here
+        // and what it says can be transcribed and found.
+        let recordings = noteRecordings(in: readable, opfDirectory: opfDirectory)
+        if !recordings.isEmpty {
+            for index in notes.indices where OrigamiReading.recordingPath(in: notes[index].text) == nil {
+                let id = notes[index].id
+                let fragment = id.split(separator: "#").last.map(String.init) ?? id
+                guard let path = recordings[fragment] else { continue }
+                let words = notes[index].text
+                    .replacingOccurrences(of: "A recording of this note.", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                notes[index].text = words + (words.isEmpty ? "" : " ") + OrigamiReading.recordingLink(path)
+            }
         }
         if !notes.isEmpty {
             body.append(LiquidDoc.Paragraph(id: "notes", heading: 1, text: "Notes"))
@@ -1510,6 +1530,32 @@ nonisolated enum OrigamiEPUBImporter {
 
     /// Joins an OPF-relative directory and href — the one copy every
     /// importer shares (LaTeXImporter delegates here).
+    /// Each note aside's recording, by the aside's id: the `<audio>` (or
+    /// its `<source>`) inside it, as a path in the package, ready for a
+    /// recording link.
+    static func noteRecordings(in documents: [(href: String, xhtml: String)],
+                               opfDirectory: String) -> [String: String] {
+        guard let pattern = try? NSRegularExpression(
+            pattern: #"<aside\b[^>]*\bid="([^"]+)"[^>]*>((?:(?!</aside>)[\s\S])*?)</aside>"#) else { return [:] }
+        var found: [String: String] = [:]
+        for document in documents where document.xhtml.contains("<audio") {
+            let directory = (joinedPath(opfDirectory, document.href) as NSString).deletingLastPathComponent
+            let text = document.xhtml as NSString
+            for match in pattern.matches(in: document.xhtml, range: NSRange(location: 0, length: text.length)) {
+                let id = text.substring(with: match.range(at: 1))
+                let inner = text.substring(with: match.range(at: 2))
+                guard inner.contains("<audio"),
+                      let src = firstCapture(in: inner, pattern: #"<(?:audio|source)\b[^>]*\bsrc="([^"]+)""#),
+                      !src.isEmpty else { continue }
+                // Decoded first: a src may already be percent-encoded.
+                let plain = xmlUnescaped(src)
+                let path = joinedPath(directory, plain.removingPercentEncoding ?? plain)
+                found[id] = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+            }
+        }
+        return found
+    }
+
     static func joinedPath(_ directory: String, _ name: String) -> String {
         directory.isEmpty ? name : "\(directory)/\(name)"
     }

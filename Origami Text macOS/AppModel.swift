@@ -44,6 +44,16 @@ enum SidebarItem: Hashable {
     case epubsTopOfPile
     case epubsSetAside
     case epubFolder(String)
+    // PDFs as a place of the library (11 Dec 2026, PDFLibrary.swift):
+    // their Inbox, Pinned, Authors, Journals and everything.
+    case pdfsInbox
+    case pdfsPinned
+    case pdfsAuthors
+    case pdfAuthor(String)
+    case pdfsVenues
+    case pdfVenue(String)
+    case pdfsAll
+    case pdfsSetAside
     case acquisitions
     /// The master list of every work the library cites.
     case citedWorks
@@ -767,6 +777,7 @@ final class AppModel {
         readerScopedURL = url
         readerLibraryURL = url
         rescanReaderLibrary()
+        PDFLibrary.shared.setFolder(url)
     }
 
     func chooseReaderLibrary() {
@@ -777,10 +788,14 @@ final class AppModel {
         panel.message = "Choose the folder that holds your PDFs, so citations to them can resolve there."
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if let data = try? url.bookmarkData(
+        // Read-write (11 Dec 2026): metadata found online for a PDF can be
+        // kept in the `.reader.json` beside it, as the old library kept it.
+        if let data = (try? url.bookmarkData(
+            options: [.withSecurityScope],
+            includingResourceValuesForKeys: nil, relativeTo: nil))
+            ?? (try? url.bookmarkData(
             options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
-            includingResourceValuesForKeys: nil, relativeTo: nil
-        ) {
+            includingResourceValuesForKeys: nil, relativeTo: nil)) {
             UserDefaults.standard.set(data, forKey: Self.readerBookmarkKey)
         }
         readerScopedURL?.stopAccessingSecurityScopedResource()
@@ -788,6 +803,7 @@ final class AppModel {
         readerScopedURL = url
         readerLibraryURL = url
         rescanReaderLibrary()
+        PDFLibrary.shared.setFolder(url)
         showNote("PDF library folder: \(readerPDFsByID.count) identified PDFs")
     }
 
@@ -4906,7 +4922,11 @@ final class AppModel {
             forKeys: [.contentModificationDateKey, .fileSizeKey])
         let date = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
         let size = values?.fileSize ?? 0
-        return "\(date):\(size):\(record?.id ?? ""):\(record?.dateISO ?? "")"
+        // The notes' transcripts are part of the built book too.
+        let transcripts = (try? base.appendingPathComponent(NoteTranscripts.fileName)
+            .resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+        return "\(date):\(size):\(record?.id ?? ""):\(record?.dateISO ?? ""):\(transcripts)"
     }
 
     /// Rebuilds the view modules' index from the EPUB shelf: every
@@ -4966,8 +4986,44 @@ final class AppModel {
                 guard let self, generation == self.epubIndexGeneration else { return }
                 self.epubIndexMemo = entries
                 self.index.setEPUBDocuments(finished)
+                self.transcribeNoteRecordings(finished)
             }
         }
+    }
+
+    /// Recordings in the notes of books exported before Author wrote
+    /// their words in (10 Dec 2026): transcribed on this device, quietly,
+    /// after the shelf is built; a book that gains words is built again,
+    /// so every Find and search reads what its notes say
+    /// (NoteTranscripts).
+    @ObservationIgnored private var noteTranscription: Task<Void, Never>?
+    private func transcribeNoteRecordings(_ docs: [LiquidDoc]) {
+        guard noteTranscription == nil else { return }
+        noteTranscription = Task.detached(priority: .background) { [weak self] in
+            var changed: [String] = []
+            for doc in docs {
+                let folder = doc.fileURL
+                let paths = NoteTranscripts.pending(in: doc, folder: folder)
+                guard !paths.isEmpty else { continue }
+                if await NoteTranscripts.transcribe(paths, in: folder) {
+                    changed.append(folder.lastPathComponent)
+                }
+            }
+            let books = changed
+            await MainActor.run {
+                guard let self else { return }
+                self.noteTranscription = nil
+                guard !books.isEmpty else { return }
+                self.forgetBuiltBooks(books)
+                self.rebuildEPUBIndex()
+            }
+        }
+    }
+
+    /// Books whose built copies are out of date: the reading's cached
+    /// import goes, so the next open reads the book afresh.
+    private func forgetBuiltBooks(_ books: [String]) {
+        readingDocCache.removeAll { books.contains($0.bookID) }
     }
 
     /// The document the citation card reads: the full structured import,
