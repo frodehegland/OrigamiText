@@ -4378,6 +4378,13 @@ final class VisionModel {
         let paragraphID: String
     }
     var datasetRequest: DatasetRequest?
+    /// A table asked for as a data cube (13 Dec 2026): a table the writer
+    /// showed as a cube, or any with two columns of numbers or dates.
+    struct TableCubeRequest: Equatable {
+        let docID: String
+        let tableID: String
+    }
+    var tableCubeRequest: TableCubeRequest?
     /// Places (5 Dec 2026, Frode: "an analysis of body text to extract
     /// locations"): the reading whose named places should stand — as a
     /// globe, or a flat map of their area (6 Dec 2026, Frode: "a map icon
@@ -8680,6 +8687,18 @@ struct VisionReaderView: View {
                              })
         case .table(let table):
             VisionTableView(table: table)
+            // As a data cube (13 Dec 2026, profile §7.6): offered when a cube
+            // can plot it; said so when the writer left it as one.
+            if table.plottableColumns >= 2 {
+                Button {
+                    model.tableCubeRequest = .init(docID: docID, tableID: table.identifier)
+                } label: {
+                    Label(table.display == "cube" ? "Open as Data Cube, as the Writer Showed It" : "Open as Data Cube",
+                          systemImage: "cube.transparent")
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 6)
+            }
         case .tableMissing:
             Text(paragraph.text)
                 .font(.system(.callout, design: .monospaced))

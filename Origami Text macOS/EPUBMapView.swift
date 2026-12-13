@@ -2528,6 +2528,53 @@ struct EPUBMapView: View {
                               from: readerPanels.position(docID: request.docID))
     }
 
+    /// A reading's table as a data cube (13 Dec 2026, profile §7.6): its
+    /// cells, the header row naming the columns; numbers and dates plotted;
+    /// the writer's own settings (`data-table-view`) applied.
+    private func openTableCube() {
+        guard let request = model.tableCubeRequest else { return }
+        model.tableCubeRequest = nil
+        guard let doc = model.document(request.docID),
+              let table = doc.tables.first(where: { $0.identifier == request.tableID }) else { return }
+        let grid = table.cells.map { $0.map(\.value) }
+        let head = faceTurner.headPose()
+        var forward = head?.forward ?? [0, 0, -1]
+        forward.y = 0
+        forward = simd_length(forward) > 1e-3 ? simd_normalize(forward) : [0, 0, -1]
+        let place = (head?.position ?? [0, 1.5, 0]) + forward * 1.1 + SIMD3<Float>(0, -0.2, 0)
+        DataCubes.shared.open(id: request.docID + "#table-" + request.tableID,
+                              title: doc.title.isEmpty ? "Table" : "Table in \(doc.title)",
+                              credit: nil, view: table.view, at: place, toward: head?.position,
+                              from: readerPanels.position(docID: request.docID),
+                              emptyNote: "This table has no rows below its header.") {
+            Self.cubeTable(from: grid)
+        }
+    }
+
+    /// A table's cells as the cube's table: the header names the columns;
+    /// a column is a date where its name says so and every value is one, a
+    /// number where every value is one, words otherwise.
+    nonisolated private static func cubeTable(from grid: [[String]]) -> DatasetTable? {
+        var records = grid
+        guard !records.isEmpty else { return nil }
+        let header = records.removeFirst().map { $0.trimmingCharacters(in: .whitespaces) }
+        let width = header.count
+        let rows = records.map { row -> [String] in
+            row.count == width ? row : Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
+        }
+        let fields: [LiquidDoc.DatasetFigure.Field] = header.enumerated().map { column, name in
+            let title = name.isEmpty ? "Column \(column + 1)" : name
+            let values = rows.map { $0[column].trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if ["year", "date", "day"].contains(title.lowercased()), !values.isEmpty,
+               values.allSatisfy({ Double($0) != nil || DatasetTable.decimalYear($0) != nil }) {
+                return .init(name: title, kind: "date")
+            }
+            let kind = !values.isEmpty && values.allSatisfy({ Double($0) != nil }) ? "number" : "text"
+            return .init(name: title, kind: kind)
+        }
+        return DatasetTable(fields: fields, rows: rows)
+    }
+
     /// Places (5 Dec 2026, Frode: "an analysis of body text to extract
     /// locations"): the places a reading names, found on the Earth
     /// (PlaceFinder), stood as a data cube in its Globe shape — sized by
@@ -3555,6 +3602,7 @@ struct EPUBMapView: View {
             .onChange(of: model.bounce) { roomBounce.isOn = model.bounce }
             .onChange(of: model.lineageShown) { lineageClearsToolbar(model.lineageShown) }
             .onChange(of: model.datasetRequest) { openDataCube() }
+            .onChange(of: model.tableCubeRequest) { openTableCube() }
             .onChange(of: model.placesRequest) { openPlacesGlobe() }
             .onChange(of: model.freshRoomStamp) {
                 lastFreshRoom = Date()

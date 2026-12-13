@@ -996,6 +996,18 @@ loses nothing.
 `data-table-id` names an entry in the interaction record's `tables`
 (§10.2). Where it is absent, the element's `id` MAY be used as the key.
 
+How the writer showed the table in a headset (*13 December 2026*), both
+OPTIONAL, both also in the table's record entry:
+
+| Attribute | Value |
+|---|---|
+| `data-table-display` | `table` — flat, as written — or `cube` — plotted as a data cube. Absent: `table`. |
+| `data-table-view` | the cube's visual settings: a JSON object naming columns by the header row's names, exactly as a dataset's `data-dataset-view` (§7.13). Written only when it is a JSON object. |
+
+A reader with data cubes opens a table shown as `cube` as a cube with
+these settings, and MUST be able to show it flat; a reader without them
+shows the table, which loses nothing.
+
 The XHTML is authoritative for the table's **presented values**. The
 interaction record is authoritative for its **formulas**. A reader that
 recomputes MUST show that values are computed and MUST be able to return
@@ -2006,7 +2018,9 @@ be identifiable on its own (§1.13). It is governed by §12.
 ```
 
 `identifier` matches the body's `data-table-id`; `href` is the address of
-the element that places it. `cells` is row-major. A cell has a `value` —
+the element that places it. An entry MAY carry `display` (`table` or
+`cube`) and `view` (an object), as the body's `data-table-display` and
+`data-table-view` (§7.6). `cells` is row-major. A cell has a `value` —
 the computed value as published — and an optional `formula`. A reader
 that does not evaluate formulas MUST show `value`.
 
@@ -3309,6 +3323,7 @@ what it looks like. That is §1.15 in practice rather than in principle.
 |---|---|---|
 | `data-model-src` and the other `data-model-*` | a 3D figure's carrier | 7.9.2 |
 | `data-table-id` | `<table>` | 7.6 |
+| `data-table-display`, `data-table-view` | `<table>` | 7.6 |
 | `data-origami-address` | any block | 6.2 |
 | `data-origami-rel` | a citation anchor | 7.11 |
 | `data-origami-action` | a citation anchor | 7.11 |

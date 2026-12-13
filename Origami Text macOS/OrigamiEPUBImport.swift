@@ -341,11 +341,17 @@ nonisolated enum OrigamiEPUBImporter {
                                          columnSpan: (cell["columnSpan"] as? NSNumber)?.intValue)
                 }
             }
+            // How the writer showed it (13 Dec 2026, profile §7.6).
+            let view = (raw["view"] as? [String: Any]).flatMap {
+                try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys])
+            }.map { String(decoding: $0, as: UTF8.self) }
             return LiquidDoc.Table(
                 identifier: identifier,
                 rowCount: (raw["rowCount"] as? NSNumber)?.intValue ?? cells.count,
                 columnCount: (raw["columnCount"] as? NSNumber)?.intValue ?? (cells.first?.count ?? 0),
-                cells: cells)
+                cells: cells,
+                display: raw["display"] as? String,
+                view: view)
         }
 
         let equationHref = joinedPath(opfDirectory, contentHref)

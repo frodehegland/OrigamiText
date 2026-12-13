@@ -747,7 +747,24 @@ nonisolated struct LiquidDoc: Identifiable, Hashable, Sendable {
         var columnCount: Int
         /// Row-major: `cells[row][column]`.
         var cells: [[Cell]]
+        /// How the writer showed it in a headset (13 Dec 2026, profile
+        /// §7.6): "table" or "cube", and the cube's visual settings as JSON
+        /// (`data-table-display`, `data-table-view`).
+        var display: String? = nil
+        var view: String? = nil
         var id: String { identifier }
+
+        /// Columns of numbers or dates below the header — what a data cube
+        /// can plot; two or more, and it can stand as one.
+        var plottableColumns: Int {
+            guard cells.count > 1 else { return 0 }
+            let rows = cells.dropFirst().prefix(500)
+            return (0..<columnCount).filter { column in
+                let values = rows.compactMap { column < $0.count ? $0[column].value.trimmingCharacters(in: .whitespaces) : nil }
+                    .filter { !$0.isEmpty }
+                return !values.isEmpty && values.allSatisfy { Double($0) != nil || DatasetTable.decimalYear($0) != nil }
+            }.count
+        }
     }
 
     struct Link: Hashable, Sendable {

@@ -403,6 +403,9 @@ nonisolated enum OrigamiEPUBExporter {
             let rowCount: Int
             let columnCount: Int
             let cells: [[Cell]]
+            /// How it is to be shown (13 Dec 2026, §7.6).
+            var display: String? = nil
+            var view: JSONValue? = nil
         }
 
         let info: Info
@@ -919,7 +922,11 @@ nonisolated enum OrigamiEPUBExporter {
                         row.map { InteractionDocument.TableNode.Cell(value: $0.value,
                                                                      formula: $0.formula,
                                                                      columnSpan: $0.columnSpan) }
-                    })
+                    },
+                    display: table.display,
+                    view: table.view.flatMap { $0.data(using: .utf8) }
+                        .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+                        .flatMap { if case .object = $0 { return $0 } else { return nil } })
             },
             map: nodes.isEmpty && map.connections.isEmpty && map.views.isEmpty ? nil : map)
 
@@ -2048,7 +2055,17 @@ nonisolated enum OrigamiEPUBExporter {
                 }
                 return "<tr>\(cells)</tr>"
             }
-            return "<table \(anchors) data-table-id=\"\(attributeEscaped(table.identifier))\">"
+            // How it is to be shown (13 Dec 2026, §7.6): flat or a cube,
+            // and the cube's settings when they are a JSON object.
+            var facts = "data-table-id=\"\(attributeEscaped(table.identifier))\""
+            if let display = table.display, display == "table" || display == "cube" {
+                facts += " data-table-display=\"\(display)\""
+            }
+            if let view = table.view, let data = view.data(using: .utf8),
+               (try? JSONSerialization.jsonObject(with: data)) is [String: Any] {
+                facts += " data-table-view=\"\(attributeEscaped(view))\""
+            }
+            return "<table \(anchors) \(facts)>"
                 + rows.joined() + "</table>"
         }
         if trimmed.count >= 3, trimmed.allSatisfy({ $0 == "-" }) {
