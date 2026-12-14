@@ -25,16 +25,17 @@ struct LineageNodeComponent: Component {
 }
 
 /// The room, faded away while the 3D Lineage stands (4 Dec 2026, Frode:
-/// "on showing lineage hide everything else") and back when it closes.
+/// "on showing lineage hide everything else") and back when it closes —
+/// and likewise while the Information City stands (14 Dec 2026).
 struct RoomUnlessLineage<Room: View>: View {
     @Environment(VisionModel.self) private var model
     @ViewBuilder let room: () -> Room
 
     var body: some View {
         room()
-            .opacity(model.lineageShown ? 0 : 1)
-            .allowsHitTesting(!model.lineageShown)
-            .animation(.easeInOut(duration: 0.4), value: model.lineageShown)
+            .opacity(model.roomCleared ? 0 : 1)
+            .allowsHitTesting(!model.roomCleared)
+            .animation(.easeInOut(duration: 0.4), value: model.roomCleared)
     }
 }
 

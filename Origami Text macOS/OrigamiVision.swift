@@ -936,6 +936,16 @@ struct OrigamiVisionApp: App {
         // Twice its first size, with the web (4 Dec 2026).
         .defaultSize(width: 3.4, height: 2.0, depth: 1.2, in: .meters)
 
+        // The Information City (14 Dec 2026, Frode): the whole library as
+        // a city, a book a building — opened from the shelf's city button,
+        // beside Lineage. A model railway on the table.
+        WindowGroup(id: "informationCity") {
+            VisionInformationCity()
+                .environment(model)
+        }
+        .windowStyle(.volumetric)
+        .defaultSize(width: 1.6, height: 0.9, depth: 1.6, in: .meters)
+
         WindowGroup(id: "lineage") {
             VisionLineageWindow()
                 .environment(model)
@@ -2951,6 +2961,11 @@ final class VisionModel {
     /// everything else"): the room, its readings and panels fade away and
     /// the bar steps aside until it closes.
     var lineageShown = false
+    /// The Information City stands (14 Dec 2026, Frode;
+    /// INFORMATION-CITY-PLAN.md): the room clears for it as for Lineage.
+    var informationCityShown = false
+    /// Whether a volume that clears the room stands now.
+    var roomCleared: Bool { lineageShown || informationCityShown }
     var sizeByLength = UserDefaults.standard.bool(forKey: "visionSizeByLength") {
         didSet {
             UserDefaults.standard.set(sizeByLength, forKey: "visionSizeByLength")
@@ -5462,6 +5477,15 @@ struct VisionOpeningView: View {
                             Image(systemName: "point.3.filled.connected.trianglepath.dotted")
                         }
                         .help("Lineage — the shelf's citation web, in 3D")
+                        // The Information City (14 Dec 2026, Frode): the
+                        // whole library as a city, opened as Lineage is.
+                        Button {
+                            openWindow(id: "informationCity")
+                            dismissWindow(id: "library")
+                        } label: {
+                            Image(systemName: "building.2")
+                        }
+                        .help("Information City — the library as a city")
                         // The folder stands here always, not only in the
                         // empty state: once a single book is on the
                         // shelf the empty view is gone, and with it the

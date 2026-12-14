@@ -3600,7 +3600,7 @@ struct EPUBMapView: View {
                 armMenu.setInverted(armMenuInverted)
             }
             .onChange(of: model.bounce) { roomBounce.isOn = model.bounce }
-            .onChange(of: model.lineageShown) { lineageClearsToolbar(model.lineageShown) }
+            .onChange(of: model.roomCleared) { lineageClearsToolbar(model.roomCleared) }
             .onChange(of: model.datasetRequest) { openDataCube() }
             .onChange(of: model.tableCubeRequest) { openTableCube() }
             .onChange(of: model.placesRequest) { openPlacesGlobe() }
