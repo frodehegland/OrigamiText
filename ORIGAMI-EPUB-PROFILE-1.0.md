@@ -921,6 +921,24 @@ never carries the text.
 - `<mark>` is authorial emphasis and part of the published text. A
   reader SHOULD render it distinctly and MUST NOT treat it as a reader
   annotation.
+- **Marks published hidden.** A writer MAY publish its marks as plain
+  text that the reader can choose to show — key words marked for
+  skimming, say. Each `<mark>` then stays in the text, styled as the text
+  around it (`style="background-color: transparent; color: inherit;"`),
+  so a reader that knows nothing of this shows plain text, and the
+  interaction record (`origami.json`) says so:
+
+  ```json
+  "presentation": { "marks": { "visible": false, "color": "#C0392B" } }
+  ```
+
+  `color` is OPTIONAL: the writer's own mark colour, as CSS `#RRGGBB`. A
+  reader SHOULD open such a publication with the marks unmarked and
+  SHOULD offer the reader a way to show them (drawn in `color`, or the
+  reader's own mark style), overriding the elements' inline style. It
+  MAY remember that choice per publication. Without `marks`, or with
+  `"visible": true`, marks are shown as above. `presentation` may also
+  carry `"header": false` (the text published without its header).
 - Lists are `<ul>`/`<ol>` with `<li>`; a writer MAY give each `<li>` an
   id.
 
