@@ -229,6 +229,9 @@ struct ReaderThemePalette: View {
 /// centered button where the appendix sits), not up here.
 struct EPUBReaderScreen: View {
     @AppStorage(AppSettings.readerThemeKey) private var themeRaw = ReaderTheme.highContrast.rawValue
+    /// Settings' Marked Text style — the ink for a book's marks shown when
+    /// the writer published them hidden and gave no colour.
+    @AppStorage("markedTextStyle") private var markedStyleRaw = MarkedTextStyle.orange.rawValue
     @AppStorage(AppSettings.readerBodyFontKey) private var bodyFont = ReaderStyle.defaultBodyFont
     @AppStorage(AppSettings.readerHeadingFontKey) private var headingFont = ReaderStyle.defaultHeadingFont
     /// The foot's mode words: Faithful is the WebView rendering; the
@@ -1453,7 +1456,10 @@ struct EPUBReaderScreen: View {
             book: book,
             // A fixed-layout page is a designed page: the theme's type and
             // image rules would distort it, so it is drawn as published.
-            css: model.rendition(inUnpackedFolder: book.base).fixedLayout ? "" : readerCSS,
+            css: (model.rendition(inUnpackedFolder: book.base).fixedLayout ? "" : readerCSS)
+                + ReaderMarks.shared.css(folder: book.id, base: book.base,
+                                         style: MarkedTextStyle(rawValue: markedStyleRaw) ?? .orange,
+                                         appearance: colorScheme),
             content: currentContent,
             chapterIndex: chapterIndex,
             chapterCount: chapters.count,
@@ -3009,6 +3015,55 @@ struct EPUBReaderView: NSViewRepresentable {
             }
         }
 
+        // MARK: Videos (17 Dec 2026: Author's video pictures, played in the
+        // page — YouTube shows Error 153 in an iframe of a file:// page)
+
+        /// The layer over the page that holds the playing videos.
+        private var videoLayer: ModelOverlayLayer?
+        /// Each playing video, by its place's id and player address.
+        private var videoViews: [String: VideoOverlayWebView] = [:]
+
+        /// A page's playing videos, as it reports them: each the site's
+        /// embed player on a page of the site's own origin, laid exactly
+        /// over its black place and following the page as it scrolls; a
+        /// place gone (Close Video, another chapter) takes its player.
+        func placeVideos(_ items: [[String: Any]]) {
+            guard let webView else { return }
+            if items.isEmpty, videoViews.isEmpty { return }
+            let layer = videoLayer ?? {
+                let made = ModelOverlayLayer(frame: webView.bounds)
+                made.autoresizingMask = [.width, .height]
+                webView.addSubview(made)
+                videoLayer = made
+                return made
+            }()
+            let zoom = webView.pageZoom
+            var seen = Set<String>()
+            for item in items {
+                guard let src = item["src"] as? String,
+                      let source = VideoOverlayWebView.playerURL(src),
+                      let origin = (item["origin"] as? String).flatMap(URL.init(string:)),
+                      origin.scheme == "https" else { continue }
+                let key = (item["id"] as? String ?? "") + "|" + src
+                seen.insert(key)
+                func number(_ name: String) -> CGFloat { CGFloat((item[name] as? NSNumber)?.doubleValue ?? 0) }
+                let frame = NSRect(x: number("x") * zoom, y: number("y") * zoom,
+                                   width: number("w") * zoom, height: number("h") * zoom)
+                let view = videoViews[key] ?? {
+                    let made = VideoOverlayWebView(player: source, origin: origin)
+                    made.page = webView
+                    layer.addSubview(made)
+                    videoViews[key] = made
+                    return made
+                }()
+                if view.frame != frame { view.frame = frame }
+            }
+            for (key, view) in videoViews where !seen.contains(key) {
+                view.removeFromSuperview()
+                videoViews[key] = nil
+            }
+        }
+
         func userContentController(_ controller: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
@@ -3079,6 +3134,10 @@ struct EPUBReaderView: NSViewRepresentable {
                 // Where each 3D model's figure stands in the page now: a
                 // live model over each (4 Dec 2026).
                 placeModels(body["items"] as? [[String: Any]] ?? [])
+            case "videos":
+                // Where each playing video's place stands in the page now:
+                // the app's own player over each (17 Dec 2026).
+                placeVideos(body["items"] as? [[String: Any]] ?? [])
             case "figurelinkhover":
                 // Which linked figure is under the pointer — what the
                 // context menu's Open, Show Image and Show Reference
@@ -3976,6 +4035,7 @@ struct EPUBReaderView: NSViewRepresentable {
         if (id) return {site: 'YouTube',
           src: 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&playsinline=1&rel=0'
             + (start ? '&start=' + start : ''),
+          origin: 'https://www.youtube-nocookie.com/',
           page: 'https://www.youtube.com/watch?v=' + id + (start ? '&t=' + start + 's' : '')};
         if (host === 'vimeo.com' || host.slice(-10) === '.vimeo.com') {
           var at = -1;
@@ -3986,10 +4046,44 @@ struct EPUBReaderView: NSViewRepresentable {
           return {site: 'Vimeo',
             src: 'https://player.vimeo.com/video/' + vid + '?autoplay=1' + (h ? '&h=' + h : '')
               + (start ? '#t=' + start + 's' : ''),
+            origin: 'https://vimeo.com/',
             page: 'https://vimeo.com/' + vid + (h ? '/' + h : '')};
         }
         return null;
       }
+      // The player is not an iframe in this page: YouTube refuses to play
+      // inside a book's file:// page (Error 153 — no referrer; 17 Dec
+      // 2026). The page keeps a black place the picture's size; the app
+      // lays its own player, a page with the site's origin, over it and
+      // keeps it there as the page scrolls ('videos', as 'models' does).
+      var videoCount = 0, lastVideos = null, videoPending = false;
+      function reportVideos(){
+        var items = [];
+        document.querySelectorAll('.ot-video-frame').forEach(function(el){
+          var r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) return;
+          items.push({id: el.getAttribute('data-video-id'),
+            src: el.getAttribute('data-video-src'),
+            origin: el.getAttribute('data-video-origin'),
+            x: r.left, y: r.top, w: r.width, h: r.height});
+        });
+        var key = JSON.stringify(items);
+        if (key === lastVideos) return;
+        lastVideos = key;
+        bridge.postMessage({event: 'videos', items: items});
+      }
+      function videosSoon(){
+        if (videoPending) return;
+        videoPending = true;
+        requestAnimationFrame(function(){ videoPending = false; reportVideos(); });
+      }
+      window.addEventListener('scroll', videosSoon, {passive: true, capture: true});
+      window.addEventListener('resize', videosSoon);
+      new MutationObserver(function(){
+        if (lastVideos && lastVideos !== '[]') videosSoon();
+      }).observe(document.documentElement, {subtree: true, childList: true, attributes: true,
+        attributeFilter: ['style', 'class', 'hidden', 'open']});
+      setInterval(function(){ if (lastVideos !== '[]') reportVideos(); }, 1000);
       function play(a, v){
         var img = a.querySelector('img');
         var width = (img && img.clientWidth) || a.clientWidth || 640;
@@ -3997,27 +4091,45 @@ struct EPUBReaderView: NSViewRepresentable {
         var box = document.createElement('div');
         box.className = 'ot-video';
         box.style.width = width + 'px';
-        var frame = document.createElement('iframe');
-        frame.src = v.src;
-        frame.width = width;
-        frame.height = Math.round(width * ratio);
-        frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
-        frame.setAttribute('allowfullscreen', '');
-        frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        var frame = document.createElement('div');
+        frame.className = 'ot-video-frame';
+        frame.style.height = Math.round(width * ratio) + 'px';
+        frame.setAttribute('data-video-id', 'video-' + (++videoCount));
+        frame.setAttribute('data-video-src', v.src);
+        frame.setAttribute('data-video-origin', v.origin);
         box.appendChild(frame);
+        var row = document.createElement('div');
+        row.className = 'ot-video-row';
         // The site's own page, for a video that won't play embedded.
         var open = document.createElement('a');
         open.href = v.page;
         open.className = 'ot-video-open';
         open.textContent = 'Open in ' + v.site;
-        box.appendChild(open);
+        row.appendChild(open);
+        // The picture back, and the player gone with it.
+        var close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'ot-video-close';
+        close.textContent = 'Close Video';
+        close.addEventListener('click', function(e){
+          e.preventDefault();
+          e.stopPropagation();
+          box.replaceWith(a);
+          reportVideos();
+        });
+        row.appendChild(close);
+        box.appendChild(row);
         a.replaceWith(box);
+        reportVideos();
       }
       var style = document.createElement('style');
       style.textContent =
         '.ot-video{display:inline-block;max-width:100%}'
-        + '.ot-video iframe{display:block;max-width:100%;border:0;border-radius:6px;background:#000}'
-        + '.ot-video-open{display:inline-block;margin-top:4px;font:12px -apple-system,system-ui,sans-serif;opacity:.7}'
+        + '.ot-video-frame{display:block;width:100%;border-radius:6px;background:#000}'
+        + '.ot-video-row{display:flex;gap:14px;justify-content:center;margin-top:4px}'
+        + '.ot-video-open,.ot-video-close{display:inline-block;font:12px -apple-system,system-ui,sans-serif;opacity:.7}'
+        + '.ot-video-close{border:0;padding:0;background:none;color:inherit;cursor:pointer}'
+        + '.ot-video-close:hover{opacity:1;text-decoration:underline}'
         + 'a.ot-figure-link{position:relative;display:inline-block;border-radius:6px;'
         + 'transition:transform .15s ease,box-shadow .15s ease;text-decoration:none}'
         + 'a.ot-figure-link img{display:block}'
@@ -5240,6 +5352,58 @@ struct ReaderFigureLink {
 
     /// "Open in Interatlas" for its link host or scheme, else "Open Link".
     var actionTitle: String { LiquidDoc.Asset.linkActionTitle(for: href) }
+}
+
+/// A video picture's player laid over the page (17 Dec 2026): the site's
+/// own embed player on a page loaded as coming from the site, so the
+/// player has an origin — inside the book's file:// page YouTube answers
+/// "Error 153" (the same page the visionOS reader's `YouTubeVideo` makes).
+/// The wheel goes on scrolling the reading under it.
+final class VideoOverlayWebView: WKWebView {
+    weak var page: NSView?
+
+    /// The embed players the page may ask for, and nothing else.
+    static func playerURL(_ text: String) -> URL? {
+        guard let url = URL(string: text), url.scheme == "https",
+              let host = url.host?.lowercased(),
+              host == "www.youtube-nocookie.com" || host == "player.vimeo.com" else { return nil }
+        return url
+    }
+
+    init(player: URL, origin: URL) {
+        let configuration = WKWebViewConfiguration()
+        // It was clicked to play: it plays at once.
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.preferences.isElementFullscreenEnabled = true
+        super.init(frame: .zero, configuration: configuration)
+        setValue(false, forKey: "drawsBackground")
+        let source = player.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+        let html = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;border-radius:6px}</style>
+        </head><body><iframe src="\(source)"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+        referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>
+        """
+        loadHTMLString(html, baseURL: origin)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func scrollWheel(with event: NSEvent) {
+        // The page scrolls, as it would over the picture.
+        if let page { page.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
+
+    override func removeFromSuperview() {
+        // Gone from the page is silent at once, not when it is freed.
+        pauseAllMediaPlayback(completionHandler: nil)
+        loadHTMLString("", baseURL: nil)
+        super.removeFromSuperview()
+    }
 }
 
 /// The EPUB reader's `WKWebView`, with a context menu we own completely.

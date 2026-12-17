@@ -306,6 +306,15 @@ struct OrigamiReadingView: View {
         MarkedTextStyle(rawValue: Int(markedStyleRaw)) ?? .orange
     }
 
+    /// The style marks are painted in here — none while the book's marks
+    /// are hidden (published hidden and not shown, or hidden by the
+    /// reader; profile §7.2).
+    private var paintedMarkStyle: MarkedTextStyle? {
+        guard let place = model.bookPlace(forDocID: doc.id),
+              !ReaderMarks.shared.isShown(folder: place.folder, base: place.base) else { return markedStyle }
+        return nil
+    }
+
     /// Any stretchtext open puts the reader in stretch focus: the
     /// revealed text keeps its ink, everything else reads grey.
     private var stretchFocus: Bool { !openStretch.isEmpty }
@@ -712,7 +721,7 @@ struct OrigamiReadingView: View {
     /// citations in the reader's style, then the inline markdown.
     private func rendered(_ text: String) -> AttributedString {
         OrigamiReading.inlineAttributed(text, in: doc, citations: citationStyle,
-                                        markStyle: markedStyle, appearance: colorScheme)
+                                        markStyle: paintedMarkStyle, appearance: colorScheme)
     }
 
     /// Citations and links in the reading's own ink, never the system's
@@ -4558,6 +4567,7 @@ struct OrigamiReadingView: View {
         // keySentences count works because entries only ever arrive.
         var parts: [String] = [doc.id, String(model.annotationsStamp)]
         parts.append(contentsOf: [citationsRaw, String(markedStyleRaw),
+                                  paintedMarkStyle == nil ? "unmarked" : "marked",
                                   String(describing: colorScheme),
                                   themeRaw, String(themeEditTick)])
         parts.append(contentsOf: [String(model.flowReading),
@@ -4678,7 +4688,7 @@ struct OrigamiReadingView: View {
         // mark; open, [ the note's words ] continue the sentence.
         attributed = OrigamiReading.inlineNotesResolved(
             attributed, in: doc, open: openInlineNotes,
-            citations: citationStyle, markStyle: markedStyle,
+            citations: citationStyle, markStyle: paintedMarkStyle,
             appearance: colorScheme)
         if let stretch = trailingStretch,
            let url = URL(string: OrigamiReading.stretchScheme + ":" + stretch.id) {
@@ -4882,6 +4892,26 @@ struct ReadingFootBar: View {
                     .buttonStyle(.plain)
                     .help(written ? "Your note on this article — click to edit" : "Annotate — write a note about this article")
                     .accessibilityLabel("Annotate")
+                }
+                // Marks (17 Dec 2026, Frode; profile §7.2): the writer's
+                // marked text shown or hidden, kept per book. A book
+                // published with them hidden opens unmarked; always here,
+                // so it is never mistaken for missing.
+                if let book = model.openEPUB {
+                    let marks = ReaderMarks.shared
+                    let shown = marks.isShown(folder: book.id, base: book.base)
+                    Button {
+                        marks.setShown(!shown, folder: book.id, base: book.base)
+                    } label: {
+                        Image(systemName: "highlighter")
+                            .foregroundStyle(shown ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(shown ? "Hide Marks — read the writer\u{2019}s marked text as the text around it"
+                          : marks.presentation(folder: book.id, base: book.base).visible
+                            ? "Show Marks" : "Show Marks — the writer marked words for you to show")
+                    .accessibilityLabel(shown ? "Hide Marks" : "Show Marks")
                 }
                 if let foldLevelLabel {
                     Text(foldLevelLabel)

@@ -1088,7 +1088,7 @@ nonisolated enum OrigamiReading {
     /// system parser, and the `==marked==` convention — Author's Mark —
     /// painted in the chosen style with the markers stripped.
     static func inlineAttributed(_ text: String,
-                                 markStyle: MarkedTextStyle = .orange,
+                                 markStyle: MarkedTextStyle? = .orange,
                                  appearance: ColorScheme = .light) -> AttributedString {
         func parsed(_ part: String) -> AttributedString {
             (try? AttributedString(
@@ -1103,7 +1103,9 @@ nonisolated enum OrigamiReading {
         var out = AttributedString()
         for (index, part) in parts.enumerated() {
             var piece = parsed(part)
-            if index % 2 == 1 {
+            // No style: the marks read as the text around them (a book
+            // published with its marks hidden, profile §7.2).
+            if index % 2 == 1, let markStyle {
                 piece.foregroundColor = markStyle.color(for: appearance)
                 if markStyle.isBold {
                     let ranges = piece.runs.map { ($0.range, $0.inlinePresentationIntent) }
@@ -1126,7 +1128,7 @@ nonisolated enum OrigamiReading {
     /// renders them.
     static func inlineAttributed(_ text: String, in doc: LiquidDoc,
                                  citations style: OrigamiCitationStyle,
-                                 markStyle: MarkedTextStyle = .orange,
+                                 markStyle: MarkedTextStyle? = .orange,
                                  appearance: ColorScheme = .light) -> AttributedString {
         inlineAttributed(noteTokensResolved(
             addressCitationsResolved(
@@ -1300,7 +1302,7 @@ nonisolated enum OrigamiReading {
                                     in doc: LiquidDoc,
                                     open: Set<String>,
                                     citations style: OrigamiCitationStyle,
-                                    markStyle: MarkedTextStyle = .orange,
+                                    markStyle: MarkedTextStyle? = .orange,
                                     appearance: ColorScheme = .light) -> AttributedString {
         var out = attributed
         // Each pass resolves the first remaining token; the cap is a

@@ -4762,6 +4762,18 @@ final class AppModel {
         return NumberedReferences.count(in: doc)
     }
 
+    /// The library folder and unpacked place of the book a reading's
+    /// document was read from — nil for one from no library EPUB. Lookup
+    /// only: nothing is imported.
+    func bookPlace(forDocID id: String) -> (folder: String, base: URL)? {
+        let folder = readingDocCache.last(where: { $0.doc.id == id })?.bookID
+            ?? articleDocCache.first(where: { $0.value.id == id })
+                .flatMap { $0.key.split(separator: "|").first.map(String.init) }
+            ?? epubRecords.first(where: { $0.id == id })?.folder
+        guard let folder, let record = epubRecords.first(where: { $0.folder == folder }) else { return nil }
+        return (folder, unpackedFolder(for: record))
+    }
+
     func readingDoc(forBook book: OpenEPUB) -> LiquidDoc? {
         // An article alone reads its own paragraphs, cut out of the
         // whole volume's document.
