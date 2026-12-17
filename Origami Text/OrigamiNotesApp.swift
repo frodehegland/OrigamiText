@@ -196,6 +196,10 @@ final class LettersModel {
     /// screens.
     func rescan() {
         guard let folderURL else { return }
+        // The Mac's reading settings — theme and its edited colours,
+        // citations, notes, marks, fonts, spacing — taken when newer than
+        // those last taken (17 Dec 2026).
+        OrigamiReadingSettings.adoptIfNewer(from: folderURL)
         // Documents made elsewhere may exist here only as hidden
         // ".<name>.icloud" placeholders, and asking iCloud for the
         // folder alone does not reliably fetch its contents — ask for

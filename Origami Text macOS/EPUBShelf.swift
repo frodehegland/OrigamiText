@@ -5360,6 +5360,132 @@ nonisolated struct OrigamiLibrarySettings: Codable, Sendable, Equatable {
     }
 }
 
+// MARK: - Reading settings, set on the Mac (17 Dec 2026)
+
+/// How the Mac reads, for the other devices to read the same way (Frode:
+/// "import all the themes from macos reader and all relevant settings") —
+/// written by the Mac into the community folder
+/// (`origami-reading-settings.json`) when it changes, adopted by the phone
+/// whenever the Mac's is newer than the one it last took. A choice made on
+/// the phone stands until the Mac next changes one.
+nonisolated struct OrigamiReadingSettings: Codable, Sendable, Equatable {
+    var format = "origami-reading-settings"
+    var modified: Date
+    var setBy: String
+    /// Settings ▸ Reading ▸ Theme (ReaderTheme raw value).
+    var theme: String?
+    /// Edit Theme Colors…: every theme's edited colours, as stored
+    /// (ThemeColorOverrides) — absent themes keep their built-in palette.
+    var themeColors: [String: [String: String]]
+    var citationStyle: String?
+    var noteStyle: String?
+    var notesAsPopup: Bool?
+    /// MarkedTextStyle raw value.
+    var markedTextStyle: Int?
+    var bionicReading: Bool?
+    /// Font families (used where the device has them).
+    var bodyFont: String?
+    var headingFont: String?
+    /// Points between lines, as the Mac's native readings set it.
+    var lineSpacing: Double?
+    /// The Word assist's pace.
+    var rsvpWPM: Double?
+
+    static let fileName = "origami-reading-settings.json"
+    /// When the phone last took the Mac's settings (their `modified`).
+    static let adoptedKey = "readingSettingsAdopted"
+
+    /// The defaults keys each setting lives under, on every device.
+    enum Key {
+        static let theme = "readerTheme"
+        static let citationStyle = "origamiCitationStyle"
+        static let markedTextStyle = "markedTextStyle"
+        static let bionicReading = "bionicReading"
+        static let bodyFont = "readerBodyFont"
+        static let headingFont = "readerHeadingFont"
+        static let lineSpacing = "readingLineSpacing"
+        static let rsvpWPM = "rsvpWPM"
+    }
+
+    /// This device's settings now.
+    @MainActor static func current(setBy: String) -> OrigamiReadingSettings {
+        let defaults = UserDefaults.standard
+        func number(_ key: String) -> Double? {
+            defaults.object(forKey: key) == nil ? nil : defaults.double(forKey: key)
+        }
+        func flag(_ key: String) -> Bool? {
+            defaults.object(forKey: key) == nil ? nil : defaults.bool(forKey: key)
+        }
+        return OrigamiReadingSettings(
+            modified: .now, setBy: setBy,
+            theme: defaults.string(forKey: Key.theme),
+            themeColors: ThemeColorOverrides.all,
+            citationStyle: defaults.string(forKey: Key.citationStyle),
+            noteStyle: defaults.string(forKey: ReaderNoteStyle.defaultsKey),
+            notesAsPopup: flag(ReaderNoteStyle.popupKey),
+            markedTextStyle: defaults.object(forKey: Key.markedTextStyle) == nil
+                ? nil : defaults.integer(forKey: Key.markedTextStyle),
+            bionicReading: flag(Key.bionicReading),
+            bodyFont: defaults.string(forKey: Key.bodyFont),
+            headingFont: defaults.string(forKey: Key.headingFont),
+            lineSpacing: number(Key.lineSpacing),
+            rsvpWPM: number(Key.rsvpWPM))
+    }
+
+    /// The same settings, whoever wrote them and when.
+    func sameChoices(as other: OrigamiReadingSettings) -> Bool {
+        var mine = self, theirs = other
+        mine.modified = .distantPast; theirs.modified = .distantPast
+        mine.setBy = ""; theirs.setBy = ""
+        return mine == theirs
+    }
+
+    /// The Mac: written when its choices differ from the file's.
+    @MainActor static func publish(to community: URL, setBy: String) {
+        let now = current(setBy: setBy)
+        if let held = read(from: community), held.sameChoices(as: now) { return }
+        let scoped = community.startAccessingSecurityScopedResource()
+        defer { if scoped { community.stopAccessingSecurityScopedResource() } }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(now) else { return }
+        try? data.write(to: community.appendingPathComponent(fileName), options: .atomic)
+    }
+
+    static func read(from community: URL) -> OrigamiReadingSettings? {
+        let scoped = community.startAccessingSecurityScopedResource()
+        defer { if scoped { community.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: community.appendingPathComponent(fileName)) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(OrigamiReadingSettings.self, from: data)
+    }
+
+    /// The phone: the Mac's settings taken when newer than the last taken.
+    /// Returns whether anything was taken.
+    @discardableResult
+    @MainActor static func adoptIfNewer(from community: URL) -> Bool {
+        guard let settings = read(from: community) else { return false }
+        let defaults = UserDefaults.standard
+        if let taken = defaults.object(forKey: adoptedKey) as? Date, taken >= settings.modified { return false }
+        func put(_ value: Any?, _ key: String) { if let value { defaults.set(value, forKey: key) } }
+        put(settings.theme, Key.theme)
+        put(settings.citationStyle, Key.citationStyle)
+        put(settings.noteStyle, ReaderNoteStyle.defaultsKey)
+        put(settings.notesAsPopup, ReaderNoteStyle.popupKey)
+        put(settings.markedTextStyle, Key.markedTextStyle)
+        put(settings.bionicReading, Key.bionicReading)
+        put(settings.bodyFont, Key.bodyFont)
+        put(settings.headingFont, Key.headingFont)
+        put(settings.lineSpacing, Key.lineSpacing)
+        put(settings.rsvpWPM, Key.rsvpWPM)
+        ThemeColorOverrides.replaceAll(settings.themeColors)
+        defaults.set(settings.modified, forKey: adoptedKey)
+        return true
+    }
+}
+
 // MARK: - Tags: categories in colour (2 Nov 2026)
 
 /// The room's categories — each a name, a colour and the words that mark

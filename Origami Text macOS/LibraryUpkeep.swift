@@ -131,6 +131,10 @@ final class LibraryUpkeep {
             || held?.setBy != settings.setBy {
             OrigamiLibrarySettings.write(settings, to: community)
         }
+        // How this Mac reads — theme, its edited colours, citations,
+        // notes, marks, fonts, spacing — for the phone to read the same
+        // way (17 Dec 2026). Written only when a choice changed.
+        OrigamiReadingSettings.publish(to: community, setBy: settings.setBy)
     }
 
     /// One job begun: in the background (paced to the reader) or at once.

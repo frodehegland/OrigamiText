@@ -222,4 +222,14 @@ enum ThemeColorOverrides {
     static func hasOverride(_ name: String) -> Bool {
         storage[name] != nil
     }
+
+    /// Every edited colour, as stored — what the Mac hands the other
+    /// devices (OrigamiReadingSettings, 17 Dec 2026).
+    static var all: [String: [String: String]] { storage }
+
+    /// The edits taken whole from the Mac; unchanged writes nothing.
+    static func replaceAll(_ edits: [String: [String: String]]) {
+        guard edits != storage else { return }
+        storage = edits
+    }
 }

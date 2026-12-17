@@ -736,6 +736,11 @@ struct PhoneReaderView: View {
     @AppStorage("origamiCitationStyle")
     private var citationStyleRaw = OrigamiCitationStyle.authorDate.rawValue
     @State private var focusIndex = 0
+    /// Part open (iPhone Duo): the column on the fold's first side.
+    @State private var bookPlace = BookPlace()
+    /// Scroll's place: the first heading or paragraph showing, so the
+    /// spread opens where the reading was.
+    @State private var readingPlaceID: String?
     @State private var expanded: Set<String> = []
     /// Pinch in and the reading folds into its outline; pinch out and it
     /// opens again — at the same spot, because the reading stays alive
@@ -858,11 +863,13 @@ struct PhoneReaderView: View {
     /// The page behind the words: the colour theme's, else plain by
     /// appearance; and the ink the theme asks for, else the scheme's.
     private var pageColor: Color {
-        readerTheme.background(for: readingScheme)
+        _ = themeEditTick
+        return readerTheme.background(for: readingScheme)
             ?? (readingScheme == .dark ? .black : .white)
     }
     private var inkStyle: AnyShapeStyle {
-        readerTheme.textColor(for: readingScheme).map(AnyShapeStyle.init)
+        _ = themeEditTick
+        return readerTheme.textColor(for: readingScheme).map(AnyShapeStyle.init)
             ?? AnyShapeStyle(.primary)
     }
     /// Everything that colours ink — the environment AND the attributed
@@ -873,6 +880,44 @@ struct PhoneReaderView: View {
         OrigamiCitationStyle(rawValue: citationStyleRaw) ?? .authorDate
     }
     private var bodySize: CGFloat { 17 + fontDelta }
+
+    /// A theme's colours as a menu picture: its page, a dot of its ink —
+    /// drawn as they are (menus tint template pictures), in the reading's
+    /// own Light or Dark.
+    private func themeSwatch(_ theme: ReaderTheme) -> UIImage {
+        _ = themeEditTick
+        let dark = readingScheme == .dark
+        let page = theme.background(for: readingScheme).map(UIColor.init) ?? (dark ? .black : .white)
+        let ink = theme.textColor(for: readingScheme).map(UIColor.init) ?? (dark ? .white : .black)
+        let size = CGSize(width: 22, height: 22)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            let circle = UIBezierPath(ovalIn: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1))
+            page.setFill()
+            circle.fill()
+            UIColor.separator.setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            ink.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 7, y: 7, width: 8, height: 8)).fill()
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
+    // The Mac's reading settings, taken from the community folder
+    // (OrigamiReadingSettings, 17 Dec 2026) — the same keys the Mac keeps.
+    /// Edited theme colours repaint the page as they arrive.
+    @AppStorage(ThemeColorOverrides.tickKey) private var themeEditTick = 0
+    @AppStorage(OrigamiReadingSettings.Key.markedTextStyle)
+    private var markedStyleRaw = MarkedTextStyle.orange.rawValue
+    private var markedStyle: MarkedTextStyle { MarkedTextStyle(rawValue: markedStyleRaw) ?? .orange }
+    /// Points between lines in Scroll and Spread (the phone's own 4 until
+    /// the Mac sets one).
+    @AppStorage(OrigamiReadingSettings.Key.lineSpacing) private var readingLineSpacing = 4.0
+    /// The Mac's fonts, where this device has the family; else the serif.
+    @AppStorage(OrigamiReadingSettings.Key.bodyFont) private var bodyFontFamily = ""
+    @AppStorage(OrigamiReadingSettings.Key.headingFont) private var headingFontFamily = ""
+    private static func installed(_ family: String) -> String? {
+        !family.isEmpty && UIFont.familyNames.contains(family) ? family : nil
+    }
 
     /// Settings ▸ Focus Type.
     @AppStorage(FocusFace.defaultsKey) private var focusFaceRaw = FocusFace.iowan.rawValue
@@ -934,6 +979,11 @@ struct PhoneReaderView: View {
         // button, no bar, and no clock — the way a page should. The way
         // back is the chevron in the foot bar.
         .navigationBarBackButtonHidden(true)
+        // No swipe back while reading: a sideways swipe turning pages
+        // started the system's back slide and left the reading stuck half
+        // way off the documents list (17 Dec 2026). The foot bar's chevron
+        // is the way back.
+        .background { NoSwipeBack().frame(width: 0, height: 0) }
         .toolbar(.hidden, for: .navigationBar)
         .statusBarHidden(true)
         // On iPhone the page's colour runs up behind the sensor housing,
@@ -957,13 +1007,20 @@ struct PhoneReaderView: View {
             }
         }
         .persistentSystemOverlays(barsShown ? .automatic : .hidden)
-        // The toolbar is a layer over the words, not a band beneath them.
+        // The toolbar is a layer over the words, not a band beneath them —
+        // always at the foot (17 Dec 2026, Frode: "only ever show the
+        // controls at the bottom").
         .overlay(alignment: .bottom) {
             if model.index.byID[docID]?.doc != nil {
                 VStack(spacing: 0) {
                     if mode == .focus, !showsRSVP { assistBar }
                     footBar
                 }
+                // One black behind both rows, to every edge it meets — the
+                // foot row's own black stopped short of the Duo's trailing
+                // edge, leaving a block of page (17 Dec 2026).
+                .frame(maxWidth: .infinity)
+                .background(Color.black.ignoresSafeArea())
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barsHeight = $0 }
                 // After four quiet seconds the bars fade from the page; a
                 // tap where they were brings them back.
@@ -987,6 +1044,12 @@ struct PhoneReaderView: View {
                 }
             }
         }
+        // iPhone Duo part folded: while the controls are away, the bottom
+        // 15% and the 15% beside the fold on each side take no touch, and
+        // the page turns only at its top corners (FoldGuard.swift). Laid
+        // after the toolbar, so it is over it.
+        // A tap in the guarded bottom margin brings the controls up there.
+        .foldGuard(controlsShown: barsShown, onBottomTap: { showBars() })
         .onChange(of: modeRaw) { showBars() }
         // A change of Reading Screen shows the bars, freshly timed.
         .onChange(of: chromeRaw) { showBars() }
@@ -1154,15 +1217,25 @@ struct PhoneReaderView: View {
         // The outline never replaces the reading — it lays over it, so
         // pinching back out lands on the very spot the reading held.
         let contentMode = mode == .outline ? outlineReturnMode : mode
-        Group {
-            switch contentMode {
-            case .scroll, .outline:
-                scrollBody(sections, doc: doc)
-            case .horizontal:
-                horizontalBody(sections, doc: doc)
-            case .focus:
-                focusBody(sections, doc: doc)
+        // iPhone Duo part open: the words set as a book's pages, one each
+        // side of the fold (FoldGuard.swift), whatever the mode.
+        let chunks = Self.bookChunks(sections)
+        FoldSpread(chunks: chunks, place: $bookPlace, bottomInset: fadeLines,
+                   onSpread: { opened in
+                       carryPlace(intoSpread: opened, chunks: chunks, sections: sections)
+                   }) {
+            Group {
+                switch contentMode {
+                case .scroll, .outline:
+                    scrollBody(sections, doc: doc)
+                case .horizontal:
+                    horizontalBody(sections, doc: doc)
+                case .focus:
+                    focusBody(sections, doc: doc)
+                }
             }
+        } block: { block in
+            bookBlock(block, sections: sections, doc: doc)
         }
         // The toolbar floats over the words rather than cropping them:
         // the text runs to the foot, its last two lines fading out — just
@@ -1176,6 +1249,10 @@ struct PhoneReaderView: View {
                     .frame(height: fadeLines)
                 Color.clear.frame(height: barsShown ? barsHeight : 0)
             }
+            // As wide as the display: the Duo's book pages run to its
+            // edges, and a mask held to the safe area cut the right page's
+            // line ends off (17 Dec 2026).
+            .ignoresSafeArea(.container, edges: .horizontal)
         }
         // Links and citations wear the body's ink, never link-blue —
         // a tap answers with a card, so the words need no costume.
@@ -1318,12 +1395,17 @@ struct PhoneReaderView: View {
                         sectionView(section, doc: doc)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
                 // A readable measure on wide screens: the column holds a
                 // book's width, centred. Phones are narrower than the cap.
                 .frame(maxWidth: 680)
                 .frame(maxWidth: .infinity)
+            }
+            // Where the reading is: the first block showing.
+            .onScrollTargetVisibilityChange(idType: String.self) { ids in
+                if let top = ids.first { readingPlaceID = top }
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > 4
@@ -1333,6 +1415,13 @@ struct PhoneReaderView: View {
                 guard let id = scrollJumpID else { return }
                 scrollJumpID = nil
                 withAnimation { proxy.scrollTo(id, anchor: .top) }
+            }
+            // Back from the part-open spread: the reading stands at the
+            // spread's first page.
+            .onAppear {
+                guard let id = scrollJumpID else { return }
+                scrollJumpID = nil
+                proxy.scrollTo(id, anchor: .top)
             }
         }
     }
@@ -1393,6 +1482,34 @@ struct PhoneReaderView: View {
         }
     }
 
+    /// The place carried across a fold: opening, the spread starts at the
+    /// column holding where the reading was (Focus's section, or Scroll's
+    /// first block showing); closing, the reading returns to the spread's
+    /// first column.
+    private func carryPlace(intoSpread opened: Bool, chunks: [[BookBlockID]],
+                            sections: [OrigamiSection]) {
+        if opened {
+            let placeID: String? = mode == .focus
+                ? (sections.indices.contains(focusIndex)
+                   ? (sections[focusIndex].heading?.id ?? sections[focusIndex].paragraphs.first?.id)
+                   : nil)
+                : readingPlaceID
+            guard let placeID,
+                  let chunk = chunks.firstIndex(where: { $0.contains { $0.id == placeID } })
+            else { return }
+            bookPlace = BookPlace(chunk: chunk, spread: 0, landOn: placeID)
+        } else if let top = bookPlace.topID {
+            if mode == .focus,
+               let index = sections.firstIndex(where: { section in
+                   section.heading?.id == top || section.paragraphs.contains { $0.id == top }
+               }) {
+                focusIndex = index
+            } else {
+                scrollJumpID = top
+            }
+        }
+    }
+
     /// The Horizontal columns: sections in order, each column ending
     /// with the first section that carries words — heading-only
     /// sections ride with the section that follows them.
@@ -1412,15 +1529,31 @@ struct PhoneReaderView: View {
 
     @ViewBuilder private func sectionView(_ section: OrigamiSection,
                                           doc: LiquidDoc) -> some View {
+        headingView(section, doc: doc)
+        ForEach(section.paragraphs) { paragraph in
+            paragraphView(paragraph, doc: doc)
+                .id(paragraph.id)
+                .modifier(ToReadPress { toggleToRead(at: paragraph) })
+        }
+    }
+
+    /// A section's heading, when it has one — Scroll's, the Spread's and
+    /// the Duo's book pages' alike.
+    @ViewBuilder private func headingView(_ section: OrigamiSection,
+                                          doc: LiquidDoc) -> some View {
         if let heading = section.heading {
             Text(OrigamiReading.inlineAttributed(heading.text, in: doc,
                                                  citations: citationStyle,
+                                                 markStyle: markedStyle,
                                                  appearance: readingScheme))
                 .font(mode == .focus
                       ? focusTypography.face.swiftUIFont(
                           size: bodySize + CGFloat(max(0, 4 - section.level) * 2), weight: .semibold)
-                      : .system(size: bodySize + CGFloat(max(0, 4 - section.level) * 2),
-                                weight: .semibold, design: .serif))
+                      : Self.installed(headingFontFamily).map {
+                          Font.custom($0, size: bodySize + CGFloat(max(0, 4 - section.level) * 2))
+                              .weight(.semibold)
+                      } ?? .system(size: bodySize + CGFloat(max(0, 4 - section.level) * 2),
+                                   weight: .semibold, design: .serif))
                 .foregroundStyle(inkStyle)
                 .lineSpacing(mode == .focus
                              ? focusTypography.face.extraLeading(size: bodySize) + 2 : 0)
@@ -1428,9 +1561,37 @@ struct PhoneReaderView: View {
                 .padding(.top, 8)
                 .modifier(ToReadPress { toggleToRead(at: heading) })
         }
-        ForEach(section.paragraphs) { paragraph in
+    }
+
+    /// The Duo's book pages, a chunk at a time: the blocks in reading
+    /// order, a chunk closing at the first section's end once it holds
+    /// thirty blocks — so a long book never lays out whole.
+    static func bookChunks(_ sections: [OrigamiSection]) -> [[BookBlockID]] {
+        var chunks: [[BookBlockID]] = []
+        var current: [BookBlockID] = []
+        for group in horizontalColumns(sections) {
+            for section in group {
+                if let heading = section.heading {
+                    current.append(BookBlockID(id: heading.id, heading: true))
+                }
+                current += section.paragraphs.map { BookBlockID(id: $0.id, heading: false) }
+            }
+            if current.count >= 30 {
+                chunks.append(current)
+                current = []
+            }
+        }
+        if !current.isEmpty { chunks.append(current) }
+        return chunks
+    }
+
+    /// One block of the book pages, by its id.
+    @ViewBuilder private func bookBlock(_ block: BookBlockID, sections: [OrigamiSection],
+                                        doc: LiquidDoc) -> some View {
+        if block.heading, let section = sections.first(where: { $0.heading?.id == block.id }) {
+            headingView(section, doc: doc)
+        } else if let paragraph = sections.lazy.flatMap(\.paragraphs).first(where: { $0.id == block.id }) {
             paragraphView(paragraph, doc: doc)
-                .id(paragraph.id)
                 .modifier(ToReadPress { toggleToRead(at: paragraph) })
         }
     }
@@ -1594,7 +1755,7 @@ struct PhoneReaderView: View {
                 .id(paragraph.id)
         } else {
             selectableText(paragraph.text, of: paragraph, doc: doc,
-                           size: bodySize, lineSpacing: 4)
+                           size: bodySize, lineSpacing: readingLineSpacing)
                 .id(paragraph.id)
         }
     }
@@ -1613,6 +1774,7 @@ struct PhoneReaderView: View {
                 baseSize: size,
                 inkColor: inkUIColor,
                 lineSpacing: lineSpacing,
+                bodyFamily: typography == nil ? Self.installed(bodyFontFamily) : nil,
                 onLink: { url in
                     if let key = OrigamiReading.citationKey(from: url) {
                         citationKey = key
@@ -1979,6 +2141,7 @@ struct PhoneReaderView: View {
                          citationStyle.rawValue,
                          String(describing: readingScheme),
                          String(bionicReading),
+                         String(markedStyleRaw),
                          String(model.annotationsStamp),
                          openInlineNotes.sorted().joined(separator: ","),
                          findQuery ?? ""].joined(separator: "|")
@@ -1991,10 +2154,12 @@ struct PhoneReaderView: View {
                              paragraphID: String?) -> AttributedString {
         var out = OrigamiReading.inlineAttributed(text, in: doc,
                                                   citations: citationStyle,
+                                                  markStyle: markedStyle,
                                                   appearance: readingScheme)
         out = OrigamiReading.inlineNotesResolved(out, in: doc,
                                                  open: openInlineNotes,
                                                  citations: citationStyle,
+                                                 markStyle: markedStyle,
                                                  appearance: readingScheme)
         if bionicReading { out = Self.bionic(out) }
         if let paragraphID { out = painted(out, paragraphID: paragraphID) }
@@ -2198,10 +2363,48 @@ struct PhoneReaderView: View {
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
             Menu {
-                Button("Bigger") { fontDelta = min(fontDelta + 1, 12) }
-                Button("Smaller") { fontDelta = max(fontDelta - 1, -4) }
-                Divider()
-                Button("Reset Size") { fontDelta = 0 }
+                // Text size first, as one row — smaller, the size (a tap
+                // resets it), bigger — and the menu stays open while it is
+                // stepped, so the page can be watched changing (17 Dec
+                // 2026, Frode: "tapping the Aa icon should let user also
+                // increase or decrease font size").
+                ControlGroup {
+                    Button {
+                        fontDelta = max(fontDelta - 1, -4)
+                    } label: {
+                        Label("Smaller", systemImage: "textformat.size.smaller")
+                    }
+                    .disabled(fontDelta <= -4)
+                    Button {
+                        fontDelta = 0
+                    } label: {
+                        Text("\(Int(bodySize)) pt")
+                    }
+                    .accessibilityLabel("Reset text size")
+                    Button {
+                        fontDelta = min(fontDelta + 1, 12)
+                    } label: {
+                        Label("Bigger", systemImage: "textformat.size.larger")
+                    }
+                    .disabled(fontDelta >= 12)
+                }
+                .menuActionDismissBehavior(.disabled)
+                // The theme colours here too, each with its page and ink
+                // (17 Dec 2026, Frode: "when tapping the Aa icon also show
+                // theme colors").
+                Section("Theme") {
+                    Picker("Theme", selection: $readerThemeRaw) {
+                        ForEach(ReaderTheme.allCases) { theme in
+                            Label {
+                                Text(theme.displayName)
+                            } icon: {
+                                Image(uiImage: themeSwatch(theme))
+                            }
+                            .tag(theme.rawValue)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
             } label: {
                 Text("Aa")
                     .font(.callout.weight(.semibold))
@@ -2244,7 +2447,7 @@ struct PhoneReaderView: View {
         // The foot bar is always black, whatever the page or the system
         // wear — dark scheme so its words and icons read light.
         .frame(maxWidth: .infinity)
-        .background(Color.black.ignoresSafeArea(edges: .bottom))
+        .background(Color.black.ignoresSafeArea(edges: [.bottom, .horizontal]))
         .environment(\.colorScheme, .dark)
     }
 
@@ -2458,11 +2661,82 @@ enum PhoneAnnotationInk {
 /// verbs on it — Copy, Copy Citation, Highlight, Note — the Mac's
 /// SelectableParagraph, phone-sized. Links route to the reader's cards
 /// and wear the body's ink, never blue.
+/// Turns off the navigation's swipe-back gestures (edge and content) while
+/// the view is on screen, and restores them as it goes.
+private struct NoSwipeBack: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        private weak var navigation: UINavigationController?
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            navigation = navigationController
+            set(enabled: false)
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            set(enabled: true)
+        }
+        private func set(enabled: Bool) {
+            navigation?.interactivePopGestureRecognizer?.isEnabled = enabled
+            navigation?.interactiveContentPopGestureRecognizer?.isEnabled = enabled
+        }
+    }
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+}
+
+/// A paragraph's text view that can tell where its lines lie — the Duo's
+/// book pages are cut between lines (FoldGuard.swift).
+final class LineReportingTextView: UITextView {
+    var onLines: (@MainActor ([CGRect]) -> Void)? {
+        didSet { if onLines != nil { setNeedsLayout() } }
+    }
+    private var reported: [CGRect] = []
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let onLines, bounds.width > 0 else { return }
+        let lines = lineRects()
+        guard lines != reported else { return }
+        reported = lines
+        // Out of layout before the measure changes.
+        Task { @MainActor in onLines(lines) }
+    }
+
+    /// Each line's rect, top to bottom, in this view's space.
+    private func lineRects() -> [CGRect] {
+        var rects: [CGRect] = []
+        if let layout = textLayoutManager {
+            layout.ensureLayout(for: layout.documentRange)
+            layout.enumerateTextLayoutFragments(from: layout.documentRange.location,
+                                                options: [.ensuresLayout]) { fragment in
+                let origin = fragment.layoutFragmentFrame.origin
+                for line in fragment.textLineFragments {
+                    rects.append(line.typographicBounds.offsetBy(dx: origin.x, dy: origin.y))
+                }
+                return true
+            }
+        } else {
+            let manager = layoutManager
+            let glyphs = manager.glyphRange(for: textContainer)
+            manager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in
+                rects.append(rect)
+            }
+        }
+        return rects.map {
+            CGRect(x: $0.minX, y: ($0.minY + textContainerInset.top).rounded(.down),
+                   width: $0.width, height: $0.height.rounded(.up))
+        }
+    }
+}
+
 private struct PhoneSelectableParagraph: UIViewRepresentable {
     let attributed: AttributedString
     let baseSize: CGFloat
     let inkColor: UIColor?
     let lineSpacing: CGFloat
+    /// The Mac's body font family, when set and on this device; else the
+    /// serif (Focus sets its own type).
+    var bodyFamily: String? = nil
     /// A link was tapped; true means the reader handled it.
     let onLink: (URL) -> Bool
     /// A selection asked for its menu: the exact words, their
@@ -2476,10 +2750,42 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: PhoneSelectableParagraph
         /// The last clear ask this paragraph has answered.
         var clearedSelectionToken = 0
+        /// The part-open spread's turn for this paragraph's column; nil
+        /// outside the spread.
+        var columnTap: (@MainActor () -> Void)?
+        /// Whether words were selected as the tap began — that tap only
+        /// clears them, it does not turn.
+        private var hadSelection = false
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard columnTap != nil, let view = gesture.view as? UITextView else { return false }
+            hadSelection = view.selectedRange.length > 0
+            return true
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        /// A plain tap on the words turns the spread's page — never on a
+        /// link, and never the tap that drops a selection.
+        @objc func columnTapped(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view as? UITextView, let columnTap,
+                  !hadSelection, view.selectedRange.length == 0 else { return }
+            if let position = view.closestPosition(to: gesture.location(in: view)) {
+                let offset = view.offset(from: view.beginningOfDocument, to: position)
+                let text = view.attributedText ?? NSAttributedString()
+                for index in [offset, offset - 1] where index >= 0 && index < text.length {
+                    if text.attribute(.link, at: index, effectiveRange: nil) != nil { return }
+                }
+            }
+            columnTap()
+        }
         /// Held here: a layout manager keeps its delegate weakly.
         let noLoneLastWord = NoLoneLastWord()
         init(_ parent: PhoneSelectableParagraph) { self.parent = parent }
@@ -2487,7 +2793,10 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
         func textView(_ textView: UITextView, shouldInteractWith url: URL,
                       in characterRange: NSRange,
                       interaction: UITextItemInteraction) -> Bool {
-            !parent.onLink(url)
+            // A link's tap is the link's: the part-open spread does not
+            // also turn the page under it (FoldGuard.swift).
+            LinkTapClock.last = .now
+            return !parent.onLink(url)
         }
 
         /// The selection and its neighbours (32 characters each side),
@@ -2525,10 +2834,11 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> UITextView {
+    func makeUIView(context: Context) -> LineReportingTextView {
         // Focus's book typography keeps no lone word on a last line, which
         // takes the classic text system's line-break veto (NoLoneLastWord).
-        let view = typography == nil ? UITextView() : UITextView(usingTextLayoutManager: false)
+        let view = typography == nil ? LineReportingTextView()
+            : LineReportingTextView(usingTextLayoutManager: false)
         if typography != nil { view.layoutManager.delegate = context.coordinator.noLoneLastWord }
         view.isEditable = false
         view.isSelectable = true
@@ -2538,11 +2848,26 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = false
         view.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(target: context.coordinator,
+                                         action: #selector(Coordinator.columnTapped(_:)))
+        tap.delegate = context.coordinator
+        tap.cancelsTouchesInView = false
+        view.addGestureRecognizer(tap)
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ view: LineReportingTextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.columnTap = context.environment.columnTap
+        // The Duo's book pages measure their lines (FoldGuard.swift).
+        if let measure = context.environment.bookMeasure,
+           let blockID = context.environment.bookBlockID {
+            view.onLines = { lines in
+                if measure.lines[blockID] != lines { measure.lines[blockID] = lines }
+            }
+        } else {
+            view.onLines = nil
+        }
         if context.coordinator.clearedSelectionToken != clearSelectionToken {
             context.coordinator.clearedSelectionToken = clearSelectionToken
             view.selectedTextRange = nil
@@ -2556,7 +2881,7 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView,
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LineReportingTextView,
                       context: Context) -> CGSize? {
         // Measure at the proposed width; when none is proposed, at the
         // width the view actually has, so every pass agrees (the Mac's
@@ -2574,7 +2899,9 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
     /// SelectableParagraph.converted() is the sibling; keep in step.
     private func converted() -> NSAttributedString {
         let plain = UIFont.systemFont(ofSize: baseSize)
-        let serif = plain.fontDescriptor.withDesign(.serif)
+        let serif = bodyFamily.map {
+                UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: $0]), size: baseSize)
+            } ?? plain.fontDescriptor.withDesign(.serif)
             .map { UIFont(descriptor: $0, size: baseSize) } ?? plain
         let out = NSMutableAttributedString()
         for run in attributed.runs {
@@ -3085,30 +3412,72 @@ enum LoadingStyle: String, CaseIterable, Identifiable {
 /// strip steps on, in the left edge's strip steps back — the way a page is
 /// turned. Each strip is a tenth of the width, so the words between stay
 /// free to select.
+///
+/// Part folded (iPhone Duo, FoldGuard.swift): only the top corners turn —
+/// each strip is a fifth of the width, and ends with the display's top
+/// third; below it the words are free, but for the foot and the fold's
+/// edges while thumb reading.
 private struct TapSides: ViewModifier {
     let step: (Int) -> Void
+    @Environment(\.foldGuard) private var foldGuard
 
     func body(content: Content) -> some View {
         content.overlay {
             GeometryReader { geometry in
-                let strip = geometry.size.width * 0.1
-                HStack(spacing: 0) {
-                    Color.clear
-                        .frame(width: strip)
-                        .contentShape(Rectangle())
-                        .onTapGesture { step(-1) }
-                        .accessibilityLabel("Previous")
-                        .accessibilityAddTraits(.isButton)
-                    Spacer(minLength: 0)
-                        .allowsHitTesting(false)
-                    Color.clear
-                        .frame(width: strip)
-                        .contentShape(Rectangle())
-                        .onTapGesture { step(1) }
-                        .accessibilityLabel("Next")
-                        .accessibilityAddTraits(.isButton)
+                if foldGuard.active {
+                    corners(in: geometry)
+                } else {
+                    sides(in: geometry)
                 }
             }
+        }
+    }
+
+    /// The top corners alone, while part folded.
+    private func corners(in geometry: GeometryProxy) -> some View {
+        let strip = geometry.size.width * 0.2
+        let top = geometry.frame(in: .global).minY
+        let height = min(max(foldGuard.turnBottom - top, 0), geometry.size.height)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: strip)
+                    .contentShape(Rectangle())
+                    .onTapGesture { step(-1) }
+                    .accessibilityLabel("Previous")
+                    .accessibilityAddTraits(.isButton)
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+                Color.clear
+                    .frame(width: strip)
+                    .contentShape(Rectangle())
+                    .onTapGesture { step(1) }
+                    .accessibilityLabel("Next")
+                    .accessibilityAddTraits(.isButton)
+            }
+            .frame(height: height)
+            Spacer(minLength: 0)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func sides(in geometry: GeometryProxy) -> some View {
+        let strip = geometry.size.width * 0.1
+        return HStack(spacing: 0) {
+            Color.clear
+                .frame(width: strip)
+                .contentShape(Rectangle())
+                .onTapGesture { step(-1) }
+                .accessibilityLabel("Previous")
+                .accessibilityAddTraits(.isButton)
+            Spacer(minLength: 0)
+                .allowsHitTesting(false)
+            Color.clear
+                .frame(width: strip)
+                .contentShape(Rectangle())
+                .onTapGesture { step(1) }
+                .accessibilityLabel("Next")
+                .accessibilityAddTraits(.isButton)
         }
     }
 }
