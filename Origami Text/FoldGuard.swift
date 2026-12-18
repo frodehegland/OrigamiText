@@ -247,10 +247,10 @@ struct FoldSpread<Normal: View, Block: View>: View {
     @State private var measure = BookFlowMeasure()
 
     private let spacing: CGFloat = 14
-    private let topInset: CGFloat = 22
+    private let topInset: CGFloat = 34
     private let trailingInset: CGFloat = 20
     /// The left (or upper) page stands a little further from its edge.
-    private let firstLeadingInset: CGFloat = 34
+    private let firstLeadingInset: CGFloat = 56
     private let secondLeadingInset: CGFloat = 22
 
     var body: some View {
