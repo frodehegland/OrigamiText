@@ -156,12 +156,14 @@ extension View {
 /// side when the fold stands upright, one above the other when it lies
 /// across. Nothing scrolls: the words are laid out once at the page's width
 /// (out of sight), measured block by block and line by line, and cut into
-/// pages only between lines, a heading never left at a page's foot. A tap
+/// pages only between lines, a heading never left at a page's foot. The
+/// words run on page to page — left, right, then the next left — with no
+/// page left blank between (18 Dec 2026, Frode: "make sure text flows
+/// through one column on the left and one on the right and so on"). A tap
 /// on the second page (right, or below) turns on to the next two, a tap on
 /// the first back — except a tap on a link, a citation or a note, which is
-/// theirs. The book is set a chunk at a time (some thirty blocks, broken
-/// between sections), each chunk opening on a fresh spread, so a long book
-/// never lays out whole. Flat or closed, or where the system reports no
+/// theirs. The book is measured a chunk at a time (some sixty blocks,
+/// broken between sections), so a long book never lays out whole. Flat or closed, or where the system reports no
 /// fold, the reading is as it was.
 
 /// One block of the reading — a heading or a paragraph (a figure, a code
@@ -171,10 +173,11 @@ struct BookBlockID: Hashable, Sendable {
     let heading: Bool
 }
 
-/// Where the book pages stand: the chunk, and the spread within it.
+/// Where the book pages stand: the chunk, and the left page within it
+/// (negative counts from the chunk's end, once measured).
 struct BookPlace: Equatable {
     var chunk = 0
-    var spread = 0
+    var page = 0
     /// A block to land on once the chunk is measured (carried in from the
     /// reading as the phone folds).
     var landOn: String?
@@ -273,7 +276,7 @@ struct FoldSpread<Normal: View, Block: View>: View {
                     normal()
                 }
             }
-            .onChange(of: sides != nil) { _, opened in onSpread(opened) }
+            .onChange(of: sides != nil, initial: true) { _, opened in onSpread(opened) }
         }
     }
 
@@ -335,60 +338,96 @@ struct FoldSpread<Normal: View, Block: View>: View {
         return pages
     }
 
+    /// A page's address: its chunk, and its place among that chunk's pages.
+    private struct PageAddress: Equatable {
+        let chunk: Int
+        let index: Int
+    }
+
     private func spread(_ sides: (CGRect, CGRect), size: CGSize) -> some View {
-        let chunk = min(max(place.chunk, 0), chunks.count - 1)
-        let blocks = chunks[chunk]
+        // Whole points, as every page's origin is: a fraction of a point
+        // between the measure and a page wrapped one word differently and
+        // drew it on both pages ("handles to | to choose", 18 Dec 2026).
         let width = max(min(sides.0.width - firstLeadingInset, sides.1.width - secondLeadingInset)
-                        - trailingInset, 100)
+                        - trailingInset, 100).rounded(.down)
         let height = min(sides.0.height, sides.1.height) - topInset - bottomInset
-        let pages = Self.pages(blocks, measure: measure, height: height)
-        let spreads = max((pages.count + 1) / 2, 1)
-        let current = min(max(place.spread, 0), spreads - 1)
-        let firstPage = pages.indices.contains(current * 2) ? pages[current * 2] : nil
-        let secondPage = pages.indices.contains(current * 2 + 1) ? pages[current * 2 + 1] : nil
+        // The pages flow on from chunk to chunk — the right page may open
+        // the next chunk, and the left page may close the one before — so
+        // the chunks either side are measured as well.
+        let chunk = min(max(place.chunk, 0), chunks.count - 1)
+        let near = Array(max(chunk - 1, 0)...min(chunk + 1, chunks.count - 1))
+        let pagesOf: [Int: [BookPage]] = Dictionary(uniqueKeysWithValues: near.map {
+            ($0, Self.pages(chunks[$0], measure: measure, height: height))
+        })
+        let count = { (c: Int) in pagesOf[c]?.count ?? 0 }
+        // The left page: a negative index counts from the chunk's end
+        // (turning back into the chunk before).
+        let left: PageAddress = {
+            let pages = count(chunk)
+            let index = place.page < 0 ? pages + place.page : place.page
+            return PageAddress(chunk: chunk, index: max(min(index, max(pages - 1, 0)), 0))
+        }()
+        let after = { (address: PageAddress) -> PageAddress? in
+            if address.index + 1 < count(address.chunk) {
+                return PageAddress(chunk: address.chunk, index: address.index + 1)
+            }
+            return address.chunk + 1 < chunks.count ? PageAddress(chunk: address.chunk + 1, index: 0) : nil
+        }
+        let right = after(left)
+        let page = { (address: PageAddress?) -> BookPage? in
+            guard let address, let pages = pagesOf[address.chunk],
+                  pages.indices.contains(address.index) else { return nil }
+            return pages[address.index]
+        }
+        let leftPage = page(left)
         return ZStack(alignment: .topLeading) {
-            // The whole chunk at the page's width, out of sight: the
+            // The nearby chunks at the page's width, out of sight: the
             // measure the pages are cut from.
-            flow(blocks)
-                .frame(width: width, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .environment(\.bookMeasure, measure)
-                .opacity(0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
-                .clipped()
-            page(firstPage, blocks: blocks, in: sides.0, width: width,
-                 leading: firstLeadingInset, label: "Previous pages") {
-                if current > 0 {
-                    place.spread = current - 1
-                } else if chunk > 0 {
-                    place = BookPlace(chunk: chunk - 1, spread: .max)
+            ZStack(alignment: .topLeading) {
+                ForEach(near, id: \.self) { index in
+                    flow(chunks[index])
+                        .frame(width: width, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            page(secondPage, blocks: blocks, in: sides.1, width: width,
-                 leading: secondLeadingInset, label: "Next pages") {
-                if current + 1 < spreads {
-                    place.spread = current + 1
-                } else if chunk + 1 < chunks.count {
-                    place = BookPlace(chunk: chunk + 1, spread: 0)
+            .environment(\.bookMeasure, measure)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
+            self.page(leftPage, blocks: chunks[left.chunk], in: sides.0, width: width,
+                      leading: firstLeadingInset, label: "Previous pages") {
+                // Back two pages.
+                if left.index >= 2 {
+                    place.page = left.index - 2
+                } else if left.index == 1 {
+                    if chunk > 0 { place = BookPlace(chunk: chunk - 1, page: -1) } else { place.page = 0 }
+                } else if chunk > 0 {
+                    place = BookPlace(chunk: chunk - 1, page: -2)
                 }
+            }
+            self.page(page(right), blocks: right.map { chunks[$0.chunk] } ?? [], in: sides.1,
+                      width: width, leading: secondLeadingInset, label: "Next pages") {
+                // On two pages: the one after the right page.
+                guard let right, let next = after(right) else { return }
+                place = BookPlace(chunk: next.chunk, page: next.index)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        // A block carried in from the reading: its spread, once measured.
-        .onChange(of: pages, initial: true) {
+        // A block carried in from the reading: its page, once measured.
+        .onChange(of: pagesOf[chunk] ?? [], initial: true) { _, pages in
+            let blocks = chunks[chunk]
             if let target = place.landOn, !pages.isEmpty,
+               let wanted = blocks.firstIndex(where: { $0.id == target }),
                let at = pages.lastIndex(where: { page in
-                   guard let first = blocks.firstIndex(where: { $0.id == page.firstID }),
-                         let wanted = blocks.firstIndex(where: { $0.id == target }) else { return false }
-                   return first <= wanted
+                   (blocks.firstIndex(where: { $0.id == page.firstID }) ?? .max) <= wanted
                }) {
-                place.spread = at / 2
+                place.page = at
                 place.landOn = nil
             }
         }
-        .onChange(of: firstPage?.firstID, initial: true) { _, top in
+        .onChange(of: leftPage?.firstID, initial: true) { _, top in
             if place.topID != top { place.topID = top }
         }
     }
@@ -441,7 +480,7 @@ struct FoldSpread<Normal: View, Block: View>: View {
         .environment(\.columnTap, { LinkTapClock.turn(turn) })
         .onTapGesture { LinkTapClock.turn(turn) }
         .accessibilityAction(named: label, turn)
-        .offset(x: side.minX, y: side.minY)
+        .offset(x: side.minX.rounded(), y: side.minY.rounded())
     }
 }
 

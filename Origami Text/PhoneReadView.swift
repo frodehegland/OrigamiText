@@ -738,6 +738,10 @@ struct PhoneReaderView: View {
     @State private var focusIndex = 0
     /// Part open (iPhone Duo): the column on the fold's first side.
     @State private var bookPlace = BookPlace()
+    /// The Duo is part folded and the reading is set as book pages: no
+    /// Scroll or Focus then, and the pages wear the plain type (18 Dec
+    /// 2026, Frode: "remove scroll and focus when in part folded mode").
+    @State private var bookPagesShown = false
     /// Scroll's place: the first heading or paragraph showing, so the
     /// spread opens where the reading was.
     @State private var readingPlaceID: String?
@@ -1013,7 +1017,7 @@ struct PhoneReaderView: View {
         .overlay(alignment: .bottom) {
             if model.index.byID[docID]?.doc != nil {
                 VStack(spacing: 0) {
-                    if mode == .focus, !showsRSVP { assistBar }
+                    if mode == .focus, !showsRSVP, !bookPagesShown { assistBar }
                     footBar
                 }
                 // One black behind both rows, to every edge it meets — the
@@ -1488,6 +1492,7 @@ struct PhoneReaderView: View {
     /// first column.
     private func carryPlace(intoSpread opened: Bool, chunks: [[BookBlockID]],
                             sections: [OrigamiSection]) {
+        bookPagesShown = opened
         if opened {
             let placeID: String? = mode == .focus
                 ? (sections.indices.contains(focusIndex)
@@ -1497,7 +1502,7 @@ struct PhoneReaderView: View {
             guard let placeID,
                   let chunk = chunks.firstIndex(where: { $0.contains { $0.id == placeID } })
             else { return }
-            bookPlace = BookPlace(chunk: chunk, spread: 0, landOn: placeID)
+            bookPlace = BookPlace(chunk: chunk, page: 0, landOn: placeID)
         } else if let top = bookPlace.topID {
             if mode == .focus,
                let index = sections.firstIndex(where: { section in
@@ -1546,7 +1551,7 @@ struct PhoneReaderView: View {
                                                  citations: citationStyle,
                                                  markStyle: markedStyle,
                                                  appearance: readingScheme))
-                .font(mode == .focus
+                .font(mode == .focus && !bookPagesShown
                       ? focusTypography.face.swiftUIFont(
                           size: bodySize + CGFloat(max(0, 4 - section.level) * 2), weight: .semibold)
                       : Self.installed(headingFontFamily).map {
@@ -1555,7 +1560,7 @@ struct PhoneReaderView: View {
                       } ?? .system(size: bodySize + CGFloat(max(0, 4 - section.level) * 2),
                                    weight: .semibold, design: .serif))
                 .foregroundStyle(inkStyle)
-                .lineSpacing(mode == .focus
+                .lineSpacing(mode == .focus && !bookPagesShown
                              ? focusTypography.face.extraLeading(size: bodySize) + 2 : 0)
                 .id(heading.id)
                 .padding(.top, 8)
@@ -1565,7 +1570,7 @@ struct PhoneReaderView: View {
 
     /// The Duo's book pages, a chunk at a time: the blocks in reading
     /// order, a chunk closing at the first section's end once it holds
-    /// thirty blocks — so a long book never lays out whole.
+    /// sixty blocks — so a long book never lays out whole.
     static func bookChunks(_ sections: [OrigamiSection]) -> [[BookBlockID]] {
         var chunks: [[BookBlockID]] = []
         var current: [BookBlockID] = []
@@ -1576,7 +1581,7 @@ struct PhoneReaderView: View {
                 }
                 current += section.paragraphs.map { BookBlockID(id: $0.id, heading: false) }
             }
-            if current.count >= 30 {
+            if current.count >= 60 {
                 chunks.append(current)
                 current = []
             }
@@ -1767,7 +1772,7 @@ struct PhoneReaderView: View {
                                 doc: LiquidDoc, size: CGFloat,
                                 lineSpacing: CGFloat) -> some View {
         // Focus is set as a book; the other readings keep their plain text.
-        let typography = (mode == .focus) ? focusTypography : nil
+        let typography = (mode == .focus && !bookPagesShown) ? focusTypography : nil
         return
             PhoneSelectableParagraph(
                 attributed: rendered(text, doc: doc, paragraphID: paragraph.id),
@@ -2425,6 +2430,8 @@ struct PhoneReaderView: View {
         // The mode words sit dead centre of the bar, riding over the
         // chevron-and-menus row rather than between its ends.
         .overlay {
+            // Part folded, the pages are the one reading: no mode words.
+            if !bookPagesShown {
             HStack(spacing: 6) {
                 ForEach(Array(Mode.allCases.filter {
                     $0 != .outline && ($0 != .horizontal || offersHorizontal)
@@ -2442,6 +2449,7 @@ struct PhoneReaderView: View {
                         if word == .focus { focusIndex = 0 }
                     }
                 }
+            }
             }
         }
         // The foot bar is always black, whatever the page or the system
@@ -2691,6 +2699,26 @@ final class LineReportingTextView: UITextView {
         didSet { if onLines != nil { setNeedsLayout() } }
     }
     private var reported: [CGRect] = []
+    /// The classic text system's storage, held here: a layout manager
+    /// keeps its storage weakly.
+    private var heldStorage: NSTextStorage?
+
+    /// A text view on the classic text system (Focus's typography vetoes
+    /// line breaks through it). Built by hand: UIKit's
+    /// `init(usingTextLayoutManager:)` is a class factory that skips this
+    /// subclass's own setup — `reported` came out as garbage and the first
+    /// layout crashed as a part-folded Duo opened Focus (18 Dec 2026).
+    static func textKit1() -> LineReportingTextView {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layout.addTextContainer(container)
+        let view = LineReportingTextView(frame: .zero, textContainer: container)
+        view.heldStorage = storage
+        return view
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -2838,7 +2866,7 @@ private struct PhoneSelectableParagraph: UIViewRepresentable {
         // Focus's book typography keeps no lone word on a last line, which
         // takes the classic text system's line-break veto (NoLoneLastWord).
         let view = typography == nil ? LineReportingTextView()
-            : LineReportingTextView(usingTextLayoutManager: false)
+            : LineReportingTextView.textKit1()
         if typography != nil { view.layoutManager.delegate = context.coordinator.noLoneLastWord }
         view.isEditable = false
         view.isSelectable = true
