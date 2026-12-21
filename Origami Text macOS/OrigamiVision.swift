@@ -7251,20 +7251,232 @@ enum PanelPose: String {
 
 /// The EPUB's own pages for the Default reading: local files only, no
 /// navigation away.
+///
+/// Videos (21 Dec 2026, Frode: "enable Reader to play Youtube videos in
+/// the document … we had this for a while but lost"): the native readings
+/// played Author's video pictures in the page, but Scrolling — the default
+/// — showed the bare XHTML, where a tapped picture took the whole page
+/// off to YouTube. Now a video picture plays where it stands, as in the
+/// native readings: the page reports its place ('videos'), and the player
+/// (VisionInlineVideo) is laid into the web view's scroll view at that
+/// place, so it scrolls with the words. A YouTube iframe inside the
+/// book's file:// page would answer Error 153, so the player is not one.
+/// A video text link offers Play Now / Open in Safari; any other web link
+/// opens outside rather than replacing the book.
 private struct FaithfulWebView: UIViewRepresentable {
     let page: URL
     let base: URL
+    /// A video text link tapped: the reading's Play Now / Open in Safari.
+    var onVideoLink: (YouTubeVideo, URL) -> Void = { _, _ in }
+    /// A playing picture's Play in a Window.
+    var onPlayInWindow: (YouTubeVideo) -> Void = { _ in }
+    /// Any other web link, opened outside the book.
+    var onOpen: (URL) -> Void = { _ in }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        let controller = configuration.userContentController
+        controller.addUserScript(WKUserScript(source: Self.videoScript,
+                                              injectionTime: .atDocumentEnd,
+                                              forMainFrameOnly: true))
+        controller.add(WeakScriptHandler(context.coordinator), name: "otVideo")
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
+        view.navigationDelegate = context.coordinator
+        context.coordinator.webView = view
+        context.coordinator.parent = self
         view.loadFileURL(page, allowingReadAccessTo: base)
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "otVideo")
+        coordinator.removeAll()
+    }
+
+    /// The page's side: a tapped picture whose link is a YouTube or Vimeo
+    /// video is marked playing (not followed), and where every playing
+    /// picture stands — in the page's own coordinates — is reported on
+    /// the tap, on resize, and while the page's layout settles.
+    static let videoScript = """
+    (function(){
+      if (window.otVideoReady) return; window.otVideoReady = true;
+      var count = 0, last = null;
+      function isVideo(href){
+        try {
+          var h = new URL(href, location.href).hostname.toLowerCase().replace(/^www\\.|^m\\.|^music\\./, '');
+          return h === 'youtu.be' || h === 'youtube.com' || h === 'youtube-nocookie.com'
+            || h === 'vimeo.com' || h === 'player.vimeo.com';
+        } catch (e) { return false; }
+      }
+      function report(force){
+        var items = [];
+        document.querySelectorAll('[data-ot-video]').forEach(function(img){
+          var r = img.getBoundingClientRect();
+          items.push({id: img.getAttribute('data-ot-video'), href: img.getAttribute('data-ot-href'),
+            x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height});
+        });
+        var key = JSON.stringify(items);
+        if (!force && key === last) return;
+        last = key;
+        window.webkit.messageHandlers.otVideo.postMessage({event: 'videos', items: items});
+      }
+      window.otStopVideo = function(id){
+        var img = document.querySelector('[data-ot-video="' + id + '"]');
+        if (img) img.removeAttribute('data-ot-video');
+        report(true);
+      };
+      document.addEventListener('click', function(e){
+        var a = e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a || !isVideo(a.getAttribute('href'))) return;
+        var img = a.querySelector('img, svg, picture');
+        if (!img) return;            // a text link: the reader asks Play Now or Safari
+        e.preventDefault(); e.stopPropagation();
+        if (!img.getAttribute('data-ot-video')) {
+          img.setAttribute('data-ot-video', 'video-' + (++count));
+          img.setAttribute('data-ot-href', a.href);
+        }
+        report(true);
+      }, true);
+      window.addEventListener('resize', function(){ report(false); });
+      setInterval(function(){ if (last && last !== '[]') report(false); }, 1000);
+    })();
+    """
+
+    /// The script handler held weakly, so the page does not keep the
+    /// coordinator (and its players) alive.
+    final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+        weak var target: Coordinator?
+        init(_ target: Coordinator) { self.target = target }
+        func userContentController(_ controller: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            target?.received(message)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        weak var webView: WKWebView?
+        var parent: FaithfulWebView?
+        /// Each playing picture's player, by the page's id for it.
+        private var players: [String: UIHostingController<FaithfulVideoPlayer>] = [:]
+
+        func received(_ message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any],
+                  body["event"] as? String == "videos" else { return }
+            place(body["items"] as? [[String: Any]] ?? [])
+        }
+
+        /// Lays each playing video over its picture, in the scroll view's
+        /// content, so it travels with the page; a video no longer
+        /// reported (Stop) is taken away.
+        private func place(_ items: [[String: Any]]) {
+            guard let webView else { return }
+            let scale = webView.scrollView.zoomScale
+            var seen = Set<String>()
+            for item in items {
+                guard let id = item["id"] as? String,
+                      let href = item["href"] as? String, let url = URL(string: href),
+                      let video = YouTubeVideo(url: url) else { continue }
+                let number = { (key: String) in CGFloat((item[key] as? NSNumber)?.doubleValue ?? 0) * scale }
+                let frame = CGRect(x: number("x"), y: number("y"), width: number("w"), height: number("h"))
+                guard frame.width > 1, frame.height > 1 else { continue }
+                seen.insert(id)
+                let host = players[id] ?? {
+                    let made = UIHostingController(rootView: FaithfulVideoPlayer(
+                        video: video,
+                        playInWindow: { [weak self] in
+                            self?.stop(id)
+                            self?.parent?.onPlayInWindow(video)
+                        },
+                        openInSafari: { [weak self] in
+                            self?.stop(id)
+                            if let page = video.watchURL { UIApplication.shared.open(page) }
+                        },
+                        stop: { [weak self] in self?.stop(id) }))
+                    made.view.backgroundColor = .black
+                    made.view.layer.cornerRadius = 6
+                    made.view.clipsToBounds = true
+                    webView.scrollView.addSubview(made.view)
+                    players[id] = made
+                    return made
+                }()
+                if host.view.frame != frame { host.view.frame = frame }
+            }
+            for (id, host) in players where !seen.contains(id) {
+                host.view.removeFromSuperview()
+                players[id] = nil
+            }
+        }
+
+        private func stop(_ id: String) {
+            players[id]?.view.removeFromSuperview()
+            players[id] = nil
+            webView?.evaluateJavaScript("window.otStopVideo && window.otStopVideo('\(id)')")
+        }
+
+        func removeAll() {
+            for host in players.values { host.view.removeFromSuperview() }
+            players.removeAll()
+        }
+
+        /// The book's own pages navigate; a link out of it never replaces
+        /// the book — a video asks Play Now or Safari, anything else
+        /// opens outside.
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url, !url.isFileURL,
+                  action.targetFrame?.isMainFrame ?? true,
+                  action.navigationType == .linkActivated || action.targetFrame == nil
+            else {
+                decisionHandler(.allow)
+                return
+            }
+            decisionHandler(.cancel)
+            if let video = YouTubeVideo(url: url) {
+                parent?.onVideoLink(video, url)
+            } else if url.scheme != "about" {
+                parent?.onOpen(url)
+            }
+        }
+
+        /// A page change (another chapter) takes its players with it.
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            removeAll()
+        }
+    }
+}
+
+/// A video playing over its picture in the Scrolling page (21 Dec 2026):
+/// the native readings' player, with their Play in a Window, Open in
+/// Safari and Stop.
+private struct FaithfulVideoPlayer: View {
+    let video: YouTubeVideo
+    let playInWindow: () -> Void
+    let openInSafari: () -> Void
+    let stop: () -> Void
+
+    var body: some View {
+        VisionInlineVideo(video: video)
+            .overlay(alignment: .bottom) {
+                HStack(spacing: 8) {
+                    Button("Play in a Window", systemImage: "macwindow", action: playInWindow)
+                    Button("Open in Safari", systemImage: "safari", action: openInSafari)
+                    Button("Stop", systemImage: "stop.fill", action: stop)
+                }
+                .labelStyle(.iconOnly)
+                .padding(6)
+                .glassBackgroundEffect(in: Capsule())
+                .padding(.bottom, 8)
+            }
+    }
 }
 
 /// The full article, opened by double-tapping a card in the Knowledge
@@ -7854,7 +8066,10 @@ struct VisionReaderView: View {
                 .appendingPathComponent(record.folder, isDirectory: true)
             FaithfulWebView(
                 page: folder.appendingPathComponent(record.contentSubpath),
-                base: folder)
+                base: folder,
+                onVideoLink: { video, link in youTubeChoice = YouTubeChoice(video: video, link: link) },
+                onPlayInWindow: { video in openWindow(id: "youtube", value: video) },
+                onOpen: { url in openURL(url) })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     footBar(doc, proxy: nil)
                 }
