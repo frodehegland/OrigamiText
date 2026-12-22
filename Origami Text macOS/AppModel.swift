@@ -31,6 +31,9 @@ enum SidebarItem: Hashable {
     case bookDrafts
     case booksPublished
     case filedBooks
+    /// Every new arrival — EPUBs and PDFs alike — above the EPUB
+    /// section; the Mac app opens onto it (22 Dec 2026).
+    case allInbox
     // Library: opened EPUBs — all, ways through them, or by folder
     case epubsAll
     case epubsInbox
@@ -150,8 +153,15 @@ final class AppModel {
         let token: UUID
     }
 
-    // The app opens onto the Timeline — every book, newest first.
-    var sidebarSelection: SidebarItem? = .epubsTimeline {
+    // The Mac app opens onto the Inbox — every new arrival, EPUB or
+    // PDF, newest first (22 Dec 2026); elsewhere onto the Timeline.
+    var sidebarSelection: SidebarItem? = { () -> SidebarItem? in
+        #if os(macOS)
+        return .allInbox
+        #else
+        return .epubsTimeline
+        #endif
+    }() {
         didSet {
             if oldValue != sidebarSelection {
                 previousSidebarSelection = oldValue

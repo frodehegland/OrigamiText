@@ -495,6 +495,8 @@ struct ContentView: View {
     @ViewBuilder private func listPane(papersOnly: Bool) -> some View {
         if model.sidebarSelection == .epubsAll {
             EPUBLibraryListView(mode: .all)
+        } else if model.sidebarSelection == .allInbox {
+            EPUBLibraryListView(mode: .allInbox)
         } else if model.sidebarSelection == .epubsInbox {
             EPUBLibraryListView(mode: .inbox)
         } else if model.sidebarSelection == .myEPUBs {

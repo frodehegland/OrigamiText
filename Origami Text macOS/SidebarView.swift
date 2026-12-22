@@ -162,7 +162,7 @@ struct SidebarView: View {
     /// Whether the sidebar shows a row for this place.
     private func hasRow(for item: SidebarItem) -> Bool {
         switch item {
-        case .epubsTopOfPile, .epubsTimeline,
+        case .allInbox, .epubsInbox, .epubsTopOfPile, .epubsTimeline,
              .epubJournals, .myEPUBs, .authors, .annotations,
              .people, .concepts, .conceptSpace,
              .timeFlows, .timelines:
@@ -237,6 +237,7 @@ struct SidebarView: View {
                     // The Library shelf of opened EPUBs (the ways through
                     // them, the user's folders), then the Views.
                     Group {
+                        allInboxRow
                         librarySection
                         writingSection
                         hypermediaSection
@@ -409,6 +410,17 @@ struct SidebarView: View {
     /// books set aside, and a "+" to add another folder. Every place
     /// carries its count on the right; Chronological and Alphabetical
     /// can narrow to unread from their context menus.
+    /// The Inbox above the EPUB section: every new arrival, EPUB or PDF,
+    /// newest first — bold while any is still unopened (22 Dec 2026).
+    private var allInboxRow: some View {
+        let library = PDFLibrary.shared
+        let waiting = model.inboxHasUnopened || library.inbox.contains { !library.isOpened($0) }
+        return Label("Inbox", systemImage: "tray")
+            .fontWeight(waiting ? .bold : .regular)
+            .tag(SidebarItem.allInbox)
+            .foldsPaperList(SidebarItem.allInbox)
+    }
+
     @ViewBuilder
     private var librarySection: some View {
         let myLastName = model.authorName.components(separatedBy: " ").last ?? model.authorName

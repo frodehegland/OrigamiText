@@ -35,6 +35,8 @@ enum LibraryListMode: Hashable {
     case all
     case folder(String)
     case inbox
+    /// The Inbox above the EPUB section: new EPUBs and PDFs together.
+    case allInbox
     case topOfPile
     case timeline
     case alphabetical
@@ -222,7 +224,7 @@ struct EPUBLibraryListView: View {
             return model.pinnedFirst(model.epubRecords(inFolder: nil))
         case .folder(let name):
             return model.pinnedFirst(model.epubRecords(inFolder: name))
-        case .inbox:
+        case .inbox, .allInbox:
             return model.inboxEPUBRecords
         case .topOfPile:
             return sortedByChoice(model.epubRecords(inFolder: nil).filter { model.isTopOfPile($0) },
@@ -299,7 +301,8 @@ struct EPUBLibraryListView: View {
                 if pdfs.isEmpty {
                     ForEach(split.named) { record in bookRow(record, match: nil) }
                 } else {
-                    ForEach(mergedPapers(split.named, pdfs)) { paper in
+                    ForEach(mode == .allInbox ? mergedInbox(split.named, pdfs)
+                                              : mergedPapers(split.named, pdfs)) { paper in
                         switch paper {
                         case .epub(let record): bookRow(record, match: nil)
                         case .pdf(let item): PDFLibraryRow(item: item, bold: !PDFLibrary.shared.isOpened(item))
@@ -363,8 +366,12 @@ struct EPUBLibraryListView: View {
     /// their title, authors or venue, and only those not yet opened while
     /// Papers is narrowed to unread.
     private func papersPDFs(query: String) -> [PDFLibrary.Item] {
-        guard case .timeline = mode else { return [] }
         let library = PDFLibrary.shared
+        // The Inbox above EPUB holds the newest PDFs among the EPUBs.
+        if case .allInbox = mode {
+            return library.inbox.filter { PDFLibrary.matches($0, query: query) }
+        }
+        guard case .timeline = mode else { return [] }
         return library.shown.filter {
             PDFLibrary.matches($0, query: query) && (!timelineUnreadOnly || !library.isOpened($0))
         }
@@ -394,6 +401,23 @@ struct EPUBLibraryListView: View {
         }
         let ordered = papersSortAscending ? sorted : sorted.reversed()
         return (ordered.filter(\.pinned) + ordered.filter { !$0.pinned }).map(\.paper)
+    }
+
+    /// New EPUBs and PDFs as one Inbox, newest arrival first. The EPUBs
+    /// keep the Inbox's own order (a conversation's letters together);
+    /// each PDF slots in before the first EPUB that arrived earlier.
+    private func mergedInbox(_ records: [EPUBRecord], _ pdfs: [PDFLibrary.Item]) -> [Paper] {
+        var waiting = pdfs.sorted { $0.added > $1.added }[...]
+        var out: [Paper] = []
+        for record in records {
+            while let pdf = waiting.first, pdf.added > record.openedAt {
+                out.append(.pdf(pdf))
+                waiting = waiting.dropFirst()
+            }
+            out.append(.epub(record))
+        }
+        out += waiting.map { .pdf($0) }
+        return out
     }
 
     /// The passage with Find's words marked.
@@ -505,14 +529,14 @@ struct EPUBLibraryListView: View {
     /// Bold: in the Inbox, not yet opened (whoever wrote it); elsewhere,
     /// unread.
     private func isBold(_ record: EPUBRecord) -> Bool {
-        if case .inbox = mode { return model.isUnopened(record) }
+        if mode == .inbox || mode == .allInbox { return model.isUnopened(record) }
         return model.isUnread(record)
     }
 
     private var emptyTitle: String {
         switch mode {
         case .folder: "Empty Folder"
-        case .inbox: "Nothing New"
+        case .inbox, .allInbox: "Nothing New"
         case .topOfPile: "Nothing Pinned"
         case .setAside: "Nothing Set Aside"
         case .myEPUBs: "No EPUBs by You"
@@ -526,6 +550,8 @@ struct EPUBLibraryListView: View {
             "File EPUBs into \u{201C}\(name)\u{201D} from any book's context menu (File Under)."
         case .inbox:
             "Books you add appear here, newest first, in bold until you open them."
+        case .allInbox:
+            "EPUBs and PDFs you add appear here, newest first, in bold until you open them."
         case .topOfPile:
             "Right-click a book and choose Pin — it gathers here and floats first in every list."
         case .setAside:
