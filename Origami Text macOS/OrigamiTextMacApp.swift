@@ -592,10 +592,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// figure). Only while the app is the one in front: a launch Author
     /// started in the background to deliver a letter stays quiet. The
     /// library's own close is left alone, as closing Author's Library is.
-    private func showLibraryIfNoWindow(after delay: Double) {
+    private func showLibraryIfNoWindow(after delay: Double, atLaunch: Bool = false) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, !self.isTerminating, NSApp.isActive, !self.hasWindow else { return }
             self.showLibrary()
+            // A launch opens onto the Inbox, as a restored window does —
+            // not ⌘L's All Documents, which has no sidebar row
+            // (23 Dec 2026, Frode).
+            if atLaunch { self.model?.sidebarSelection = .allInbox }
         }
     }
 
@@ -611,7 +615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         // A launch that restored no window still shows the library.
-        showLibraryIfNoWindow(after: 1.0)
+        showLibraryIfNoWindow(after: 1.0, atLaunch: true)
         // The last other window gone: the library again.
         NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: nil, queue: .main
