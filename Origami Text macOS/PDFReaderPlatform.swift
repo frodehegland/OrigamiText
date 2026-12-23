@@ -81,6 +81,30 @@ final class ReaderPDFView: PDFView {
 
     override func menu(for event: NSEvent) -> NSMenu? { nil }
 
+    /// Takes the keyboard when the PDF's window shows it, so Space and the
+    /// arrows work before any click — a click on the page would open the
+    /// two-page layout instead. Never takes it from a field already typing.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        takeKeyboardIfFree()
+    }
+
+    func takeKeyboardIfFree() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            let current = window.firstResponder
+            if current == nil || current === window || current === window.contentView {
+                window.makeFirstResponder(self)
+            }
+        }
+    }
+
+    /// Whether the bottom of `page` is on screen.
+    fileprivate func firstPageFootInView(_ page: PDFPage) -> Bool {
+        let rect = convert(page.bounds(for: displayBox), from: page)
+        return isFlipped ? rect.maxY <= bounds.maxY + 1 : rect.minY >= bounds.minY - 1
+    }
+
     /// ⌘C with an area drawn by Rectangular Selection copies it as a
     /// picture; otherwise the selected words, as ever.
     override func copy(_ sender: Any?) {
@@ -257,6 +281,19 @@ final class ReaderPDFView: PDFView {
         }
         if event.keyCode == 119, let doc = document, let last = doc.page(at: doc.pageCount - 1) {   // End
             go(to: last)
+            return
+        }
+        // On the first page, Space and → move on to the second, so a
+        // just-opened PDF (a cover, a title page) reads on from the
+        // keyboard straight away (23 Dec 2026, Frode). Space only when
+        // the first page's foot is already in view, so a zoomed-in
+        // cover still scrolls down first.
+        let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function]).isEmpty
+        if plain, onArrow == nil, let doc = document, doc.pageCount > 1,
+           let page = currentPage, doc.index(for: page) == 0,
+           event.keyCode == 124 || (event.keyCode == 49 && firstPageFootInView(page)) {
+            goToNextPage(nil)
             return
         }
         switch event.keyCode {
@@ -1060,6 +1097,9 @@ extension PDFReaderView {
                 let top = landing.bounds(for: .cropBox).maxY
                 view.go(to: PDFDestination(page: landing, at: CGPoint(x: 0, y: top)))
                 proxy?.currentPageIndex = document?.index(for: landing) ?? 0
+                #if os(macOS)
+                (view as? ReaderPDFView)?.takeKeyboardIfFree()
+                #endif
             }
         }
         onDocumentLoaded?()
