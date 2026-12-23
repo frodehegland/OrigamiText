@@ -237,7 +237,14 @@ struct SidebarView: View {
                     // The Library shelf of opened EPUBs (the ways through
                     // them, the user's folders), then the Views.
                     Group {
-                        allInboxRow
+                        // In a section of its own, with no header (23 Dec
+                        // 2026, Frode: "the top left inbox disappears when
+                        // opening and closing documents"): a loose row
+                        // among the sidebar's folding sections was lost
+                        // when the list was rebuilt.
+                        Section {
+                            allInboxRow
+                        }
                         librarySection
                         writingSection
                         hypermediaSection
